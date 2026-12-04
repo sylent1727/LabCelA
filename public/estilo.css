@@ -1,0 +1,85 @@
+:root {
+  --fondo: #f6f5f2; --panel: #ffffff; --borde: #e3e0d8; --texto: #1f1d1a; --tenue: #6d6a63;
+  --acento: #b5532c; --acento-claro: #f6e6de; --ok: #2f7d4f; --mal: #b42318; --radio: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto); background: var(--fondo);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --fondo: #171614; --panel: #201f1c; --borde: #34322d; --texto: #ece9e2; --tenue: #a09c93; --acento-claro: #3a2a22; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: .45rem .8rem; cursor: pointer; }
+button:hover { border-color: var(--acento); }
+button.primario { background: var(--acento); color: #fff; border-color: var(--acento); }
+button.enlace { border: 0; background: none; color: var(--acento); padding: 0; }
+button.ancho { width: 100%; }
+input, textarea, select { background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .6rem; }
+textarea { resize: vertical; }
+code, pre { font-family: ui-monospace, Consolas, monospace; font-size: .88em; }
+pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; border-radius: 8px; overflow: auto; white-space: pre-wrap; }
+.tenue { color: var(--tenue); font-size: .9em; }
+.error { color: var(--mal); min-height: 1.2em; }
+.tarjeta { background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio); padding: 1.1rem 1.3rem; margin-bottom: 1rem; }
+.fila { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+
+.login { min-height: 100vh; display: grid; place-items: center; }
+.login form { width: min(360px, 92vw); display: grid; gap: .8rem; }
+.login h1 { margin: 0; color: var(--acento); }
+.login label { display: grid; gap: .25rem; }
+
+.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+.lateral { border-right: 1px solid var(--borde); background: var(--panel); display: flex; flex-direction: column; padding: .9rem; gap: .7rem; min-height: 0; }
+.marca { font-weight: 700; color: var(--acento); font-size: 1.15rem; }
+.lista-conv { list-style: none; padding: 0; margin: 0; overflow: auto; flex: 1; }
+.lista-conv li { padding: .45rem .55rem; border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: space-between; gap: .4rem; }
+.lista-conv li:hover, .lista-conv li.activa { background: var(--acento-claro); }
+.lista-conv li .x { visibility: hidden; color: var(--tenue); }
+.lista-conv li:hover .x { visibility: visible; }
+.pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
+
+.principal { display: flex; flex-direction: column; min-height: 0; }
+.pestanas, .sub-pestanas { display: flex; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--borde); }
+.pestanas button, .sub-pestanas button { border: 0; background: none; border-radius: 6px; }
+.pestanas button.activa, .sub-pestanas button.activa { background: var(--acento-claro); color: var(--acento); font-weight: 600; }
+.panel { flex: 1; overflow: auto; padding: 1rem 1.2rem; min-height: 0; }
+#p-chat { display: flex; flex-direction: column; padding: 0; }
+.mensajes { flex: 1; overflow: auto; padding: 1.2rem; display: flex; flex-direction: column; gap: .8rem; }
+.vacio { color: var(--tenue); margin: auto; text-align: center; max-width: 30rem; }
+.msj { max-width: 52rem; padding: .7rem .95rem; border-radius: var(--radio); line-height: 1.5; overflow-wrap: anywhere; }
+.msj.user { align-self: flex-end; background: var(--acento-claro); }
+.msj.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--borde); }
+.msj p { margin: .3rem 0; }
+.progreso { align-self: flex-start; font-size: .85em; color: var(--tenue); display: grid; gap: .15rem; max-width: 52rem; }
+.progreso .ruta { font-weight: 600; }
+.aprobar { align-self: flex-start; border: 1px solid var(--acento); background: var(--acento-claro); border-radius: var(--radio); padding: .7rem .9rem; display: grid; gap: .5rem; max-width: 40rem; }
+.uso { align-self: flex-start; font-size: .78em; color: var(--tenue); }
+.caja { display: flex; gap: .5rem; padding: .8rem 1rem; border-top: 1px solid var(--borde); background: var(--panel); }
+.caja textarea { flex: 1; }
+
+.barra { display: flex; gap: .4rem; margin: .4rem 0; flex-wrap: wrap; }
+.barra input { flex: 1; min-width: 12rem; }
+.nav-vista { border: 1px solid var(--borde); border-radius: 8px; overflow: auto; background: #fff; }
+.nav-vista img { display: block; max-width: 100%; cursor: crosshair; }
+
+table { border-collapse: collapse; width: 100%; font-size: .9em; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--borde); vertical-align: top; }
+.chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+.chip { border: 1px solid var(--borde); border-radius: 999px; padding: .1rem .55rem; font-size: .82em; cursor: pointer; user-select: none; }
+.chip.si { background: var(--acento-claro); border-color: var(--acento); color: var(--acento); }
+.sesion { display: flex; gap: .5rem; align-items: flex-start; padding: .35rem 0; border-bottom: 1px solid var(--borde); font-size: .88em; }
+.sesion small { color: var(--tenue); display: block; }
+.lista-alta { max-height: 22rem; overflow: auto; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  .lateral { display: none; }
+}
+.aviso-cabeza { margin-left: auto; align-self: center; }
+.aviso { background: var(--acento-claro); border-left: 3px solid var(--acento); padding: .5rem .7rem; border-radius: 6px; }
+.campo { display: grid; gap: .25rem; margin-bottom: .7rem; }
+.rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: .3rem 1rem; }
+.boton-archivo { background: var(--acento); color: #fff; border-radius: 8px; padding: .45rem .8rem; cursor: pointer; }
+a { color: var(--acento); }
+.campo select, .campo input { min-width: 0; max-width: 100%; }

@@ -1,0 +1,746 @@
+// Interfaz de LabCel IA (sin frameworks). Todo texto se escapa antes de mostrarse.
+// En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
+import { leerZip, chatsDeClaudeAi } from './zip.js'
+const escritorio = window.labcel || null
+const esAdminRol = (r) => r === 'admin' || r === 'dev'
+const $ = (s, el = document) => el.querySelector(s)
+const $$ = (s, el = document) => [...el.querySelectorAll(s)]
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+// Markdown mínimo y seguro: bloques de código, `código`, **negritas**, listas y párrafos.
+function md(texto) {
+  const partes = String(texto ?? '').split(/```[a-z]*\n?/)
+  return partes
+    .map((p, i) => {
+      if (i % 2) return `<pre>${esc(p)}</pre>`
+      return esc(p)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .split(/\n{2,}/)
+        .map((b) => (/^\s*[-*] /m.test(b) ? `<ul>${b.split('\n').map((l) => `<li>${l.replace(/^\s*[-*] /, '')}</li>`).join('')}</ul>` : `<p>${b.replace(/\n/g, '<br>')}</p>`))
+        .join('')
+    })
+    .join('')
+}
+
+async function api(metodo, ruta, cuerpo) {
+  const r = await fetch(ruta, {
+    method: metodo,
+    headers: { 'content-type': 'application/json', 'x-mesa': '1' },
+    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+  })
+  if (r.status === 401 && ruta !== '/api/login') {
+    mostrarLogin()
+    throw new Error('Inicia sesión')
+  }
+  const datos = r.headers.get('content-type')?.includes('json') ? await r.json() : null
+  if (!r.ok) throw new Error(datos?.error || `Error ${r.status}`)
+  return datos
+}
+
+let yo = null
+let convActual = null
+let ocupado = false
+
+// ---------- sesión ----------
+function mostrarLogin() {
+  $('#vista-app').hidden = true
+  $('#vista-login').hidden = false
+}
+$('#form-login').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const f = new FormData(e.target)
+  try {
+    await api('POST', '/api/login', { usuario: f.get('usuario'), clave: f.get('clave') })
+    $('#login-error').textContent = ''
+    await arrancar()
+  } catch (err) {
+    $('#login-error').textContent = err.message
+  }
+})
+$('#form-instalar').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const f = new FormData(e.target)
+  try {
+    await api('POST', '/api/instalacion', Object.fromEntries(f))
+    await api('POST', '/api/login', { usuario: f.get('usuario'), clave: f.get('clave') })
+    history.replaceState(null, '', '/')
+    $('#vista-instalar').hidden = true
+    await arrancar()
+    $('[data-pestana="dev"]').click()
+  } catch (err) {
+    $('#instalar-error').textContent = err.message
+  }
+})
+$('#salir').addEventListener('click', async () => {
+  await api('POST', '/api/logout', {})
+  mostrarLogin()
+})
+
+async function refrescarYo() {
+  yo = await api('GET', '/api/yo')
+  $('#quien').textContent = `${yo.usuario.nombre} · ${yo.usuario.rol}`
+  $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
+  $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
+  $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
+  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: DeepSeek (${yo.cabeza.respaldo})` : ''
+  $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
+  $('#pc-web').hidden = !!escritorio
+  $('#pc-estado').textContent = !yo.usuario.puede_pc
+    ? 'El administrador no te ha habilitado el acceso a tu PC.'
+    : yo.pc_conectada
+      ? `Conectada ✔ ${yo.pc_info?.equipo || ''} (${yo.pc_info?.sistema || ''})`
+      : 'No conectada.'
+}
+
+async function arrancar() {
+  const inst = await api('GET', '/api/instalacion').catch(() => ({ necesaria: false }))
+  if (inst.necesaria) {
+    $('#vista-login').hidden = true
+    $('#vista-instalar').hidden = false
+    const codigo = new URLSearchParams(location.search).get('instalar')
+    if (codigo) $('#form-instalar').codigo.value = codigo
+    return
+  }
+  try {
+    await refrescarYo()
+  } catch {
+    return mostrarLogin()
+  }
+  $('#vista-login').hidden = true
+  $('#vista-app').hidden = false
+  await cargarConversaciones()
+}
+
+// ---------- pestañas ----------
+$$('.pestanas button').forEach((b) =>
+  b.addEventListener('click', () => {
+    $$('.pestanas button').forEach((x) => x.classList.toggle('activa', x === b))
+    $$('.panel').forEach((p) => (p.hidden = p.id !== `p-${b.dataset.pestana}`))
+    if (b.dataset.pestana === 'navegador') verNavegador()
+    if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
+    if (b.dataset.pestana === 'dev') abrirDev()
+    if (b.dataset.pestana === 'pc') refrescarYo()
+  }),
+)
+
+// ---------- conversaciones ----------
+async function cargarConversaciones() {
+  const lista = await api('GET', '/api/conversaciones')
+  const ul = $('#lista-conv')
+  ul.innerHTML = ''
+  for (const c of lista) {
+    const li = document.createElement('li')
+    li.className = c.id === convActual ? 'activa' : ''
+    li.innerHTML = `<span>${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
+    li.addEventListener('click', (e) => {
+      if (e.target.classList.contains('x')) return borrarConv(c.id)
+      abrirConv(c.id)
+    })
+    ul.append(li)
+  }
+  if (!convActual && lista[0]) abrirConv(lista[0].id)
+}
+async function borrarConv(id) {
+  if (!confirm('¿Borrar esta conversación?')) return
+  await api('DELETE', `/api/conversaciones/${id}`)
+  if (convActual === id) convActual = null
+  $('#mensajes').innerHTML = ''
+  cargarConversaciones()
+}
+$('#nueva').addEventListener('click', async () => {
+  const c = await api('POST', '/api/conversaciones', {})
+  convActual = c.id
+  $('#mensajes').innerHTML = '<div class="vacio">Conversación nueva. ¿En qué te ayudo?</div>'
+  cargarConversaciones()
+  $('#entrada').focus()
+})
+async function abrirConv(id) {
+  convActual = id
+  $$('#lista-conv li').forEach((li) => li.classList.remove('activa'))
+  const msjs = await api('GET', `/api/conversaciones/${id}/mensajes`)
+  const cont = $('#mensajes')
+  cont.innerHTML = msjs.length ? '' : '<div class="vacio">¿En qué te ayudo?</div>'
+  for (const m of msjs) agregarMensaje(m.rol, m.texto)
+  cargarConversaciones()
+}
+function agregarMensaje(rol, texto) {
+  $('.vacio', $('#mensajes'))?.remove()
+  const d = document.createElement('div')
+  d.className = `msj ${rol}`
+  d.innerHTML = rol === 'user' ? `<p>${esc(texto).replace(/\n/g, '<br>')}</p>` : md(texto)
+  $('#mensajes').append(d)
+  d.scrollIntoView({ block: 'end' })
+  return d
+}
+
+// ---------- preguntar (respuesta en vivo) ----------
+$('#entrada').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    $('#form-chat').requestSubmit()
+  }
+})
+$('#form-chat').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const texto = $('#entrada').value.trim()
+  if (!texto || ocupado) return
+  if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
+  $('#entrada').value = ''
+  agregarMensaje('user', texto)
+  ocupado = true
+  $('#enviar').disabled = true
+  const prog = document.createElement('div')
+  prog.className = 'progreso'
+  $('#mensajes').append(prog)
+  const linea = (t, clase = '') => {
+    const d = document.createElement('div')
+    d.className = clase
+    d.textContent = t
+    prog.append(d)
+    d.scrollIntoView({ block: 'end' })
+  }
+  try {
+    const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-mesa': '1' },
+      body: JSON.stringify({ texto }),
+    })
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`)
+    const lector = r.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { value, done } = await lector.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      let i
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const bloque = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        const dato = bloque.split('\n').find((l) => l.startsWith('data: '))
+        if (dato) manejarEvento(JSON.parse(dato.slice(6)), linea)
+      }
+    }
+  } catch (err) {
+    linea(`Error: ${err.message}`, 'error')
+  } finally {
+    ocupado = false
+    $('#enviar').disabled = false
+    refrescarYo()
+    cargarConversaciones()
+  }
+})
+
+const NOMBRES_RUTA = { directa: 'Respuesta directa del obrero', herramientas: 'Obrero con herramientas', cabeza: 'La cabeza reparte el trabajo' }
+function manejarEvento(ev, linea) {
+  if (ev.tipo === 'estado') linea(ev.texto)
+  else if (ev.tipo === 'ruta') linea(`Ruta: ${NOMBRES_RUTA[ev.ruta] || ev.ruta}`, 'ruta')
+  else if (ev.tipo === 'plan') {
+    if (ev.nota) linea(ev.nota)
+    ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
+  } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
+  else if (ev.tipo === 'aprobacion') pedirSi(ev)
+  else if (ev.tipo === 'respuesta') agregarMensaje('assistant', ev.texto)
+  else if (ev.tipo === 'uso') {
+    const d = document.createElement('div')
+    d.className = 'uso'
+    d.textContent = `Costo de esta pregunta: ${ev.usd} USD · hoy: ${ev.hoy} USD`
+    $('#mensajes').append(d)
+  } else if (ev.tipo === 'error') linea(`Error: ${ev.texto}`, 'error')
+}
+function pedirSi(ev) {
+  const d = document.createElement('div')
+  d.className = 'aprobar'
+  d.innerHTML = `<strong>¿Lo permites?</strong><div>${esc(ev.descripcion)}</div>
+    <div class="fila"><button class="primario" data-si="1">Sí, hazlo</button><button data-si="0">No</button></div>`
+  d.querySelectorAll('button').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const si = b.dataset.si === '1'
+      await api('POST', `/api/aprobaciones/${ev.id}`, { si }).catch((e) => alert(e.message))
+      d.innerHTML = `<span>${si ? '✔ Permitido' : '✕ No permitido'}: ${esc(ev.descripcion)}</span>`
+    }),
+  )
+  $('#mensajes').append(d)
+  d.scrollIntoView({ block: 'end' })
+}
+
+// ---------- navegador ----------
+let relojNav = null
+async function verNavegador() {
+  clearInterval(relojNav)
+  const img = $('#nav-img')
+  const cargar = () => {
+    if ($('#p-navegador').hidden) return clearInterval(relojNav)
+    img.src = `/api/navegador/captura?t=${Date.now()}`
+  }
+  cargar()
+  relojNav = setInterval(() => $('#nav-auto').checked && cargar(), 2000)
+}
+$('#nav-ir').addEventListener('click', () => api('POST', '/api/navegador/ir', { url: $('#nav-url').value }).then(verNavegador).catch((e) => alert(e.message)))
+$('#nav-refrescar').addEventListener('click', verNavegador)
+$('#nav-img').addEventListener('click', (e) => {
+  const img = e.target
+  const x = Math.round((e.offsetX * img.naturalWidth) / img.clientWidth)
+  const y = Math.round((e.offsetY * img.naturalHeight) / img.clientHeight)
+  api('POST', '/api/navegador/clic', { x, y }).then(verNavegador)
+})
+$('#nav-escribir').addEventListener('click', () => {
+  api('POST', '/api/navegador/teclear', { texto: $('#nav-texto').value }).then(() => {
+    $('#nav-texto').value = ''
+    verNavegador()
+  })
+})
+$$('[data-tecla]').forEach((b) => b.addEventListener('click', () => api('POST', '/api/navegador/tecla', { tecla: b.dataset.tecla }).then(verNavegador)))
+
+// ---------- mi PC ----------
+$('#pc-token').addEventListener('click', async () => {
+  if (!confirm('Generar una llave nueva invalida la anterior. ¿Seguir?')) return
+  try {
+    const { token } = await api('POST', '/api/pc/token', {})
+    const pre = $('#pc-comando')
+    pre.hidden = false
+    pre.textContent = `node agente-pc.js --servidor ${location.origin} --llave ${token}`
+  } catch (e) {
+    alert(e.message)
+  }
+})
+$('#pc-conectar').addEventListener('click', async () => {
+  try {
+    const { token } = await api('POST', '/api/pc/token', {})
+    await escritorio.conectarPC({ servidor: location.origin, llave: token, confirmar: $('#pc-confirmar').checked })
+    setTimeout(refrescarYo, 1500)
+  } catch (e) {
+    alert(e.message)
+  }
+})
+$('#pc-desconectar').addEventListener('click', async () => {
+  await escritorio.desconectarPC()
+  setTimeout(refrescarYo, 500)
+})
+$('#form-clave').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const f = new FormData(e.target)
+  try {
+    await api('POST', '/api/clave', { actual: f.get('actual'), nueva: f.get('nueva') })
+    e.target.reset()
+    alert('Contraseña cambiada.')
+  } catch (err) {
+    alert(err.message)
+  }
+})
+
+// ---------- administración ----------
+$$('.sub-pestanas button').forEach((b) => b.addEventListener('click', () => abrirAdmin(b.dataset.sub)))
+async function abrirAdmin(sub) {
+  $$('.sub-pestanas button').forEach((x) => x.classList.toggle('activa', x.dataset.sub === sub))
+  const c = $('#admin-contenido')
+  c.innerHTML = '<p class="tenue">Cargando…</p>'
+  try {
+    await ({ usuarios: adminUsuarios, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas })[sub](c)
+  } catch (e) {
+    c.innerHTML = `<p class="error">${esc(e.message)}</p>`
+  }
+}
+
+async function adminUsuarios(c) {
+  const [usuarios, paquetes, skills] = await Promise.all([api('GET', '/api/admin/usuarios'), api('GET', '/api/admin/paquetes'), api('GET', '/api/admin/skills')])
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Nuevo usuario</h3>
+      <form id="f-usuario" class="fila">
+        <input name="usuario" placeholder="usuario" required>
+        <input name="nombre" placeholder="Nombre" required>
+        <input name="clave" type="password" placeholder="Contraseña inicial (8+)" required autocomplete="new-password">
+        <select name="rol"><option value="miembro">miembro</option><option value="admin">admin</option>${yo.usuario.rol === 'dev' ? '<option value="dev">dev</option>' : ''}</select>
+        <input name="tope" type="number" step="0.5" value="2" style="width:6rem" title="Tope diario USD">
+        <label><input type="checkbox" name="pc"> PC</label>
+        <button class="primario">Crear</button>
+      </form></div>
+    <div class="tarjeta"><h3>Usuarios</h3><p class="tenue">Clic en un paquete o skill para darlo/quitarlo.</p>
+      <table><thead><tr><th>Usuario</th><th>Tope/día</th><th>Hoy</th><th>Permisos</th><th>Paquetes de conocimiento</th><th>Skills</th></tr></thead>
+      <tbody>${usuarios
+        .map(
+          (u) => `<tr data-id="${u.id}">
+          <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)} · ${esc(u.rol)}</small><br><button class="enlace" data-borrar>borrar</button></td>
+          <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
+          <td>${u.gasto_hoy}</td>
+          <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
+              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC ${u.pc_conectada ? '✔' : ''}</label></td>
+          <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todos</span>' : paquetes.map((p) => `<span class="chip ${u.paquetes.includes(p.id) ? 'si' : ''}" data-paq="${p.id}">${esc(p.nombre)}</span>`).join('')}</div></td>
+          <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todas</span>' : [`<span class="chip ${u.skills.includes('*') ? 'si' : ''}" data-skill="*">todas</span>`, ...skills.map((s) => `<span class="chip ${u.skills.includes(s.nombre) ? 'si' : ''}" data-skill="${esc(s.nombre)}">${esc(s.nombre)}</span>`)].join('')}</div></td>
+        </tr>`,
+        )
+        .join('')}</tbody></table></div>`
+  $('#f-usuario', c).addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const f = new FormData(e.target)
+    try {
+      await api('POST', '/api/admin/usuarios', { usuario: f.get('usuario'), nombre: f.get('nombre'), clave: f.get('clave'), rol: f.get('rol'), tope: f.get('tope'), pc: !!f.get('pc') })
+      abrirAdmin('usuarios')
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $$('tr[data-id]', c).forEach((tr) => {
+    const id = tr.dataset.id
+    $('[data-tope]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { tope: e.target.value }))
+    $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))
+    $('[data-pc]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { pc: e.target.checked }))
+    $('[data-borrar]', tr).addEventListener('click', async () => {
+      if (confirm('¿Borrar este usuario y sus conversaciones? No se puede deshacer.')) {
+        await api('DELETE', `/api/admin/usuarios/${id}`).catch((e) => alert(e.message))
+        abrirAdmin('usuarios')
+      }
+    })
+    $$('[data-paq]', tr).forEach((ch) =>
+      ch.addEventListener('click', async () => {
+        const dar = !ch.classList.contains('si')
+        await api('POST', '/api/admin/permisos', { usuarioId: id, paqueteId: ch.dataset.paq, dar })
+        ch.classList.toggle('si', dar)
+      }),
+    )
+    $$('[data-skill]', tr).forEach((ch) =>
+      ch.addEventListener('click', async () => {
+        const dar = !ch.classList.contains('si')
+        await api('POST', '/api/admin/permisos', { usuarioId: id, skill: ch.dataset.skill, dar })
+        ch.classList.toggle('si', dar)
+      }),
+    )
+  })
+}
+
+async function adminConocimiento(c) {
+  const paquetes = await api('GET', '/api/admin/paquetes')
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Paquetes de conocimiento</h3>
+      <p class="tenue">Un paquete junta los chats y documentos que TÚ decides compartir (p. ej. «SUBS», «Bancos»). Luego se lo das a cada persona en Usuarios. Solo eso podrá leer su asistente.</p>
+      <form id="f-paq" class="fila"><input name="nombre" placeholder="Nombre del paquete" required><input name="descripcion" placeholder="Descripción"><button class="primario">Crear</button></form>
+      <table><thead><tr><th>Paquete</th><th>Docs</th><th>Trozos</th><th></th></tr></thead><tbody>
+      ${paquetes.map((p) => `<tr><td><strong>${esc(p.nombre)}</strong><br><small class="tenue">${esc(p.descripcion)}</small>${p.resumen ? `<details><summary class="tenue">resumen</summary>${md(p.resumen)}</details>` : ''}</td><td>${p.documentos}</td><td>${p.trozos}</td>
+        <td><button data-resumir="${p.id}">Resumir</button> <button class="enlace" data-borrar-paq="${p.id}">borrar</button></td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="tarjeta"><h3>Agregar a un paquete</h3>
+      <div class="fila">Paquete destino: <select id="destino">${paquetes.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></div>
+
+      <h4>Chats de Claude (claude.ai)</h4>
+      <ol class="tenue">
+        <li>En Claude: <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener">Configuración → Privacidad → Exportar datos</a>. Llega un correo con un .zip.</li>
+        <li>Ábrelo aquí (no hace falta descomprimirlo). El archivo NO se sube: se lee en esta pantalla.</li>
+        <li>Marca solo los chats que quieres compartir e importa. Si vuelves a importar un chat, se actualiza.</li>
+      </ol>
+      <input type="file" id="zip-claude" accept=".zip,.json">
+      <div class="fila"><input id="filtro-chats" placeholder="Buscar en títulos" hidden><button id="todos-chats" hidden>Marcar visibles</button></div>
+      <div id="chats" class="lista-alta"></div>
+      <button id="importar-chats" class="primario" hidden>Importar chats seleccionados</button>
+
+      <h4>Sesiones de Claude Code ${escritorio ? 'de esta computadora' : 'del servidor'}</h4>
+      <div class="fila"><input id="filtro-ses" placeholder="Filtrar por proyecto o texto"><button id="cargar-ses">Ver sesiones</button></div>
+      <div id="sesiones" class="lista-alta"></div>
+      <button id="importar-ses" class="primario" hidden>Importar sesiones seleccionadas</button>
+
+      <h4>O pega texto</h4>
+      <input id="titulo-txt" placeholder="Título" style="width:100%;margin-bottom:.4rem">
+      <textarea id="texto-txt" rows="4" style="width:100%" placeholder="Notas, decisiones, reglas…"></textarea>
+      <button id="importar-txt">Agregar texto</button>
+      <p id="res-imp" class="tenue"></p></div>`
+  const destino = () => $('#destino', c).value
+  const importar = async (cuerpo) => {
+    if (!destino()) return alert('Primero crea un paquete.')
+    try {
+      const r = await api('POST', `/api/admin/paquetes/${destino()}/importar`, cuerpo)
+      $('#res-imp', c).textContent = `Importado: ${r.documentos} documentos, ${r.trozos} trozos.`
+      return r
+    } catch (e) {
+      alert(e.message)
+    }
+  }
+  // Sube en tandas para no mandar archivos gigantes de una vez.
+  const importarDocs = async (docs) => {
+    let total = 0
+    for (let i = 0; i < docs.length; i += 40) {
+      const r = await importar({ documentos: docs.slice(i, i + 40).map(({ origen, titulo, texto }) => ({ origen, titulo, texto })) })
+      if (!r) return
+      total += r.documentos
+      $('#res-imp', c).textContent = `Importando… ${total} de ${docs.length}`
+    }
+    $('#res-imp', c).textContent = `Listo: ${total} importados.`
+    setTimeout(() => abrirAdmin('conocimiento'), 1500)
+  }
+  $('#f-paq', c).addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const f = new FormData(e.target)
+    await api('POST', '/api/admin/paquetes', { nombre: f.get('nombre'), descripcion: f.get('descripcion') }).catch((er) => alert(er.message))
+    abrirAdmin('conocimiento')
+  })
+  $$('[data-resumir]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      b.disabled = true
+      b.textContent = 'Resumiendo…'
+      await api('POST', `/api/admin/paquetes/${b.dataset.resumir}/resumir`, {}).catch((e) => alert(e.message))
+      abrirAdmin('conocimiento')
+    }),
+  )
+  $$('[data-borrar-paq]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (confirm('¿Borrar el paquete y todo su contenido importado? No se puede deshacer.')) {
+        await api('DELETE', `/api/admin/paquetes/${b.dataset.borrarPaq}`)
+        abrirAdmin('conocimiento')
+      }
+    }),
+  )
+
+  // --- claude.ai ---
+  let chats = []
+  const pintarChats = () => {
+    const f = $('#filtro-chats', c).value.toLowerCase()
+    $('#chats', c).innerHTML = chats
+      .map((ch, i) => (!f || ch.titulo.toLowerCase().includes(f) ? `<label class="sesion"><input type="checkbox" data-i="${i}"><span>${esc(ch.titulo)}<small>${esc(String(ch.fecha).slice(0, 10))} · ${ch.mensajes} mensajes</small></span></label>` : ''))
+      .join('')
+  }
+  $('#zip-claude', c).addEventListener('change', async (e) => {
+    const archivo = e.target.files[0]
+    if (!archivo) return
+    $('#chats', c).innerHTML = '<p class="tenue">Leyendo…</p>'
+    try {
+      let json
+      if (/\.zip$/i.test(archivo.name)) {
+        const zip = await leerZip(archivo)
+        json = await zip.texto('conversations.json')
+        if (!json) throw new Error('El .zip no trae conversations.json')
+      } else json = await archivo.text()
+      chats = chatsDeClaudeAi(json)
+      $('#filtro-chats', c).hidden = $('#todos-chats', c).hidden = $('#importar-chats', c).hidden = !chats.length
+      pintarChats()
+      if (!chats.length) $('#chats', c).innerHTML = '<p class="tenue">No se encontraron chats.</p>'
+    } catch (err) {
+      $('#chats', c).innerHTML = `<p class="error">${esc(err.message)}</p>`
+    }
+  })
+  $('#filtro-chats', c).addEventListener('input', pintarChats)
+  $('#todos-chats', c).addEventListener('click', () => $$('#chats input', c).forEach((i) => (i.checked = true)))
+  $('#importar-chats', c).addEventListener('click', () => {
+    const elegidos = $$('#chats input:checked', c).map((i) => chats[i.dataset.i])
+    if (!elegidos.length) return alert('Marca al menos un chat.')
+    importarDocs(elegidos)
+  })
+
+  // --- Claude Code ---
+  let sesiones = []
+  $('#cargar-ses', c).addEventListener('click', async () => {
+    try {
+      sesiones = escritorio ? await escritorio.listarSesionesClaude() : await api('GET', '/api/admin/claude-sesiones')
+    } catch (e) {
+      return alert(e.message)
+    }
+    const f = $('#filtro-ses', c).value.toLowerCase()
+    const vis = sesiones.filter((s) => !f || (s.proyecto + ' ' + s.inicio).toLowerCase().includes(f))
+    $('#sesiones', c).innerHTML = vis.length
+      ? vis.map((s) => `<label class="sesion"><input type="checkbox" value="${esc(s.ruta)}"><span>${esc(s.inicio || '(sin texto)')}<small>${esc(s.proyecto)} · ${esc(String(s.fecha).slice(0, 16).replace('T', ' '))} · ${s.kb} KB</small></span></label>`).join('')
+      : '<p class="tenue">No hay sesiones de Claude Code aquí.</p>'
+    $('#importar-ses', c).hidden = !vis.length
+  })
+  $('#importar-ses', c).addEventListener('click', async () => {
+    const rutas = $$('#sesiones input:checked', c).map((i) => i.value)
+    if (!rutas.length) return alert('Marca al menos una sesión.')
+    if (escritorio) importarDocs(await escritorio.leerSesionesClaude(rutas))
+    else importar({ rutas }).then(() => setTimeout(() => abrirAdmin('conocimiento'), 1200))
+  })
+  $('#importar-txt', c).addEventListener('click', () => importar({ titulo: $('#titulo-txt', c).value, texto: $('#texto-txt', c).value }))
+}
+
+async function adminSkills(c) {
+  const skills = await api('GET', '/api/admin/skills')
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Skills (${skills.length})</h3>
+      <p class="tenue">Mismo formato que Claude (carpeta con SKILL.md). Sube la carpeta que las contiene (por ejemplo la de skills-equipo) y aparecen aquí. Luego dalas por persona en Usuarios.</p>
+      <div class="fila"><label class="boton-archivo">Subir carpeta de skills<input type="file" id="carpeta-skills" webkitdirectory multiple hidden></label><button id="recargar">Recargar</button><span id="res-skills" class="tenue"></span></div>
+      <table><tbody>${skills.map((s) => `<tr><td><strong>${esc(s.nombre)}</strong></td><td>${esc(s.descripcion)}</td><td><button data-basar="${esc(s.nombre)}">Basar una nueva</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="tarjeta"><h3>Nueva skill</h3>
+      <form id="f-skill" style="display:grid;gap:.5rem">
+        <input name="nombre" placeholder="nombre-en-minusculas" required>
+        <input name="descripcion" placeholder="Cuándo usarla (esto es lo único que ve la cabeza: hazlo claro y corto)" required>
+        <textarea name="cuerpo" rows="10" placeholder="Instrucciones paso a paso para el obrero"></textarea>
+        <button class="primario">Guardar skill</button>
+      </form></div>`
+  $('#recargar', c).addEventListener('click', async () => {
+    await api('POST', '/api/admin/skills-recargar', {})
+    abrirAdmin('skills')
+  })
+  // Sube solo archivos de texto de cada carpeta que tenga SKILL.md (imágenes y binarios se omiten).
+  $('#carpeta-skills', c).addEventListener('change', async (e) => {
+    const archivos = [...e.target.files]
+    const porCarpeta = new Map()
+    for (const a of archivos) {
+      const partes = a.webkitRelativePath.split('/')
+      const i = partes.lastIndexOf('SKILL.md')
+      if (i > 0) porCarpeta.set(partes.slice(0, i).join('/'), partes[i - 1])
+    }
+    const skillsSubir = []
+    for (const [carpeta, nombre] of porCarpeta) {
+      const contenido = {}
+      for (const a of archivos) {
+        if (!a.webkitRelativePath.startsWith(carpeta + '/')) continue
+        const rel = a.webkitRelativePath.slice(carpeta.length + 1)
+        if (a.size > 300 * 1024 || !/\.(md|txt|py|sh|js|mjs|json|ya?ml|css|html|csv)$/i.test(rel)) continue
+        contenido[rel] = await a.text()
+      }
+      skillsSubir.push({ nombre, archivos: contenido })
+    }
+    if (!skillsSubir.length) return alert('No encontré carpetas con SKILL.md.')
+    try {
+      const r = await api('POST', '/api/admin/skills-subir', { skills: skillsSubir })
+      $('#res-skills', c).textContent = `Subidas ${r.subidas} skills.`
+      setTimeout(() => abrirAdmin('skills'), 1000)
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $$('[data-basar]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const s = await api('GET', `/api/admin/skills/${encodeURIComponent(b.dataset.basar)}`)
+      const f = $('#f-skill', c)
+      f.nombre.value = `${s.nombre}-propia`
+      f.descripcion.value = s.descripcion
+      f.cuerpo.value = s.cuerpo
+      f.scrollIntoView()
+    }),
+  )
+  $('#f-skill', c).addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const f = new FormData(e.target)
+    try {
+      await api('POST', '/api/admin/skills', { nombre: f.get('nombre'), descripcion: f.get('descripcion'), cuerpo: f.get('cuerpo') })
+      abrirAdmin('skills')
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+}
+
+// ---------- modo dev ----------
+async function abrirDev() {
+  const c = $('#p-dev')
+  c.innerHTML = '<p class="tenue">Cargando…</p>'
+  try {
+    const [a, reg] = await Promise.all([api('GET', '/api/dev/ajustes'), api('GET', '/api/dev/registro')])
+    const llave = (n, etiqueta, ayuda) => `
+      <label class="campo">${etiqueta} <small class="tenue">${a.llaves[n] ? `guardada ···${esc(a.llaves[n].termina)} (${esc(a.llaves[n].origen)})` : 'sin llave'}</small>
+        <input type="password" data-llave="${n}" placeholder="${a.llaves[n] ? 'Deja vacío para no cambiarla' : ayuda}" autocomplete="off"></label>`
+    c.innerHTML = `
+      <div class="tarjeta"><h2>Modo dev</h2>
+        <p class="tenue">Aquí van TUS llaves y modelos. Se guardan cifradas en este servidor y nunca se muestran completas. El equipo solo usa la app.</p>
+        ${a.respaldo ? `<p class="aviso">Ahora mismo decide DeepSeek en lugar de Claude: ${esc(a.respaldo)}.</p>` : ''}
+        <label class="fila"><input type="checkbox" id="d-prueba" ${a.modo_prueba ? 'checked' : ''}> <strong>Modo prueba</strong> — respuestas de ejemplo, no gasta nada (para probar pantallas, permisos e importaciones)</label>
+      </div>
+      <div class="tarjeta"><h3>Llaves</h3>
+        ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
+        ${llave('anthropic', 'Claude directo (API de Anthropic, opcional)', 'sk-ant-…')}
+        ${llave('deepseek', 'DeepSeek directo (opcional, en lugar de OpenRouter)', 'sk-…')}
+        <p class="tenue">No hace falta cuenta de API de Anthropic: con la llave de OpenRouter la cabeza puede ser Claude (se paga por uso desde el mismo saldo de OpenRouter). El plan Pro/Max es personal y no puede mover una app para varias personas. Sin llave, todo lo decide DeepSeek.</p>
+      </div>
+      <div class="tarjeta"><h3>Modelos</h3>
+        <div class="rejilla">
+          <label class="campo">Obreros: proveedor <select id="d-obrero-prov">${['openrouter', 'deepseek'].map((p) => `<option ${a.obrero.proveedor === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+          <label class="campo">Obreros: modelo <input id="d-obrero-mod" value="${esc(a.obrero.modelo)}"></label>
+          <label class="campo">Cabeza: conexión <select id="d-cabeza-prov">
+            <option value="openrouter" ${a.cabeza.proveedor === 'openrouter' ? 'selected' : ''}>Claude por OpenRouter (misma llave que DeepSeek)</option>
+            <option value="claude" ${a.cabeza.proveedor === 'claude' ? 'selected' : ''}>Claude directo (llave de Anthropic)</option>
+            <option value="deepseek" ${a.cabeza.proveedor === 'deepseek' ? 'selected' : ''}>DeepSeek directo</option>
+          </select></label>
+          <label class="campo">Cabeza: modelo <input id="d-cabeza-mod" list="modelos-cabeza" value="${esc(a.cabeza.modelo)}">
+            <datalist id="modelos-cabeza"></datalist>
+            <small class="tenue">Por OpenRouter: Haiku 5.5 ≈ 0.10/0.50 USD por millón de tokens (lo más barato, para consultas cortas); Sonnet 5.5 ≈ 2/10; Opus 5.5 ≈ 4/20.</small></label>
+          <label class="campo" id="campo-esfuerzo">Cabeza: esfuerzo (solo Claude directo) <select id="d-esfuerzo">${['low', 'medium', 'high'].map((m) => `<option ${a.cabeza.esfuerzo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+          <label class="campo">Tope de Claude al mes (USD) <input id="d-tope" type="number" step="1" min="0" value="${a.tope_claude_mes_usd}"> <small class="tenue">Gastado este mes: ${a.gasto_claude_mes} USD. Al llegar, decide DeepSeek. 0 = sin tope.</small></label>
+          <label class="campo">Modo <select id="d-modo">
+            <option value="auto" ${a.modo === 'auto' ? 'selected' : ''}>auto: DeepSeek clasifica; Claude solo para lo difícil</option>
+            <option value="sin_claude" ${a.modo === 'sin_claude' ? 'selected' : ''}>sin Claude: todo con DeepSeek (lo más barato)</option>
+            <option value="siempre_cabeza" ${a.modo === 'siempre_cabeza' ? 'selected' : ''}>siempre cabeza: todo pasa por Claude (lo más caro)</option>
+          </select></label>
+        </div>
+        <div class="fila"><button id="d-guardar" class="primario">Guardar</button><button id="d-probar-obrero">Probar obreros</button><button id="d-probar-cabeza">Probar cabeza</button><span id="d-res" class="tenue"></span></div>
+      </div>
+      <div class="tarjeta"><h3>Gasto de este mes</h3>
+        <table><tbody>${reg.mes.map((m) => `<tr><td>${esc(m.proveedor)}</td><td>${m.llamadas} llamadas</td><td>${m.usd} USD</td></tr>`).join('') || '<tr><td class="tenue">Sin llamadas todavía.</td></tr>'}</tbody></table></div>
+      <div class="tarjeta"><h3>Últimas llamadas</h3>
+        <div class="lista-alta"><table><thead><tr><th>Hora</th><th>Usuario</th><th>Papel</th><th>Modelo</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>USD</th></tr></thead><tbody>
+        ${reg.llamadas.map((l) => `<tr><td>${esc(l.creado)}</td><td>${esc(l.usuario)}</td><td>${esc(l.papel)}</td><td>${esc(l.modelo)}</td><td>${l.entrada}</td><td>${l.cache_lectura}</td><td>${l.salida}</td><td>${l.usd}</td></tr>`).join('')}
+        </tbody></table></div></div>
+      <div class="tarjeta"><h3>Bitácora</h3>
+        <div class="lista-alta"><table><tbody>${reg.bitacora.map((b) => `<tr><td>${esc(b.creado)}</td><td>${esc(b.usuario || '')}</td><td>${esc(b.accion)}</td><td>${esc(b.detalle)}</td></tr>`).join('')}</tbody></table></div></div>`
+    const guardar = async () => {
+      const llaves = {}
+      $$('[data-llave]', c).forEach((i) => i.value.trim() && (llaves[i.dataset.llave] = i.value.trim()))
+      await api('PUT', '/api/dev/ajustes', {
+        llaves,
+        modo_prueba: $('#d-prueba', c).checked,
+        modo: $('#d-modo', c).value,
+        tope_claude_mes_usd: Number($('#d-tope', c).value),
+        obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
+        cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
+      })
+    }
+    // Sugerencias de modelo según la conexión de la cabeza.
+    const MODELOS = {
+      openrouter: ['anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5'],
+      claude: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+      deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+    }
+    const ajustarCabeza = (cambio) => {
+      const prov = $('#d-cabeza-prov', c).value
+      $('#modelos-cabeza', c).innerHTML = MODELOS[prov].map((m) => `<option value="${m}">`).join('')
+      if (cambio && !MODELOS[prov].includes($('#d-cabeza-mod', c).value)) $('#d-cabeza-mod', c).value = MODELOS[prov][1] || MODELOS[prov][0]
+      $('#campo-esfuerzo', c).hidden = prov !== 'claude'
+    }
+    $('#d-cabeza-prov', c).addEventListener('change', () => ajustarCabeza(true))
+    ajustarCabeza(false)
+    $('#d-guardar', c).addEventListener('click', async () => {
+      try {
+        await guardar()
+        await refrescarYo()
+        abrirDev()
+      } catch (e) {
+        alert(e.message)
+      }
+    })
+    $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
+    const probar = (papel) => async () => {
+      $('#d-res', c).textContent = 'Probando…'
+      const r = await api('POST', '/api/dev/probar', { papel }).catch((e) => ({ ok: false, error: e.message }))
+      $('#d-res', c).textContent = r.ok ? `✔ ${r.modelo} respondió en ${r.ms} ms` : `✕ ${r.error}`
+    }
+    $('#d-probar-obrero', c).addEventListener('click', probar('obrero'))
+    $('#d-probar-cabeza', c).addEventListener('click', probar('cabeza'))
+  } catch (e) {
+    c.innerHTML = `<p class="error">${esc(e.message)}</p>`
+  }
+}
+
+async function adminConsumo(c) {
+  const d = await api('GET', '/api/admin/consumo')
+  c.innerHTML = `<div class="tarjeta"><h3>Consumo (30 días)</h3>
+    <p>Promedio por pregunta: <strong>${d.por_pregunta?.usd_promedio ?? 0} USD</strong> (${d.por_pregunta?.preguntas ?? 0} preguntas)</p>
+    <table><thead><tr><th>Día</th><th>Usuario</th><th>Papel</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>USD</th></tr></thead><tbody>
+    ${d.por_usuario.map((r) => `<tr><td>${esc(r.dia)}</td><td>${esc(r.usuario)}</td><td>${esc(r.papel)}</td><td>${r.llamadas}</td><td>${r.entrada}</td><td>${r.cache_lectura}</td><td>${r.salida}</td><td>${r.usd}</td></tr>`).join('')}
+    </tbody></table></div>`
+}
+
+async function adminReglas(c) {
+  const { texto } = await api('GET', '/api/admin/instrucciones')
+  c.innerHTML = `<div class="tarjeta"><h3>Reglas de la organización</h3>
+    <p class="tenue">Como tu CLAUDE.md, pero CORTO: va en cada pregunta (cacheado). Lo largo ponlo en un paquete de conocimiento.</p>
+    <textarea id="reglas" rows="14" style="width:100%">${esc(texto)}</textarea>
+    <div class="fila"><button id="guardar-reglas" class="primario">Guardar</button><span id="largo" class="tenue"></span></div></div>`
+  const contar = () => ($('#largo', c).textContent = `~${Math.ceil($('#reglas', c).value.length / 4)} tokens`)
+  contar()
+  $('#reglas', c).addEventListener('input', contar)
+  $('#guardar-reglas', c).addEventListener('click', async () => {
+    await api('PUT', '/api/admin/instrucciones', { texto: $('#reglas', c).value })
+    alert('Guardado.')
+  })
+}
+
+arrancar()
+
+// En la app de escritorio, muestra en «Mi PC» lo que está haciendo el agente de esta computadora.
+if (escritorio?.alCambiarPC) escritorio.alCambiarPC((t) => ($('#pc-estado').textContent = t))

@@ -1,0 +1,104 @@
+// Arma la cabeza y el obrero a partir de los ajustes del modo dev (se rehacen solos cuando cambian).
+//
+// «Nunca se queda sin contestar»: la cabeza es Claude solo si hay llave y no se pasó el tope mensual.
+// Si no hay llave, se llegó al tope, o Claude falla (crédito, saturación, caída), decide DeepSeek (el obrero).
+import { proveedorClaude, proveedorCompatibleOpenAI } from './llm.js'
+
+export function proveedorPrueba(papel) {
+  return {
+    nombre: 'prueba',
+    modelo: 'prueba',
+    async chat({ system, mensajes, esquemaJson }) {
+      const ultimo = [...mensajes].reverse().find((m) => m.rol === 'user')?.texto || ''
+      const uso = { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
+      if (system.startsWith('Clasifica')) return { texto: '{"ruta":"directa","grupos":[],"skills":[]}', llamadas: [], uso, modelo: 'prueba', fin: 'end_turn' }
+      const contexto = /Fragmentos relevantes del conocimiento compartido:\n([\s\S]*?)(\n\nPETICIÓN|$)/.exec(ultimo)?.[1] || ''
+      const texto =
+        `[Modo prueba: no se gastó nada] Recibí tu mensaje (${papel}).\n\n` +
+        (contexto ? `Fragmentos que encontré en el conocimiento:\n${contexto.slice(0, 600)}` : 'No encontré fragmentos relacionados en el conocimiento que tienes asignado.')
+      return {
+        texto: esquemaJson ? JSON.stringify({ respuesta: texto, tareas: [], revisar: false }) : texto,
+        llamadas: [],
+        uso,
+        modelo: 'prueba',
+        fin: 'end_turn',
+      }
+    },
+  }
+}
+
+export function crearProveedores({ ajustes, db, fabrica }) {
+  let cache = null
+
+  ajustes.alCambiar(() => (cache = null))
+
+  function construir(p, papel) {
+    const g = ajustes.general()
+    if (g.modo_prueba) return proveedorPrueba(papel)
+    if (fabrica) return fabrica(p, papel)
+    if (p.proveedor === 'claude') {
+      return proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
+    }
+    if (p.proveedor === 'openrouter') {
+      return proveedorCompatibleOpenAI({ nombre: 'openrouter', base: 'https://openrouter.ai/api/v1', modelo: p.modelo, apiKey: ajustes.llave('openrouter') })
+    }
+    if (p.proveedor === 'deepseek') {
+      return proveedorCompatibleOpenAI({ nombre: 'deepseek', base: 'https://api.deepseek.com', modelo: p.modelo || 'deepseek-chat', apiKey: ajustes.llave('deepseek') })
+    }
+    throw new Error(`Proveedor desconocido: ${p.proveedor}`)
+  }
+
+  function armar() {
+    if (!cache) {
+      const g = ajustes.general()
+      cache = { obrero: construir(g.obrero, 'obrero'), cabeza: construir(g.cabeza, 'cabeza'), g }
+    }
+    return cache
+  }
+
+  const gastoClaudeMes = () =>
+    db.prepare(`SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE modelo LIKE '%claude%' AND strftime('%Y-%m', creado) = strftime('%Y-%m', 'now')`).get().t
+
+  // Por qué la cabeza de hoy no es Claude (o null si sí lo es).
+  function motivoRespaldo() {
+    const { g } = armar()
+    if (g.modo_prueba) return null
+    if (g.modo === 'sin_claude') return 'modo sin Claude'
+    const llaveCabeza = { claude: 'anthropic', openrouter: 'openrouter', deepseek: 'deepseek' }[g.cabeza.proveedor]
+    if (!ajustes.llave(llaveCabeza)) return g.cabeza.proveedor === 'claude' ? 'no hay llave de Claude' : `no hay llave de ${g.cabeza.proveedor === 'openrouter' ? 'OpenRouter' : 'DeepSeek'}`
+    if (g.tope_claude_mes_usd > 0 && gastoClaudeMes() >= g.tope_claude_mes_usd) return `se llegó al tope de Claude del mes (${g.tope_claude_mes_usd} USD)`
+    return null
+  }
+
+  const obrero = {
+    get nombre() {
+      return armar().obrero.nombre
+    },
+    get modelo() {
+      return armar().obrero.modelo
+    },
+    chat: (p) => armar().obrero.chat(p),
+  }
+
+  const cabeza = {
+    get nombre() {
+      return motivoRespaldo() ? armar().obrero.nombre : armar().cabeza.nombre
+    },
+    get modelo() {
+      return motivoRespaldo() ? armar().obrero.modelo : armar().cabeza.modelo
+    },
+    async chat(p) {
+      const motivo = motivoRespaldo()
+      if (motivo) return { ...(await armar().obrero.chat(p)), respaldo: motivo }
+      try {
+        return await armar().cabeza.chat(p)
+      } catch (e) {
+        // Claude falló: contesta DeepSeek para no dejar a la persona sin respuesta.
+        const r = await armar().obrero.chat(p)
+        return { ...r, respaldo: `Claude no respondió (${e.message.slice(0, 120)})` }
+      }
+    },
+  }
+
+  return { obrero, cabeza, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
+}

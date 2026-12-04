@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:">
+  <title>LabCel IA</title>
+  <style>
+    :root { --fondo:#f6f5f2; --panel:#fff; --borde:#e3e0d8; --texto:#1f1d1a; --tenue:#6d6a63; --acento:#b5532c; --acento-claro:#f6e6de; --mal:#b42318;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto); background: var(--fondo); }
+    @media (prefers-color-scheme: dark) { :root { --fondo:#171614; --panel:#201f1c; --borde:#34322d; --texto:#ece9e2; --tenue:#a09c93; --acento-claro:#3a2a22; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 2rem; }
+    main { width: min(560px, 100%); }
+    .marca { display: flex; align-items: center; gap: .7rem; margin-bottom: 1.4rem; }
+    .marca img { width: 48px; height: 48px; border-radius: 12px; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    .tarjeta { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 1.1rem 1.2rem; margin-bottom: 1rem; }
+    h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
+    p { margin: .3rem 0 .8rem; color: var(--tenue); line-height: 1.45; }
+    input[type=text] { width: 100%; padding: .55rem .65rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; }
+    button { margin-top: .7rem; font: inherit; border-radius: 8px; padding: .5rem .9rem; cursor: pointer; border: 1px solid var(--acento); }
+    .primario { background: var(--acento); color: #fff; }
+    .secundario { background: transparent; color: var(--acento); }
+    label { display: flex; gap: .5rem; align-items: flex-start; color: var(--tenue); font-size: .92em; }
+    .error { color: var(--mal); background: var(--acento-claro); padding: .5rem .7rem; border-radius: 8px; }
+    details summary { cursor: pointer; color: var(--tenue); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="marca"><img src="icono.png" alt=""><h1>LabCel IA</h1></div>
+    <p id="error" class="error" hidden></p>
+
+    <form id="remoto" class="tarjeta">
+      <h2>Entrar al servidor de mi equipo</h2>
+      <p>Escribe la dirección que te pasó quien administra LabCel IA.</p>
+      <input type="text" name="servidor" placeholder="https://ia.miempresa.com  o  http://192.168.1.20:8787" required autocomplete="url">
+      <button class="primario">Conectar</button>
+    </form>
+
+    <details class="tarjeta">
+      <summary><strong>Modo dev:</strong> esta computadora es el servidor</summary>
+      <p>Para quien configura LabCel IA. El servidor corre en esta app; los datos y las llaves (OpenRouter, Claude) se guardan cifrados en esta computadora. Después creas tu cuenta dev y pones tus llaves en la pestaña «Modo dev».</p>
+      <label><input type="checkbox" id="compartir"> Permitir que mi equipo se conecte desde la misma red (esta computadora debe quedarse encendida)</label>
+      <button id="local" class="secundario">Usar esta computadora como servidor</button>
+    </details>
+  </main>
+  <script>
+    const q = new URLSearchParams(location.search)
+    const err = document.getElementById('error')
+    const mostrar = (t) => { err.hidden = !t; err.textContent = t || '' }
+    mostrar(q.get('error'))
+    const f = document.getElementById('remoto')
+    if (q.get('servidor')) f.servidor.value = q.get('servidor')
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      try { await window.labcelInicio.elegir({ modo: 'remoto', servidor: f.servidor.value.trim() }) } catch (x) { mostrar(x.message.replace(/^.*Error: /, '')) }
+    })
+    document.getElementById('local').addEventListener('click', async () => {
+      try { await window.labcelInicio.elegir({ modo: 'local', compartirRed: document.getElementById('compartir').checked }) } catch (x) { mostrar(x.message) }
+    })
+  </script>
+</body>
+</html>

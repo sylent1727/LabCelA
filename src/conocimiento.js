@@ -1,0 +1,248 @@
+// Conocimiento compartido: el admin importa conversaciones de Claude (Claude Code .jsonl o export de claude.ai)
+// y documentos (.md/.txt) en «paquetes». Cada persona solo busca en los paquetes que se le dieron.
+//
+// CLAVE DEL AHORRO: nunca se manda la conversación entera. Se parte en trozos con índice FTS5 (BM25, sin costo
+// de embeddings) y en cada pregunta se mandan solo los 3-6 trozos que más se parecen, con tope de caracteres.
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+
+const PARADAS = new Set(
+  ('que qué de la el en y a los las con por para una uno unos unas del al lo se su sus es como cómo mas más pero le ya o fue este esta ' +
+    'esto ese esa eso ha si sí porque son entre cuando muy sin sobre ser tiene tambien también me mi hasta hay donde quien desde todo ' +
+    'nos les ni otro otra otros otras ante ellos ella e yo tu tú te estos estas algo nada cual cuál dime oye quiero puedes hacer hace ' +
+    'the and for with this that what how').split(/\s+/),
+)
+
+// ---------- Lectores ----------
+
+// Conversación de Claude Code (~/.claude/projects/<proyecto>/<sesion>.jsonl): solo texto humano y respuestas,
+// sin herramientas, sin thinking y sin <system-reminder> (es ruido que costaba tokens).
+export function leerJsonlClaudeCode(ruta) {
+  const lineas = fs.readFileSync(ruta, 'utf8').split('\n')
+  const partes = []
+  for (const linea of lineas) {
+    if (!linea.trim()) continue
+    let e
+    try {
+      e = JSON.parse(linea)
+    } catch {
+      continue
+    }
+    if (e.type !== 'user' && e.type !== 'assistant') continue
+    if (e.isMeta || e.isSidechain) continue
+    const c = e.message?.content
+    let texto = ''
+    if (typeof c === 'string') texto = c
+    else if (Array.isArray(c)) texto = c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n')
+    texto = limpiar(texto)
+    if (!texto) continue
+    partes.push(`${e.type === 'user' ? 'Usuario' : 'Claude'}: ${texto}`)
+  }
+  return partes.join('\n\n')
+}
+
+// Export de claude.ai (conversations.json): [{name, chat_messages:[{sender, text}]}]
+export function leerExportClaudeAi(ruta) {
+  const datos = JSON.parse(fs.readFileSync(ruta, 'utf8'))
+  return (Array.isArray(datos) ? datos : [datos]).map((conv) => ({
+    titulo: conv.name || conv.uuid || 'conversación',
+    texto: (conv.chat_messages || [])
+      .map((m) => {
+        const t = m.text || (m.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+        return `${m.sender === 'human' ? 'Usuario' : 'Claude'}: ${limpiar(t)}`
+      })
+      .join('\n\n'),
+  }))
+}
+
+function limpiar(t) {
+  return String(t || '')
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<(command-[a-z-]+|local-command-stdout)>[\s\S]*?<\/\1>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+// ---------- Trozos ----------
+export function trocear(texto, largo = 1200, solape = 150) {
+  const parrafos = String(texto).split(/\n{2,}/)
+  const trozos = []
+  let actual = ''
+  for (const p of parrafos) {
+    if ((actual + '\n\n' + p).length > largo && actual) {
+      trozos.push(actual.trim())
+      actual = actual.slice(-solape) + '\n\n' + p
+    } else actual = actual ? actual + '\n\n' + p : p
+    while (actual.length > largo * 1.5) {
+      trozos.push(actual.slice(0, largo).trim())
+      actual = actual.slice(largo - solape)
+    }
+  }
+  if (actual.trim()) trozos.push(actual.trim())
+  return trozos
+}
+
+// ---------- Paquetes ----------
+export function crearPaquete(db, nombre, descripcion = '') {
+  const existe = db.prepare('SELECT id FROM paquetes WHERE nombre = ?').get(nombre)
+  if (existe) return existe.id
+  return Number(db.prepare('INSERT INTO paquetes (nombre, descripcion) VALUES (?, ?)').run(nombre, descripcion).lastInsertRowid)
+}
+
+export function agregarDocumento(db, paqueteId, { origen, titulo, texto }) {
+  // Reimportar el mismo origen reemplaza el anterior (no se duplica).
+  db.prepare('DELETE FROM documentos WHERE paquete_id = ? AND origen = ?').run(paqueteId, origen)
+  const docId = Number(
+    db.prepare('INSERT INTO documentos (paquete_id, origen, titulo) VALUES (?, ?, ?)').run(paqueteId, origen, titulo).lastInsertRowid,
+  )
+  const ins = db.prepare('INSERT INTO trozos (documento_id, paquete_id, texto) VALUES (?, ?, ?)')
+  const trozos = trocear(texto)
+  for (const t of trozos) ins.run(docId, paqueteId, `[${titulo}] ${t}`)
+  return { documentoId: docId, trozos: trozos.length }
+}
+
+// Importa una ruta: .jsonl (Claude Code), conversations.json (claude.ai), .md/.txt, o una carpeta de esos.
+export function importarRuta(db, paqueteId, ruta) {
+  const st = fs.statSync(ruta)
+  if (st.isDirectory()) {
+    let total = { documentos: 0, trozos: 0 }
+    for (const f of fs.readdirSync(ruta)) {
+      if (/\.(jsonl|md|txt|json)$/i.test(f)) {
+        const r = importarRuta(db, paqueteId, path.join(ruta, f))
+        total.documentos += r.documentos
+        total.trozos += r.trozos
+      }
+    }
+    return total
+  }
+  const nombre = path.basename(ruta)
+  if (/\.jsonl$/i.test(ruta)) {
+    const r = agregarDocumento(db, paqueteId, { origen: ruta, titulo: nombre.replace(/\.jsonl$/i, ''), texto: leerJsonlClaudeCode(ruta) })
+    return { documentos: 1, trozos: r.trozos }
+  }
+  if (/\.json$/i.test(ruta)) {
+    let total = { documentos: 0, trozos: 0 }
+    for (const conv of leerExportClaudeAi(ruta)) {
+      const r = agregarDocumento(db, paqueteId, { origen: `${ruta}#${conv.titulo}`, titulo: conv.titulo, texto: conv.texto })
+      total.documentos++
+      total.trozos += r.trozos
+    }
+    return total
+  }
+  const r = agregarDocumento(db, paqueteId, { origen: ruta, titulo: nombre, texto: fs.readFileSync(ruta, 'utf8') })
+  return { documentos: 1, trozos: r.trozos }
+}
+
+export function darPaquete(db, usuarioId, paqueteId) {
+  db.prepare('INSERT OR IGNORE INTO permisos_paquete (usuario_id, paquete_id) VALUES (?, ?)').run(usuarioId, paqueteId)
+}
+export function quitarPaquete(db, usuarioId, paqueteId) {
+  db.prepare('DELETE FROM permisos_paquete WHERE usuario_id = ? AND paquete_id = ?').run(usuarioId, paqueteId)
+}
+
+export function paquetesDe(db, usuario) {
+  if (usuario.rol === 'admin' || usuario.rol === 'dev') return db.prepare('SELECT id, nombre, descripcion, resumen FROM paquetes ORDER BY nombre').all()
+  return db
+    .prepare(
+      `SELECT p.id, p.nombre, p.descripcion, p.resumen FROM paquetes p
+       JOIN permisos_paquete pp ON pp.paquete_id = p.id WHERE pp.usuario_id = ? ORDER BY p.nombre`,
+    )
+    .all(usuario.id)
+}
+
+// ---------- Búsqueda ----------
+export function consultaFts(texto) {
+  const palabras = String(texto)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .match(/[a-z0-9ñ]{3,}/g)
+  if (!palabras) return null
+  const utiles = [...new Set(palabras.filter((p) => !PARADAS.has(p)))].slice(0, 12)
+  if (!utiles.length) return null
+  return utiles.map((p) => `"${p}"*`).join(' OR ')
+}
+
+// Devuelve los trozos más relevantes de los paquetes permitidos, sin pasarse de `maxCaracteres`.
+export function buscar(db, usuario, texto, { k = 5, maxCaracteres = 5000, paquetes = null } = {}) {
+  const q = consultaFts(texto)
+  if (!q) return []
+  let ids = paquetesDe(db, usuario).map((p) => p.id)
+  if (paquetes) ids = ids.filter((id) => paquetes.includes(id))
+  if (!ids.length) return []
+  const filas = db
+    .prepare(
+      `SELECT t.id, t.texto, t.paquete_id, bm25(trozos_fts) AS puntaje
+       FROM trozos_fts JOIN trozos t ON t.id = trozos_fts.rowid
+       WHERE trozos_fts MATCH ? AND t.paquete_id IN (${ids.map(() => '?').join(',')})
+       ORDER BY puntaje LIMIT ?`,
+    )
+    .all(q, ...ids, k * 2)
+  const salida = []
+  let usados = 0
+  for (const f of filas) {
+    if (salida.length >= k) break
+    const resto = maxCaracteres - usados
+    if (resto < 200) break
+    const t = f.texto.length > resto ? f.texto.slice(0, resto) + '…' : f.texto
+    salida.push({ id: f.id, paquete: f.paquete_id, texto: t })
+    usados += t.length
+  }
+  return salida
+}
+
+// Resumen barato de un paquete (lo hace el obrero, no la cabeza). Se guarda y se reutiliza siempre.
+export async function resumirPaquete(db, paqueteId, obrero, { maxEntrada = 60000 } = {}) {
+  const trozos = db.prepare('SELECT texto FROM trozos WHERE paquete_id = ? ORDER BY id').all(paqueteId)
+  const texto = trozos.map((t) => t.texto).join('\n\n').slice(0, maxEntrada)
+  const r = await obrero.chat({
+    system:
+      'Resume conocimiento de trabajo en español. Máximo 25 viñetas: decisiones vigentes, datos clave (nombres, cifras, fechas), pendientes y reglas. Sin relleno.',
+    mensajes: [{ rol: 'user', texto }],
+    maxTokens: 1500,
+  })
+  db.prepare('UPDATE paquetes SET resumen = ? WHERE id = ?').run(r.texto.trim(), paqueteId)
+  return r
+}
+
+// Lista las conversaciones de Claude Code de una computadora (las más recientes primero) para elegir cuáles compartir.
+export function listarSesionesClaude(base = path.join(os.homedir(), '.claude', 'projects'), max = 150) {
+  const lista = []
+  if (fs.existsSync(base)) {
+    for (const proyecto of fs.readdirSync(base)) {
+      const dir = path.join(base, proyecto)
+      if (!fs.statSync(dir).isDirectory()) continue
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith('.jsonl')) continue
+        const ruta = path.join(dir, f)
+        const st = fs.statSync(ruta)
+        lista.push({ ruta, proyecto, fecha: st.mtime.toISOString(), kb: Math.round(st.size / 1024) })
+      }
+    }
+  }
+  lista.sort((a, b) => b.fecha.localeCompare(a.fecha))
+  const r = lista.slice(0, max)
+  for (const s of r) s.inicio = primerMensaje(s.ruta)
+  return r
+}
+
+function primerMensaje(ruta) {
+  try {
+    const fd = fs.openSync(ruta, 'r')
+    const buf = Buffer.alloc(64 * 1024)
+    const n = fs.readSync(fd, buf, 0, buf.length, 0)
+    fs.closeSync(fd)
+    for (const linea of buf.slice(0, n).toString('utf8').split('\n')) {
+      try {
+        const e = JSON.parse(linea)
+        if (e.type !== 'user' || e.isMeta) continue
+        const c = e.message?.content
+        const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join(' ') : ''
+        const limpio = t.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+        if (limpio) return limpio.slice(0, 160)
+      } catch {}
+    }
+  } catch {}
+  return ''
+}

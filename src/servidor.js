@@ -1,0 +1,480 @@
+// Servidor HTTP sin frameworks. API JSON + respuestas en vivo por SSE + archivos de la interfaz.
+import http from 'node:http'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { RAIZ } from './config.js'
+import { registrar } from './db.js'
+import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, hashClave } from './auth.js'
+import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude } from './conocimiento.js'
+import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
+
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
+
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion }) {
+  // estado.skills es un Map que se recarga cuando el admin crea una skill
+  const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
+  const publicoDir = path.join(RAIZ, 'public')
+  const carpetaSkillsPropias = config.carpetasSkills[0]
+  const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
+
+  const rutas = []
+  const ruta = (metodo, patron, fn, opciones = {}) => {
+    const claves = []
+    const rx = new RegExp('^' + patron.replace(/:(\w+)/g, (_m, k) => (claves.push(k), '([^/]+)')) + '$')
+    rutas.push({ metodo, rx, claves, fn, ...opciones })
+  }
+
+  // ---------- utilidades ----------
+  const json = (res, codigo, datos) => {
+    res.writeHead(codigo, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(datos))
+  }
+  const leerCuerpo = (req, max = 2 * 1024 * 1024) =>
+    new Promise((resolve, reject) => {
+      let largo = 0
+      const partes = []
+      req.on('data', (d) => {
+        largo += d.length
+        if (largo > max) {
+          reject(Object.assign(new Error('Cuerpo demasiado grande'), { codigo: 413 }))
+          req.destroy()
+        } else partes.push(d)
+      })
+      req.on('end', () => {
+        try {
+          resolve(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {})
+        } catch {
+          reject(Object.assign(new Error('JSON inválido'), { codigo: 400 }))
+        }
+      })
+      req.on('error', reject)
+    })
+  const cookie = (req, nombre) => {
+    const m = new RegExp(`(?:^|;\\s*)${nombre}=([^;]+)`).exec(req.headers.cookie || '')
+    return m ? decodeURIComponent(m[1]) : null
+  }
+  const error = (codigo, mensaje) => Object.assign(new Error(mensaje), { codigo })
+  const espacioDe = (u) => {
+    const d = path.join(config.datos, 'espacios', u.usuario)
+    fs.mkdirSync(d, { recursive: true })
+    return d
+  }
+
+  // ---------- sesión ----------
+  ruta('POST', '/api/login', async (req, res, { cuerpo }) => {
+    const r = iniciarSesion(db, cuerpo.usuario, cuerpo.clave)
+    if (!r) throw error(401, 'Usuario o contraseña incorrectos')
+    const seguro = config.cookieSegura ? '; Secure' : ''
+    res.setHeader('set-cookie', `mesa_sesion=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${14 * 86400}${seguro}`)
+    json(res, 200, { usuario: r.usuario })
+  }, { publica: true })
+
+  ruta('POST', '/api/logout', async (req, res) => {
+    cerrarSesion(db, cookie(req, 'mesa_sesion'))
+    res.setHeader('set-cookie', 'mesa_sesion=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+    json(res, 200, { ok: true })
+  })
+
+  ruta('GET', '/api/yo', async (req, res, { u }) => {
+    json(res, 200, {
+      usuario: publico(u),
+      paquetes: paquetesDe(db, u).map((p) => ({ id: p.id, nombre: p.nombre, descripcion: p.descripcion })),
+      skills: skillsDe(db, u, estado.skills).map((s) => ({ nombre: s.nombre, descripcion: s.descripcion })),
+      gasto_hoy: Number(orquestador.gastoHoy(u.id).toFixed(4)),
+      pc_conectada: puente.conectado(u.id),
+      pc_info: puente.info(u.id),
+      cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo() },
+      modo_prueba: ajustes.general().modo_prueba,
+    })
+  })
+
+  ruta('POST', '/api/clave', async (req, res, { u, cuerpo }) => {
+    if (!cuerpo.nueva || cuerpo.nueva.length < 8) throw error(400, 'La contraseña nueva debe tener al menos 8 caracteres')
+    if (!iniciarSesion(db, u.usuario, cuerpo.actual)) throw error(401, 'La contraseña actual no coincide')
+    db.prepare('UPDATE usuarios SET clave_hash = ? WHERE id = ?').run(hashClave(cuerpo.nueva), u.id)
+    json(res, 200, { ok: true })
+  })
+
+  // ---------- conversaciones ----------
+  ruta('GET', '/api/conversaciones', async (req, res, { u }) => {
+    json(res, 200, db.prepare('SELECT id, titulo, creado FROM conversaciones WHERE usuario_id = ? ORDER BY id DESC LIMIT 200').all(u.id))
+  })
+  ruta('POST', '/api/conversaciones', async (req, res, { u }) => {
+    const id = Number(db.prepare('INSERT INTO conversaciones (usuario_id) VALUES (?)').run(u.id).lastInsertRowid)
+    json(res, 200, { id, titulo: 'Nueva conversación' })
+  })
+  ruta('GET', '/api/conversaciones/:id/mensajes', async (req, res, { u, p }) => {
+    const c = db.prepare('SELECT id FROM conversaciones WHERE id = ? AND usuario_id = ?').get(p.id, u.id)
+    if (!c) throw error(404, 'No existe')
+    json(res, 200, db.prepare('SELECT id, rol, texto, creado FROM mensajes WHERE conversacion_id = ? ORDER BY id').all(c.id))
+  })
+  ruta('DELETE', '/api/conversaciones/:id', async (req, res, { u, p }) => {
+    db.prepare('DELETE FROM conversaciones WHERE id = ? AND usuario_id = ?').run(p.id, u.id)
+    json(res, 200, { ok: true })
+  })
+
+  // Pregunta con respuesta en vivo (SSE): estado, plan, herramientas, aprobaciones y respuesta final.
+  ruta('POST', '/api/conversaciones/:id/preguntar', async (req, res, { u, p, cuerpo }) => {
+    const texto = String(cuerpo.texto || '').trim()
+    if (!texto) throw error(400, 'Escribe algo')
+    if (texto.length > 20000) throw error(400, 'Mensaje demasiado largo (máx. 20,000 caracteres)')
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' })
+    let abierto = true
+    req.on('close', () => (abierto = false))
+    const emitir = (ev) => abierto && res.write(`data: ${JSON.stringify(ev)}\n\n`)
+    const latido = setInterval(() => abierto && res.write(': latido\n\n'), 15000)
+    const pedirAprobacion = (descripcion) =>
+      new Promise((resolve) => {
+        const id = crypto.randomUUID()
+        const timer = setTimeout(() => {
+          aprobaciones.delete(id)
+          resolve(false)
+        }, 5 * 60000)
+        aprobaciones.set(id, { usuarioId: u.id, resolver: resolve, timer, descripcion })
+        emitir({ tipo: 'aprobacion', id, descripcion })
+      })
+    try {
+      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto, emitir, pedirAprobacion })
+    } catch (e) {
+      emitir({ tipo: 'error', texto: e.message })
+    } finally {
+      clearInterval(latido)
+      res.end()
+    }
+  })
+
+  ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
+    const a = aprobaciones.get(p.id)
+    if (!a || a.usuarioId !== u.id) throw error(404, 'Aprobación no encontrada o vencida')
+    clearTimeout(a.timer)
+    aprobaciones.delete(p.id)
+    registrar(db, u.id, cuerpo.si ? 'aprobo' : 'rechazo', a.descripcion)
+    a.resolver(!!cuerpo.si)
+    json(res, 200, { ok: true })
+  })
+
+  // ---------- navegador: control manual de la persona (iniciar sesión, ver qué hace la IA) ----------
+  const conNavegador = (u) => {
+    if (!u.puede_navegador) throw error(403, 'No tienes navegador habilitado')
+    return navegador
+  }
+  ruta('GET', '/api/navegador/captura', async (req, res, { u }) => {
+    const img = await conNavegador(u).captura(u)
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' })
+    res.end(img)
+  })
+  ruta('POST', '/api/navegador/ir', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).ir(u, String(cuerpo.url || ''))
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/clic', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).clicXY(u, cuerpo.x, cuerpo.y)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/teclear', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).teclear(u, cuerpo.texto)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/tecla', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).teclaManual(u, cuerpo.tecla)
+    json(res, 200, { ok: true })
+  })
+
+  // ---------- PC de la persona ----------
+  ruta('POST', '/api/pc/token', async (req, res, { u }) => {
+    if (!u.puede_pc) throw error(403, 'El administrador no te ha habilitado el acceso a tu PC')
+    json(res, 200, { token: nuevoTokenPuente(db, u.id) })
+  })
+  // El agente de la PC usa su llave (Bearer), no la cookie.
+  ruta('GET', '/api/puente/orden', async (req, res, { pc }) => {
+    const info = { sistema: String(req.headers['x-sistema'] || '').slice(0, 60), equipo: String(req.headers['x-equipo'] || '').slice(0, 60) }
+    const orden = await puente.esperarOrden(pc.id, info)
+    if (!orden) {
+      res.writeHead(204)
+      return res.end()
+    }
+    json(res, 200, orden)
+  }, { puente: true })
+  ruta('POST', '/api/puente/resultado', async (req, res, { pc, cuerpo }) => {
+    json(res, 200, { ok: puente.entregarResultado(pc.id, String(cuerpo.id), cuerpo.resultado) })
+  }, { puente: true, max: 8 * 1024 * 1024 })
+
+  // ---------- administración ----------
+  ruta('GET', '/api/admin/usuarios', async (req, res) => {
+    const filas = db.prepare('SELECT * FROM usuarios ORDER BY usuario').all()
+    json(res, 200, filas.map((f) => ({
+      ...publico(f),
+      gasto_hoy: Number(orquestador.gastoHoy(f.id).toFixed(4)),
+      paquetes: db.prepare('SELECT paquete_id FROM permisos_paquete WHERE usuario_id = ?').all(f.id).map((r) => r.paquete_id),
+      skills: db.prepare('SELECT skill FROM permisos_skill WHERE usuario_id = ?').all(f.id).map((r) => r.skill),
+      pc_conectada: puente.conectado(f.id),
+    })))
+  }, { admin: true })
+  ruta('POST', '/api/admin/usuarios', async (req, res, { u, cuerpo }) => {
+    if (cuerpo.rol === 'dev' && u.rol !== 'dev') throw error(403, 'Solo el desarrollador crea otro dev')
+    const id = crearUsuario(db, cuerpo)
+    json(res, 200, { id })
+  }, { admin: true })
+  ruta('PATCH', '/api/admin/usuarios/:id', async (req, res, { u, cuerpo, p }) => {
+    const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', nombre: 'nombre' }
+    for (const [k, col] of Object.entries(campos)) {
+      if (cuerpo[k] === undefined) continue
+      let v = cuerpo[k]
+      if (k === 'rol' && !['admin', 'miembro', ...(u.rol === 'dev' ? ['dev'] : [])].includes(v)) throw error(400, 'rol inválido')
+      if (k === 'pc' || k === 'navegador') v = v ? 1 : 0
+      if (k === 'tope') v = Number(v)
+      db.prepare(`UPDATE usuarios SET ${col} = ? WHERE id = ?`).run(v, p.id)
+    }
+    if (cuerpo.clave) {
+      if (cuerpo.clave.length < 8) throw error(400, 'La contraseña debe tener al menos 8 caracteres')
+      db.prepare('UPDATE usuarios SET clave_hash = ? WHERE id = ?').run(hashClave(cuerpo.clave), p.id)
+      db.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(p.id)
+    }
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  ruta('DELETE', '/api/admin/usuarios/:id', async (req, res, { u, p }) => {
+    if (Number(p.id) === u.id) throw error(400, 'No puedes borrarte a ti mismo')
+    db.prepare('DELETE FROM usuarios WHERE id = ?').run(p.id)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+
+  ruta('GET', '/api/admin/paquetes', async (req, res) => {
+    json(res, 200, db.prepare(
+      `SELECT p.id, p.nombre, p.descripcion, p.resumen,
+        (SELECT COUNT(*) FROM documentos d WHERE d.paquete_id = p.id) AS documentos,
+        (SELECT COUNT(*) FROM trozos t WHERE t.paquete_id = p.id) AS trozos
+       FROM paquetes p ORDER BY p.nombre`).all())
+  }, { admin: true })
+  ruta('GET', '/api/admin/paquetes/:id/documentos', async (req, res, { p }) => {
+    json(res, 200, db.prepare('SELECT id, titulo, origen, importado FROM documentos WHERE paquete_id = ? ORDER BY id DESC').all(p.id))
+  }, { admin: true })
+  ruta('POST', '/api/admin/paquetes', async (req, res, { cuerpo }) => {
+    if (!cuerpo.nombre) throw error(400, 'Falta el nombre')
+    json(res, 200, { id: crearPaquete(db, String(cuerpo.nombre).trim(), cuerpo.descripcion || '') })
+  }, { admin: true })
+  ruta('DELETE', '/api/admin/paquetes/:id', async (req, res, { p }) => {
+    db.prepare('DELETE FROM paquetes WHERE id = ?').run(p.id)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  ruta('DELETE', '/api/admin/documentos/:id', async (req, res, { p }) => {
+    db.prepare('DELETE FROM documentos WHERE id = ?').run(p.id)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  // Importar: rutas del servidor (conversaciones de Claude Code elegidas, carpetas, .md) o texto pegado.
+  ruta('POST', '/api/admin/paquetes/:id/importar', async (req, res, { u, p, cuerpo }) => {
+    const paqueteId = Number(p.id)
+    let total = { documentos: 0, trozos: 0 }
+    for (const r of cuerpo.rutas || []) {
+      if (!fs.existsSync(r)) throw error(400, `No existe: ${r}`)
+      const x = importarRuta(db, paqueteId, r)
+      total.documentos += x.documentos
+      total.trozos += x.trozos
+    }
+    // Documentos ya leídos en la PC de quien importa (chats de claude.ai o Claude Code elegidos uno por uno).
+    for (const d of (cuerpo.documentos || []).slice(0, 500)) {
+      if (!d.texto) continue
+      const x = agregarDocumento(db, paqueteId, { origen: String(d.origen || d.titulo).slice(0, 300), titulo: String(d.titulo || 'Chat').slice(0, 200), texto: String(d.texto) })
+      total.documentos++
+      total.trozos += x.trozos
+    }
+    if (cuerpo.texto) {
+      const x = agregarDocumento(db, paqueteId, { origen: `pegado:${cuerpo.titulo || Date.now()}`, titulo: cuerpo.titulo || 'Texto pegado', texto: String(cuerpo.texto) })
+      total.documentos++
+      total.trozos += x.trozos
+    }
+    registrar(db, u.id, 'importar', `${paqueteId}: ${JSON.stringify(total)}`)
+    json(res, 200, total)
+  }, { admin: true, max: 60 * 1024 * 1024 })
+  ruta('POST', '/api/admin/paquetes/:id/resumir', async (req, res, { u, p }) => {
+    const r = await resumirPaquete(db, Number(p.id), obrero)
+    json(res, 200, { resumen: db.prepare('SELECT resumen FROM paquetes WHERE id = ?').get(p.id).resumen, uso: r.uso })
+  }, { admin: true })
+  ruta('POST', '/api/admin/permisos', async (req, res, { cuerpo }) => {
+    const uid = Number(cuerpo.usuarioId)
+    if (cuerpo.paqueteId !== undefined) {
+      cuerpo.dar ? darPaquete(db, uid, Number(cuerpo.paqueteId)) : quitarPaquete(db, uid, Number(cuerpo.paqueteId))
+    }
+    if (cuerpo.skill !== undefined) {
+      if (cuerpo.dar) db.prepare('INSERT OR IGNORE INTO permisos_skill (usuario_id, skill) VALUES (?, ?)').run(uid, String(cuerpo.skill))
+      else db.prepare('DELETE FROM permisos_skill WHERE usuario_id = ? AND skill = ?').run(uid, String(cuerpo.skill))
+    }
+    json(res, 200, { ok: true })
+  }, { admin: true })
+
+  // Lista las conversaciones de Claude Code de ESTA máquina para que el admin elija cuáles compartir.
+  ruta('GET', '/api/admin/claude-sesiones', async (req, res) => {
+    json(res, 200, listarSesionesClaude(config.carpetaClaude))
+  }, { admin: true })
+
+  ruta('GET', '/api/admin/skills', async (req, res) => {
+    json(res, 200, [...estado.skills.values()].map((s) => ({ nombre: s.nombre, descripcion: s.descripcion, carpeta: s.carpeta })))
+  }, { admin: true })
+  ruta('GET', '/api/admin/skills/:nombre', async (req, res, { p }) => {
+    const s = estado.skills.get(decodeURIComponent(p.nombre))
+    if (!s) throw error(404, 'No existe')
+    json(res, 200, { nombre: s.nombre, descripcion: s.descripcion, cuerpo: leerFrontmatter(fs.readFileSync(s.archivo, 'utf8')).cuerpo })
+  }, { admin: true })
+  ruta('POST', '/api/admin/skills', async (req, res, { u, cuerpo }) => {
+    let texto = cuerpo.cuerpo
+    if (!texto && cuerpo.basadaEn) {
+      const base = estado.skills.get(cuerpo.basadaEn)
+      if (!base) throw error(404, 'Skill base no encontrada')
+      texto = leerFrontmatter(fs.readFileSync(base.archivo, 'utf8')).cuerpo
+    }
+    guardarSkill(carpetaSkillsPropias, { nombre: cuerpo.nombre, descripcion: cuerpo.descripcion, cuerpo: texto })
+    estado.skills = cargarSkills(config.carpetasSkills)
+    registrar(db, u.id, 'skill_guardada', cuerpo.nombre)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  ruta('POST', '/api/admin/skills-recargar', async (req, res) => {
+    estado.skills = cargarSkills(config.carpetasSkills)
+    json(res, 200, { total: estado.skills.size })
+  }, { admin: true })
+
+  ruta('GET', '/api/admin/consumo', async (req, res) => {
+    json(res, 200, {
+      por_usuario: db.prepare(
+        `SELECT u.usuario, date(c.creado) AS dia, c.papel, COUNT(*) AS llamadas, SUM(c.entrada) AS entrada, SUM(c.salida) AS salida,
+          SUM(c.cache_lectura) AS cache_lectura, ROUND(SUM(c.usd), 5) AS usd
+         FROM consumo c JOIN usuarios u ON u.id = c.usuario_id
+         WHERE c.creado >= datetime('now', '-30 days')
+         GROUP BY u.usuario, dia, c.papel ORDER BY dia DESC, u.usuario`).all(),
+      por_pregunta: db.prepare(
+        `SELECT ROUND(AVG(t), 5) AS usd_promedio, COUNT(*) AS preguntas FROM (
+           SELECT SUM(usd) AS t FROM consumo WHERE creado >= datetime('now', '-30 days') AND conversacion_id IS NOT NULL
+           GROUP BY conversacion_id, strftime('%Y-%m-%d %H:%M', creado))`).get(),
+    })
+  }, { admin: true })
+  ruta('GET', '/api/admin/instrucciones', async (req, res) => json(res, 200, { texto: config.instrucciones || '' }), { admin: true })
+  ruta('PUT', '/api/admin/instrucciones', async (req, res, { cuerpo }) => {
+    config.instrucciones = String(cuerpo.texto || '')
+    fs.mkdirSync(config.datos, { recursive: true })
+    fs.writeFileSync(path.join(config.datos, 'instrucciones.md'), config.instrucciones)
+    json(res, 200, { ok: true, nota: 'Se aplica a las preguntas nuevas.' })
+  }, { admin: true })
+
+  // ---------- subir skills desde una carpeta de la PC (formato Claude: carpeta con SKILL.md) ----------
+  ruta('POST', '/api/admin/skills-subir', async (req, res, { u, cuerpo }) => {
+    const base = path.resolve(carpetaSkillsPropias)
+    let n = 0
+    for (const s of (cuerpo.skills || []).slice(0, 200)) {
+      if (!/^[a-z0-9][a-z0-9._-]{0,60}$/i.test(s.nombre || '')) continue
+      const archivos = s.archivos || {}
+      if (typeof archivos['SKILL.md'] !== 'string') continue
+      for (const [rel, contenido] of Object.entries(archivos)) {
+        const destino = path.resolve(base, s.nombre, rel)
+        if (!destino.startsWith(base + path.sep) || typeof contenido !== 'string') continue
+        fs.mkdirSync(path.dirname(destino), { recursive: true })
+        fs.writeFileSync(destino, contenido)
+      }
+      n++
+    }
+    estado.skills = cargarSkills(config.carpetasSkills)
+    registrar(db, u.id, 'skills_subidas', String(n))
+    json(res, 200, { subidas: n, total: estado.skills.size })
+  }, { admin: true, max: 30 * 1024 * 1024 })
+
+  // ---------- primera instalación (sin terminal) ----------
+  ruta('GET', '/api/instalacion', async (req, res) => {
+    json(res, 200, { necesaria: db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n === 0 })
+  }, { publica: true })
+  ruta('POST', '/api/instalacion', async (req, res, { cuerpo }) => {
+    if (db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n > 0) throw error(409, 'Ya está instalado')
+    const codigo = instalacion?.codigo
+    if (!codigo || String(cuerpo.codigo || '') !== codigo) throw error(403, 'Código de instalación incorrecto (sale en la consola del servidor o lo pone la app sola)')
+    crearUsuario(db, { usuario: cuerpo.usuario, nombre: cuerpo.nombre, clave: cuerpo.clave, rol: 'dev', tope: 50, pc: true, navegador: true })
+    instalacion.codigo = null
+    json(res, 200, { ok: true })
+  }, { publica: true })
+
+  // ---------- modo dev: llaves, modelos, topes, modo prueba y registro de llamadas ----------
+  ruta('GET', '/api/dev/ajustes', async (req, res) => {
+    json(res, 200, {
+      ...ajustes.general(),
+      llaves: ajustes.llavesVisibles(),
+      gasto_claude_mes: Number(proveedores.gastoClaudeMes().toFixed(4)),
+      respaldo: proveedores.motivoRespaldo(),
+    })
+  }, { dev: true })
+  ruta('PUT', '/api/dev/ajustes', async (req, res, { u, cuerpo }) => {
+    for (const [nombre, valor] of Object.entries(cuerpo.llaves || {})) ajustes.guardarLlave(nombre, valor)
+    const g = ajustes.guardarGeneral(cuerpo)
+    registrar(db, u.id, 'ajustes_dev', JSON.stringify({ ...g, llaves: Object.keys(cuerpo.llaves || {}) }))
+    json(res, 200, { ok: true })
+  }, { dev: true })
+  // Llamada mínima para comprobar llave y modelo (gasta una fracción de centavo).
+  ruta('POST', '/api/dev/probar', async (req, res, { u, cuerpo }) => {
+    const g = ajustes.general()
+    const papel = cuerpo.papel === 'cabeza' ? 'cabeza' : 'obrero'
+    const prov = proveedores.construir(g[papel], papel)
+    const inicio = Date.now()
+    try {
+      const r = await prov.chat({ system: 'Contesta solo: OK', mensajes: [{ rol: 'user', texto: 'Prueba de conexión' }], maxTokens: papel === 'cabeza' ? 2000 : 20 })
+      json(res, 200, { ok: true, modelo: r.modelo, ms: Date.now() - inicio, texto: r.texto.slice(0, 80), uso: r.uso })
+    } catch (e) {
+      json(res, 200, { ok: false, ms: Date.now() - inicio, error: e.message })
+    }
+  }, { dev: true })
+  ruta('GET', '/api/dev/registro', async (req, res) => {
+    json(res, 200, {
+      llamadas: db.prepare(
+        `SELECT c.creado, u.usuario, c.papel, c.modelo, c.entrada, c.salida, c.cache_lectura, ROUND(c.usd, 6) AS usd
+         FROM consumo c LEFT JOIN usuarios u ON u.id = c.usuario_id ORDER BY c.id DESC LIMIT 200`).all(),
+      bitacora: db.prepare(
+        `SELECT b.creado, u.usuario, b.accion, b.detalle FROM bitacora b LEFT JOIN usuarios u ON u.id = b.usuario_id ORDER BY b.id DESC LIMIT 100`).all(),
+      mes: db.prepare(
+        `SELECT CASE WHEN modelo LIKE 'claude%' THEN 'Claude' ELSE 'DeepSeek/otros' END AS proveedor, COUNT(*) AS llamadas, ROUND(SUM(usd), 4) AS usd
+         FROM consumo WHERE strftime('%Y-%m', creado) = strftime('%Y-%m', 'now') GROUP BY 1`).all(),
+    })
+  }, { dev: true })
+
+  // ---------- despachador ----------
+  async function manejar(req, res) {
+    const url = new URL(req.url, 'http://x')
+    if (!url.pathname.startsWith('/api/')) return servirEstatico(url.pathname, res)
+    const r = rutas.find((x) => x.metodo === req.method && x.rx.test(url.pathname))
+    if (!r) return json(res, 404, { error: 'No existe' })
+    try {
+      const m = r.rx.exec(url.pathname)
+      const p = Object.fromEntries(r.claves.map((k, i) => [k, decodeURIComponent(m[i + 1])]))
+      const contexto = { p, url }
+      if (r.puente) {
+        const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+        contexto.pc = usuarioDePuente(db, token)
+        if (!contexto.pc) throw error(401, 'Llave de PC inválida')
+      } else if (!r.publica) {
+        contexto.u = usuarioDeToken(db, cookie(req, 'mesa_sesion'))
+        if (!contexto.u) throw error(401, 'Inicia sesión')
+        if (r.admin && !esAdmin(contexto.u)) throw error(403, 'Solo administradores')
+        if (r.dev && contexto.u.rol !== 'dev') throw error(403, 'Solo el desarrollador (modo dev)')
+      }
+      // Protección CSRF: toda petición que cambia algo debe traer la cabecera propia (los formularios ajenos no pueden).
+      if (req.method !== 'GET' && !r.puente && req.headers['x-mesa'] !== '1') throw error(403, 'Falta cabecera x-mesa')
+      contexto.cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req, r.max)
+      contexto.u && (contexto.u.puede_navegador = !!contexto.u.puede_navegador, contexto.u.puede_pc = !!contexto.u.puede_pc)
+      await r.fn(req, res, contexto)
+    } catch (e) {
+      if (res.headersSent) return res.end()
+      json(res, e.codigo || (/UNIQUE/.test(e.message) ? 409 : 500), { error: /UNIQUE/.test(e.message) ? 'Ya existe' : e.message })
+    }
+  }
+
+  function servirEstatico(pathname, res) {
+    const archivo = path.normalize(path.join(publicoDir, pathname === '/' ? 'index.html' : pathname))
+    if (!archivo.startsWith(publicoDir) || !fs.existsSync(archivo) || fs.statSync(archivo).isDirectory()) {
+      res.writeHead(404)
+      return res.end('No existe')
+    }
+    res.writeHead(200, {
+      'content-type': TIPOS[path.extname(archivo)] || 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
+    })
+    fs.createReadStream(archivo).pipe(res)
+  }
+
+  return http.createServer(manejar)
+}
+

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LabCel IA</title>
+  <link rel="icon" href="/icono.png">
+  <link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+  <!-- Entrar -->
+  <section id="vista-login" class="login" hidden>
+    <form id="form-login" class="tarjeta">
+      <h1>LabCel IA</h1>
+      <p class="tenue">Tu asistente con el conocimiento del equipo.</p>
+      <label>Usuario <input name="usuario" autocomplete="username" required></label>
+      <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
+      <button class="primario">Entrar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- Primera instalación -->
+  <section id="vista-instalar" class="login" hidden>
+    <form id="form-instalar" class="tarjeta">
+      <h1>LabCel IA</h1>
+      <p>Primera vez: crea la cuenta del <strong>desarrollador</strong> (modo dev). Con ella pones las llaves, los modelos y das de alta al equipo.</p>
+      <label>Código de instalación <input name="codigo" required autocomplete="off"></label>
+      <label>Usuario <input name="usuario" required autocomplete="username"></label>
+      <label>Nombre <input name="nombre" required></label>
+      <label>Contraseña (8+) <input name="clave" type="password" required autocomplete="new-password"></label>
+      <button class="primario">Crear cuenta dev</button>
+      <p id="instalar-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- App -->
+  <div id="vista-app" class="app" hidden>
+    <aside class="lateral">
+      <div class="marca">LabCel IA</div>
+      <button id="nueva" class="primario ancho">+ Nueva conversación</button>
+      <ul id="lista-conv" class="lista-conv"></ul>
+      <div class="pie-lateral">
+        <div id="quien" class="tenue"></div>
+        <div id="gasto" class="tenue"></div>
+        <button id="salir" class="enlace">Salir</button>
+      </div>
+    </aside>
+
+    <main class="principal">
+      <nav class="pestanas">
+        <button data-pestana="chat" class="activa">Chat</button>
+        <button data-pestana="navegador">Navegador</button>
+        <button data-pestana="pc">Mi PC</button>
+        <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
+        <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
+        <span id="aviso-cabeza" class="tenue aviso-cabeza"></span>
+      </nav>
+
+      <section id="p-chat" class="panel">
+        <div id="mensajes" class="mensajes">
+          <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
+        </div>
+        <form id="form-chat" class="caja">
+          <textarea id="entrada" rows="2" placeholder="Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)"></textarea>
+          <button class="primario" id="enviar">Enviar</button>
+        </form>
+      </section>
+
+      <section id="p-navegador" class="panel" hidden>
+        <div class="barra">
+          <input id="nav-url" placeholder="https://mail.google.com">
+          <button id="nav-ir">Ir</button>
+          <button id="nav-refrescar">Actualizar</button>
+          <label class="tenue"><input type="checkbox" id="nav-auto" checked> en vivo</label>
+        </div>
+        <p class="tenue">Este es el navegador de tu asistente. Inicia sesión tú aquí (clic en la imagen y escribe abajo): la IA nunca ve tus contraseñas.</p>
+        <div class="nav-vista"><img id="nav-img" alt="Vista del navegador"></div>
+        <div class="barra">
+          <input id="nav-texto" placeholder="Texto para escribir en la página">
+          <button id="nav-escribir">Escribir</button>
+          <button data-tecla="Enter">Enter</button>
+          <button data-tecla="Tab">Tab</button>
+          <button data-tecla="Backspace">Borrar</button>
+        </div>
+      </section>
+
+      <section id="p-pc" class="panel" hidden>
+        <div class="tarjeta">
+          <h2>Mi PC</h2>
+          <p id="pc-estado"></p>
+          <div id="pc-escritorio" hidden>
+            <p>Deja que tu asistente use esta computadora (archivos, comandos, abrir programas). Antes de algo delicado te pide permiso.</p>
+            <label class="fila"><input type="checkbox" id="pc-confirmar"> Pedirme también confirmación aquí en la PC</label>
+            <div class="fila"><button id="pc-conectar" class="primario">Conectar esta PC</button><button id="pc-desconectar">Desconectar</button></div>
+          </div>
+          <div id="pc-web">
+            <p>Para que tu asistente use tu computadora, instala la app <strong>LabCel IA</strong> en ella y pulsa «Conectar esta PC» en esta pestaña.</p>
+            <details><summary class="tenue">Sin la app (avanzado)</summary>
+              <p>Copia <code>agente-pc/agente-pc.js</code>, instala Node.js 18+ y corre el comando que aparece:</p>
+              <button id="pc-token">Generar llave</button>
+              <pre id="pc-comando" hidden></pre>
+            </details>
+          </div>
+          <p class="tenue">Generar otra llave invalida la anterior. Antes de cualquier acción peligrosa te pedimos el sí aquí en la web.</p>
+        </div>
+        <div class="tarjeta">
+          <h3>Cambiar mi contraseña</h3>
+          <form id="form-clave" class="fila">
+            <input name="actual" type="password" placeholder="Actual" autocomplete="current-password">
+            <input name="nueva" type="password" placeholder="Nueva (8+)" autocomplete="new-password">
+            <button>Cambiar</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="p-dev" class="panel" hidden></section>
+
+      <section id="p-admin" class="panel" hidden>
+        <div class="sub-pestanas">
+          <button data-sub="usuarios" class="activa">Usuarios</button>
+          <button data-sub="conocimiento">Conocimiento</button>
+          <button data-sub="skills">Skills</button>
+          <button data-sub="consumo">Consumo</button>
+          <button data-sub="reglas">Reglas</button>
+        </div>
+        <div id="admin-contenido"></div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

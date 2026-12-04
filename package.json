@@ -1,0 +1,89 @@
+{
+  "name": "labcel-ia",
+  "version": "1.0.0",
+  "description": "LabCel IA: asistente para el equipo. DeepSeek (vía OpenRouter) hace el trabajo; Claude decide solo lo difícil.",
+  "main": "escritorio/main.cjs",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "start": "node src/iniciar.js",
+    "app": "electron .",
+    "app:win": "electron-builder --win",
+    "app:mac": "electron-builder --mac"
+  },
+  "author": "LabCel",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "playwright-core": "^1.65.2"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
+  },
+  "productName": "LabCel IA",
+  "private": true,
+  "build": {
+    "appId": "mx.labcel.ia",
+    "productName": "LabCel IA",
+    "copyright": "LabCel",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "public/**",
+      "escritorio/**",
+      "agente-pc/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/playwright-core/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "LabCel IA",
+      "artifactName": "LabCel-IA-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "artifactName": "LabCel-IA-${version}-${arch}.${ext}",
+      "identity": "-"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    }
+  }
+}

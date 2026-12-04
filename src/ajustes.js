@@ -1,0 +1,109 @@
+// Ajustes del modo dev guardados en la base: modelos, modo y LLAVES (cifradas con AES-256-GCM).
+// La clave de cifrado vive en <datos>/secreto.key (se crea sola, solo la lee el servidor).
+// Así las llaves son del desarrollador que instala el servidor, no de nadie más, y nunca salen completas por la API.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+export const LLAVES = ['anthropic', 'openrouter', 'deepseek']
+
+export const AJUSTES_INICIALES = {
+  // OpenRouter por defecto: una sola llave para DeepSeek (y otros modelos si se quiere).
+  obrero: { proveedor: 'openrouter', modelo: 'deepseek/deepseek-chat' },
+  // Claude solo para lo que lo necesita. Por defecto a través de OpenRouter (la misma llave que DeepSeek, sin cuenta
+  // de API de Anthropic). Con llave propia de Anthropic: proveedor 'claude', modelo 'claude-opus-5-5'.
+  // Si no hay llave o se llega al tope, decide DeepSeek.
+  cabeza: { proveedor: 'openrouter', modelo: 'anthropic/claude-sonnet-5.5', esfuerzo: 'low' },
+  tope_claude_mes_usd: 5,
+  modo: 'auto', // 'auto' | 'siempre_cabeza' | 'sin_claude'
+  modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
+}
+
+export function crearAjustes(db, carpetaDatos) {
+  db.exec('CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)')
+  let secreto
+  if (carpetaDatos) {
+    const archivo = path.join(carpetaDatos, 'secreto.key')
+    if (!fs.existsSync(archivo)) {
+      fs.mkdirSync(carpetaDatos, { recursive: true })
+      fs.writeFileSync(archivo, crypto.randomBytes(32).toString('hex'), { mode: 0o600 })
+    }
+    secreto = Buffer.from(fs.readFileSync(archivo, 'utf8').trim(), 'hex')
+  } else {
+    secreto = crypto.randomBytes(32) // pruebas en memoria
+  }
+
+  const cifrar = (texto) => {
+    const iv = crypto.randomBytes(12)
+    const c = crypto.createCipheriv('aes-256-gcm', secreto, iv)
+    const datos = Buffer.concat([c.update(texto, 'utf8'), c.final()])
+    return `${iv.toString('hex')}:${c.getAuthTag().toString('hex')}:${datos.toString('hex')}`
+  }
+  const descifrar = (v) => {
+    const [iv, tag, datos] = v.split(':')
+    const d = crypto.createDecipheriv('aes-256-gcm', secreto, Buffer.from(iv, 'hex'))
+    d.setAuthTag(Buffer.from(tag, 'hex'))
+    return Buffer.concat([d.update(Buffer.from(datos, 'hex')), d.final()]).toString('utf8')
+  }
+
+  const leer = (clave) => db.prepare('SELECT valor FROM ajustes WHERE clave = ?').get(clave)?.valor
+  const escribir = (clave, valor) =>
+    db.prepare('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(clave, valor)
+  const borrar = (clave) => db.prepare('DELETE FROM ajustes WHERE clave = ?').run(clave)
+
+  const oyentes = new Set()
+  const avisar = () => oyentes.forEach((f) => f())
+
+  return {
+    alCambiar(f) {
+      oyentes.add(f)
+    },
+    general() {
+      const g = { ...AJUSTES_INICIALES }
+      const guardado = leer('general')
+      if (guardado) Object.assign(g, JSON.parse(guardado))
+      return g
+    },
+    guardarGeneral(cambios) {
+      const actual = this.general()
+      const nuevo = { ...actual }
+      if (cambios.cabeza) nuevo.cabeza = { ...actual.cabeza, ...cambios.cabeza }
+      if (cambios.obrero) nuevo.obrero = { ...actual.obrero, ...cambios.obrero }
+      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
+      if (!['auto', 'siempre_cabeza', 'sin_claude'].includes(nuevo.modo)) throw new Error('modo inválido')
+      if (!['claude', 'openrouter', 'deepseek'].includes(nuevo.cabeza.proveedor)) throw new Error('proveedor de cabeza inválido')
+      if (!['openrouter', 'deepseek', 'claude'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
+      nuevo.tope_claude_mes_usd = Math.max(0, Number(nuevo.tope_claude_mes_usd) || 0)
+      nuevo.modo_prueba = !!nuevo.modo_prueba
+      escribir('general', JSON.stringify(nuevo))
+      avisar()
+      return nuevo
+    },
+    // Llave en claro (solo para crear proveedores dentro del servidor). Variables de entorno como respaldo.
+    llave(nombre) {
+      const v = leer(`llave_${nombre}`)
+      if (v) return descifrar(v)
+      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY' }[nombre]] || null
+    },
+    guardarLlave(nombre, valor) {
+      if (!LLAVES.includes(nombre)) throw new Error('llave desconocida')
+      const v = String(valor || '').trim()
+      if (!v) borrar(`llave_${nombre}`)
+      else {
+        if (v.length < 10 || /\s/.test(v)) throw new Error('la llave no parece válida')
+        escribir(`llave_${nombre}`, cifrar(v))
+      }
+      avisar()
+    },
+    // Para mostrar en pantalla: solo los últimos 4 caracteres.
+    llavesVisibles() {
+      return Object.fromEntries(
+        LLAVES.map((n) => {
+          const v = this.llave(n)
+          const deEntorno = !leer(`llave_${n}`) && !!v
+          return [n, v ? { termina: v.slice(-4), origen: deEntorno ? 'variable de entorno' : 'guardada' } : null]
+        }),
+      )
+    },
+  }
+}

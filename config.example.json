@@ -1,0 +1,9 @@
+{
+  "puerto": 8787,
+  "host": "127.0.0.1",
+  "datos": "./datos",
+  "navegador": { "canal": "msedge", "sinVentana": true },
+  "maxContexto": 5000,
+  "trozos": 5,
+  "cookieSegura": false
+}

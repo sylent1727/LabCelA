@@ -1,0 +1,129 @@
+// Base de datos única (SQLite integrado en Node 24, sin dependencias).
+// Guarda: usuarios, sesiones de login, conversaciones, mensajes, paquetes de conocimiento
+// (con búsqueda FTS5), permisos por usuario, skills permitidas y consumo de tokens.
+import { DatabaseSync } from 'node:sqlite'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const ESQUEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS usuarios (
+  id INTEGER PRIMARY KEY,
+  usuario TEXT UNIQUE NOT NULL,
+  nombre TEXT NOT NULL,
+  clave_hash TEXT NOT NULL,
+  rol TEXT NOT NULL DEFAULT 'miembro',          -- 'dev' (instala y pone llaves) | 'admin' | 'miembro'
+  tope_diario_usd REAL NOT NULL DEFAULT 2.0,
+  puede_navegador INTEGER NOT NULL DEFAULT 1,
+  puede_pc INTEGER NOT NULL DEFAULT 0,
+  token_puente_hash TEXT,                        -- llave del agente de su PC (solo el hash)
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sesiones (
+  token_hash TEXT PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  expira TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversaciones (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  titulo TEXT NOT NULL DEFAULT 'Nueva conversación',
+  resumen TEXT NOT NULL DEFAULT '',              -- resumen acumulado (lo viejo se comprime aquí)
+  resumido_hasta INTEGER NOT NULL DEFAULT 0,     -- id del último mensaje ya metido al resumen
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS mensajes (
+  id INTEGER PRIMARY KEY,
+  conversacion_id INTEGER NOT NULL REFERENCES conversaciones(id) ON DELETE CASCADE,
+  rol TEXT NOT NULL,                              -- 'user' | 'assistant'
+  texto TEXT NOT NULL,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Paquete = un conjunto de conocimiento que el admin decide compartir (p. ej. «SUBS», «Bancos»).
+CREATE TABLE IF NOT EXISTS paquetes (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT UNIQUE NOT NULL,
+  descripcion TEXT NOT NULL DEFAULT '',
+  resumen TEXT NOT NULL DEFAULT ''               -- resumen corto del paquete (siempre barato de mandar)
+);
+
+CREATE TABLE IF NOT EXISTS documentos (
+  id INTEGER PRIMARY KEY,
+  paquete_id INTEGER NOT NULL REFERENCES paquetes(id) ON DELETE CASCADE,
+  origen TEXT NOT NULL,                           -- ruta o id de la conversación de Claude
+  titulo TEXT NOT NULL,
+  importado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS trozos (
+  id INTEGER PRIMARY KEY,
+  documento_id INTEGER NOT NULL REFERENCES documentos(id) ON DELETE CASCADE,
+  paquete_id INTEGER NOT NULL,
+  texto TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS trozos_fts USING fts5(
+  texto, content='trozos', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS trozos_ai AFTER INSERT ON trozos BEGIN
+  INSERT INTO trozos_fts(rowid, texto) VALUES (new.id, new.texto);
+END;
+CREATE TRIGGER IF NOT EXISTS trozos_ad AFTER DELETE ON trozos BEGIN
+  INSERT INTO trozos_fts(trozos_fts, rowid, texto) VALUES ('delete', old.id, old.texto);
+END;
+
+CREATE TABLE IF NOT EXISTS permisos_paquete (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  paquete_id INTEGER NOT NULL REFERENCES paquetes(id) ON DELETE CASCADE,
+  PRIMARY KEY (usuario_id, paquete_id)
+);
+
+CREATE TABLE IF NOT EXISTS permisos_skill (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  skill TEXT NOT NULL,                            -- nombre de la skill o '*' para todas
+  PRIMARY KEY (usuario_id, skill)
+);
+
+CREATE TABLE IF NOT EXISTS consumo (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER NOT NULL,
+  conversacion_id INTEGER,
+  papel TEXT NOT NULL,                            -- 'cabeza' | 'obrero' | 'triaje' | 'resumen'
+  modelo TEXT NOT NULL,
+  entrada INTEGER NOT NULL DEFAULT 0,
+  salida INTEGER NOT NULL DEFAULT 0,
+  cache_lectura INTEGER NOT NULL DEFAULT 0,
+  cache_escritura INTEGER NOT NULL DEFAULT 0,
+  usd REAL NOT NULL DEFAULT 0,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS bitacora (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER,
+  accion TEXT NOT NULL,
+  detalle TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`
+
+export function abrirBase(ruta) {
+  if (ruta !== ':memory:') fs.mkdirSync(path.dirname(ruta), { recursive: true })
+  const db = new DatabaseSync(ruta)
+  db.exec(ESQUEMA)
+  return db
+}
+
+export function registrar(db, usuarioId, accion, detalle = '') {
+  db.prepare('INSERT INTO bitacora (usuario_id, accion, detalle) VALUES (?, ?, ?)').run(
+    usuarioId ?? null,
+    accion,
+    String(detalle).slice(0, 2000),
+  )
+}
