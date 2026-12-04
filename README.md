@@ -4,21 +4,25 @@ App de escritorio (Windows y Mac) para que el equipo trabaje con IA. Cada person
 
 Todo lo de configuración (llaves, modelos, topes) lo pone **el dev** en la pestaña **Modo dev**. Se guarda cifrado en el servidor; nada va dentro del instalador.
 
+**Para dejarlo funcionando con el equipo** (dónde poner el servidor, prueba con llaves reales, cargar contenido, revisar en Mac): [docs/SERVIDOR.md](docs/SERVIDOR.md).
+
+Los instaladores están en los **Releases** del repo.
+
 ---
 
 ## Instalar
 
 | Sistema | Archivo | Primera vez |
 |---|---|---|
-| Windows | `LabCel-IA-Setup-1.0.0.exe` | Si Windows dice «protegió su PC»: **Más información → Ejecutar de todas formas** (el instalador no está firmado). |
-| Mac con chip Apple (M1–M4) / Mac Intel | `LabCel-IA-1.0.0-arm64.dmg` / `LabCel-IA-1.0.0-x64.dmg` | Arrastra a Aplicaciones y ábrela. Como no está firmada con certificado de Apple, la primera vez: **Configuración del Sistema → Privacidad y seguridad → «Abrir de todas formas»**. Si dice que «está dañada», en Terminal: `xattr -cr "/Applications/LabCel IA.app"` y vuelve a abrirla. |
+| Windows | `LabCel-IA-Setup-<versión>.exe` | Si Windows dice «protegió su PC»: **Más información → Ejecutar de todas formas** (el instalador no está firmado). En computadoras con **Control inteligente de aplicaciones** activado (Seguridad de Windows → Control de aplicaciones y navegador), Windows puede bloquear la app sin opción de abrirla: ahí la solución de fondo es firmar el instalador con un certificado de firma de código. |
+| Mac con chip Apple (M1–M4) / Mac Intel | `LabCel-IA-<versión>-arm64.dmg` / `LabCel-IA-<versión>-x64.dmg` | Arrastra a Aplicaciones y ábrela. Como no está firmada con certificado de Apple, la primera vez: **Configuración del Sistema → Privacidad y seguridad → «Abrir de todas formas»**. Si dice que «está dañada», en Terminal: `xattr -cr "/Applications/LabCel IA.app"` y vuelve a abrirla. |
 
 Al abrirla hay dos caminos:
 
 - **Entrar al servidor de mi equipo** (cada persona): escribe la dirección que le da el dev.
 - **Modo dev: esta computadora es el servidor** (solo el dev): la app corre el servidor aquí. Marca «Permitir que mi equipo se conecte» si otras personas van a entrar desde la misma red; el menú **LabCel IA → Dirección para el equipo** muestra qué dirección pasarles.
 
-Para que entren desde fuera de la oficina, el servidor debe tener una dirección accesible (un equipo siempre encendido con Tailscale, o un VPS: ver «Servidor sin la app»). El menú **LabCel IA → Cambiar de servidor…** vuelve a esta pantalla.
+Para que entren desde fuera de la oficina, el servidor debe tener una dirección accesible (una computadora siempre encendida con Tailscale, o un VPS: ver [docs/SERVIDOR.md](docs/SERVIDOR.md)). El menú **LabCel IA → Cambiar de servidor…** vuelve a esta pantalla.
 
 ## Primera vez (dev)
 
@@ -91,7 +95,32 @@ Cada persona tiene un navegador propio (usa el Edge o Chrome ya instalado en el 
 
 Sin la app (avanzado): `node agente-pc/agente-pc.js --servidor <dirección> --llave <la de «Generar llave»>`.
 
-## Servidor sin la app (VPS u oficina)
+## Copias de seguridad
+
+Cada día el servidor guarda un respaldo (.zip con la base de datos, la clave de las llaves, skills e instrucciones) y conserva los 14 más nuevos. En **Modo dev → Copias de seguridad** se puede respaldar al momento, descargar cualquiera y elegir una carpeta extra donde copiar cada uno (OneDrive, Google Drive o un disco externo: lo que protege si se descompone la computadora). **El respaldo trae la clave de las llaves de API: guárdalo en privado.**
+
+Restaurar: en la app, menú **LabCel IA → Restaurar respaldo…** (cuando esa computadora es el servidor). En un VPS: apaga el servicio y corre `node src/cli.js restaurar <respaldo.zip>`. Lo que había antes se guarda en `datos/antes-de-restaurar-…`.
+
+## Actualizaciones de la app
+
+Cada app busca versiones nuevas al abrir y cada 6 horas, a través del servidor del equipo (que las baja de los Releases de GitHub; la app no lleva ningún token). En Windows se baja sola y pregunta «Reiniciar y actualizar». En Mac avisa y abre la descarga del .dmg (sin firma de Apple no se puede instalar sola). También en el menú **LabCel IA → Buscar actualizaciones…**.
+
+Para que funcione con el repo privado: **Modo dev → Actualizaciones**, token de GitHub de solo lectura (Fine-grained, solo este repo, «Contents: Read-only»).
+
+Publicar una versión nueva: sube `version` en `package.json`, haz commit y empuja una etiqueta `v<versión>` (`git tag v1.2.0 && git push origin v1.2.0`). GitHub construye los instaladores y crea el Release; las apps se actualizan solas.
+
+## Revisar las conversaciones del equipo
+
+**Administración → Conversaciones**: elige a la persona y lee sus conversaciones (solo lectura, con el costo de cada una). Cada vez que alguien abre conversaciones ajenas queda en la bitácora (Modo dev). Un admin no ve las de la cuenta dev. El equipo ve en la app el aviso de que sus conversaciones pueden revisarse.
+
+## Servidor siempre prendido
+
+- **En una computadora de la oficina:** modo dev + menú **LabCel IA → Abrir al encender la computadora**. Cerrar la ventana no apaga el servidor (queda en la bandeja); para apagarlo: clic derecho en el ícono → Salir.
+- **En un VPS:** servicio de systemd y HTTPS con Caddy, archivos en `despliegue/`.
+
+Paso a paso de ambas en [docs/SERVIDOR.md](docs/SERVIDOR.md).
+
+## Servidor sin la app (terminal)
 
 ```powershell
 npm install
@@ -108,7 +137,7 @@ npm run app          # probar la app sin instalar
 npm run app:win      # dist\LabCel-IA-Setup-<versión>.exe
 ```
 
-El de Mac se construye en una Mac (`npm run app:mac`) o en GitHub: sube el proyecto a un repositorio, ve a **Actions → Construir app → Run workflow** y descarga los instaladores de Windows y Mac de la corrida (`.github/workflows/app.yml`). Si subes una etiqueta `v1.0.1`, además crea un Release.
+El de Mac se construye en una Mac (`npm run app:mac`) o en GitHub: sube el proyecto a un repositorio, ve a **Actions → Construir app → Run workflow** y descarga los instaladores de Windows y Mac de la corrida (`.github/workflows/app.yml`). Si empujas una etiqueta `v<versión>`, además crea el Release (que es de donde se actualizan las apps).
 
 ## Seguridad
 

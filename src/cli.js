@@ -6,6 +6,8 @@
 //   node src/cli.js dar <usuario> "<Paquete>"                  le da un paquete a un usuario
 //   node src/cli.js skill <usuario> <skill|*>                  le da una skill (o todas) a un usuario
 //   node src/cli.js consumo                                    gasto de los últimos 7 días
+//   node src/cli.js respaldar                                  hace un respaldo ahora (en <datos>/respaldos)
+//   node src/cli.js restaurar <respaldo.zip>                   restaura un respaldo (con el servidor APAGADO)
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,6 +16,8 @@ import { cargarConfig } from './config.js'
 import { abrirBase } from './db.js'
 import { crearUsuario } from './auth.js'
 import { crearPaquete, importarRuta, darPaquete, leerJsonlClaudeCode } from './conocimiento.js'
+import { crearAjustes } from './ajustes.js'
+import { crearRespaldos, restaurarRespaldo } from './respaldos.js'
 
 const config = cargarConfig()
 const db = abrirBase(path.join(config.datos, 'mesa.db'))
@@ -79,8 +83,20 @@ try {
         ).all(),
       )
       break
+    case 'respaldar': {
+      const r = crearRespaldos({ db, carpetaDatos: config.datos, ajustes: crearAjustes(db, config.datos) }).hacer('terminal')
+      console.log(`Respaldo: ${path.join(config.datos, 'respaldos', r.nombre)} (${r.kb} KB)${r.copia ? ' · copia en ' + r.copia : ''}${r.errorCopia ? ' · ' + r.errorCopia : ''}`)
+      break
+    }
+    case 'restaurar': {
+      if (!args[0] || !fs.existsSync(args[0])) throw new Error('Indica el archivo .zip del respaldo')
+      db.close()
+      const r = restaurarRespaldo(path.resolve(args[0]), config.datos)
+      console.log(`Restaurado (${r.restaurados} archivos). Lo que había antes quedó en ${r.anterior}. Ya puedes arrancar el servidor.`)
+      break
+    }
     default:
-      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
+      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 11).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
   }
 } catch (e) {
   console.error('Error:', e.message)

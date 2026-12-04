@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -48,7 +48,7 @@ async function arrancarLocal(compartirRed) {
     host: compartirRed ? '0.0.0.0' : '127.0.0.1',
     navegador: { canal: process.platform === 'darwin' ? 'chrome' : 'msedge', sinVentana: true },
   })
-  const { servidor, navegador, instalacion } = armar(config)
+  const { servidor, navegador, instalacion, db, respaldos } = armar(config)
   const puerto = await new Promise((resolve, reject) => {
     const intentar = (p) => {
       servidor.once('error', (e) => (e.code === 'EADDRINUSE' && p !== 0 ? intentar(0) : reject(e)))
@@ -57,8 +57,160 @@ async function arrancarLocal(compartirRed) {
     intentar(Number(conf.puerto) || 8787)
   })
   const url = `http://127.0.0.1:${puerto}`
-  local = { servidor, navegador, url, puerto, compartirRed }
+  local = { servidor, navegador, url, puerto, compartirRed, db, respaldos, datos }
+  armarBandeja()
   return instalacion.codigo ? `${url}/?instalar=${instalacion.codigo}` : url
+}
+
+// Apaga el servidor de esta computadora (para cambiar de servidor, restaurar un respaldo o salir).
+async function apagarLocal() {
+  if (!local) return
+  const l = local
+  local = null
+  l.respaldos?.detener()
+  await new Promise((r) => {
+    l.servidor.close(() => r())
+    l.servidor.closeAllConnections?.()
+  })
+  await l.navegador.cerrarTodo?.()
+  try {
+    l.db.close()
+  } catch {}
+  bandeja?.destroy()
+  bandeja = null
+}
+
+// ---------- bandeja: el servidor sigue prendido aunque se cierre la ventana ----------
+let bandeja = null
+let saliendo = false
+let avisoBandeja = false
+function mostrarVentana() {
+  if (!ventana) {
+    crearVentana()
+    abrirSegunConf()
+  } else {
+    ventana.show()
+    ventana.focus()
+  }
+}
+function armarBandeja() {
+  if (bandeja) return
+  const imagen = nativeImage.createFromPath(path.join(__dirname, 'icono.png')).resize({ width: 16, height: 16 })
+  bandeja = new Tray(imagen)
+  bandeja.setToolTip('LabCel IA (servidor encendido)')
+  const menu = () =>
+    Menu.buildFromTemplate([
+      { label: 'Abrir LabCel IA', click: mostrarVentana },
+      { type: 'separator' },
+      { label: 'Abrir al encender la computadora', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (i) => alInicio(i.checked) },
+      { type: 'separator' },
+      { label: 'Salir (apaga el servidor)', click: () => app.quit() },
+    ])
+  bandeja.setContextMenu(menu())
+  bandeja.on('click', mostrarVentana)
+  bandeja.on('right-click', () => bandeja.setContextMenu(menu()))
+}
+function alInicio(activar) {
+  app.setLoginItemSettings({ openAtLogin: !!activar, openAsHidden: true, args: ['--oculta'] })
+  armarMenu()
+}
+
+// ---------- restaurar respaldo (solo cuando esta computadora es el servidor) ----------
+async function restaurarDesdeMenu() {
+  if (!local) return dialog.showMessageBox(ventana, { message: 'Solo se puede restaurar cuando esta computadora es el servidor (modo dev).' })
+  const { canceled, filePaths } = await dialog.showOpenDialog(ventana, {
+    title: 'Elige el respaldo de LabCel IA',
+    filters: [{ name: 'Respaldo de LabCel IA', extensions: ['zip'] }],
+    properties: ['openFile'],
+  })
+  if (canceled || !filePaths[0]) return
+  const ok = await dialog.showMessageBox(ventana, {
+    type: 'warning',
+    buttons: ['Restaurar', 'Cancelar'],
+    cancelId: 1,
+    message: '¿Restaurar este respaldo?',
+    detail: `${path.basename(filePaths[0])}\n\nSe reemplazan usuarios, conversaciones, conocimiento, skills y llaves por los del respaldo. Lo actual se guarda en la carpeta de datos («antes-de-restaurar-…») por si lo necesitas.`,
+  })
+  if (ok.response !== 0) return
+  const datos = local.datos
+  agente?.detener()
+  agente = null
+  await apagarLocal()
+  try {
+    const { restaurarRespaldo } = await import(pathToFileURL(path.join(RAIZ, 'src', 'respaldos.js')).href)
+    const r = restaurarRespaldo(filePaths[0], datos)
+    await dialog.showMessageBox(ventana, { message: 'Respaldo restaurado.', detail: `${r.restaurados} archivos. Inicia sesión con las cuentas del respaldo.` })
+  } catch (e) {
+    await dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo restaurar', detail: e.message })
+  }
+  await abrirSegunConf()
+}
+
+// ---------- actualizaciones ----------
+// Las pide al servidor del equipo (/api/actualizaciones), que las baja de los Releases de GitHub.
+// Windows: se baja sola y se instala al reiniciar. Mac (sin firma de Apple no se puede instalar sola): avisa y abre la descarga.
+const masNueva = (a, b) => {
+  const x = String(a).split('.').map(Number)
+  const y = String(b).split('.').map(Number)
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0)
+  return false
+}
+let actualizador = null
+let avisada = null
+async function buscarActualizacion(manual = false) {
+  if (!origenPermitido) return
+  const base = `${origenPermitido}/api/actualizaciones`
+  try {
+    if (!app.isPackaged) throw new Error('Las actualizaciones solo funcionan en la app instalada.')
+    const r = await fetch(`${base}/info`, { signal: AbortSignal.timeout(15000) })
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `El servidor respondió ${r.status}`)
+    const info = await r.json()
+    if (!masNueva(info.version, app.getVersion())) {
+      if (manual) dialog.showMessageBox(ventana, { message: `Tienes la versión más nueva (${app.getVersion()}).` })
+      return
+    }
+    if (process.platform === 'win32') {
+      if (!actualizador) {
+        actualizador = require('electron-updater').autoUpdater
+        actualizador.autoDownload = true
+        actualizador.autoInstallOnAppQuit = true
+        actualizador.on('update-downloaded', async (i) => {
+          if (avisada === i.version) return
+          avisada = i.version
+          const d = await dialog.showMessageBox(ventana, {
+            type: 'info',
+            buttons: ['Reiniciar y actualizar', 'Después'],
+            cancelId: 1,
+            message: `LabCel IA ${i.version} está lista`,
+            detail: 'Se instala al reiniciar la app (o la próxima vez que la cierres).',
+          })
+          if (d.response === 0) {
+            saliendo = true
+            actualizador.quitAndInstall()
+          }
+        })
+        actualizador.on('error', (e) => manual && dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message }))
+      }
+      actualizador.setFeedURL({ provider: 'generic', url: base })
+      await actualizador.checkForUpdates()
+      if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version}… te aviso cuando esté lista.` })
+    } else {
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+      const dmg = info.archivos.find((n) => n.endsWith(`-${arch}.dmg`))
+      if (!dmg || (avisada === info.version && !manual)) return
+      avisada = info.version
+      const d = await dialog.showMessageBox(ventana, {
+        type: 'info',
+        buttons: ['Descargar', 'Después'],
+        cancelId: 1,
+        message: `Hay una versión nueva de LabCel IA (${info.version})`,
+        detail: 'Se descarga el instalador; ábrelo y arrastra la app a Aplicaciones para reemplazar la anterior.',
+      })
+      if (d.response === 0) shell.openExternal(`${base}/${encodeURIComponent(dmg)}`)
+    }
+  } catch (e) {
+    if (manual) dialog.showMessageBox(ventana, { type: 'warning', message: 'No se pudo buscar actualizaciones', detail: e.message })
+  }
 }
 
 function direccionesRed() {
@@ -99,6 +251,17 @@ function crearVentana() {
   })
   ventana.webContents.on('did-fail-load', (_e, codigo, descripcion, url, principal) => {
     if (principal && codigo !== -3) mostrarInicio(`No se pudo abrir ${url} (${descripcion}). Revisa la dirección o tu conexión.`)
+  })
+  ventana.on('close', () => {
+    // La primera vez que se cierra siendo servidor, avisa que sigue encendido en la bandeja.
+    if (local && !saliendo && !avisoBandeja && bandeja && process.platform === 'win32') {
+      avisoBandeja = true
+      bandeja.displayBalloon({
+        iconType: 'info',
+        title: 'LabCel IA sigue encendida',
+        content: 'El servidor sigue funcionando para tu equipo. Para apagarlo: clic derecho en este ícono → Salir.',
+      })
+    }
   })
   ventana.on('closed', () => (ventana = null))
   return ventana
@@ -235,11 +398,7 @@ async function cambiarServidor() {
   if (r.response !== 0) return
   agente?.detener()
   agente = null
-  if (local) {
-    local.servidor.close()
-    await local.navegador.cerrarTodo?.()
-    local = null
-  }
+  await apagarLocal()
   conf = {}
   guardarConf(conf)
   mostrarInicio()
@@ -262,14 +421,23 @@ function armarMenu() {
             dialog.showMessageBox(ventana, {
               message: dirs.length ? 'Tu equipo puede conectarse con:' : 'El servidor solo acepta esta computadora.',
               detail: dirs.length
-                ? `${dirs.join('\n')}\n\nCada persona instala LabCel IA y escribe esa dirección. Para usarlo fuera de la oficina, pon el servidor en un equipo con dirección pública o túnel (ver README).`
+                ? `${dirs.join('\n')}\n\nCada persona instala LabCel IA y escribe esa dirección. Para usarlo fuera de la oficina, ver «Servidor siempre prendido» en el README.`
                 : 'Para que otras personas entren, usa «Cambiar de servidor…» → modo dev y marca «Permitir que mi equipo se conecte».',
             })
           },
         },
+        { type: 'separator' },
+        { label: 'Buscar actualizaciones…', click: () => buscarActualizacion(true) },
+        { label: 'Restaurar respaldo…', enabled: conf.modo === 'local', click: () => restaurarDesdeMenu() },
+        {
+          label: 'Abrir al encender la computadora',
+          type: 'checkbox',
+          checked: app.getLoginItemSettings().openAtLogin,
+          click: (i) => alInicio(i.checked),
+        },
         { label: 'Carpeta de datos', click: () => shell.openPath(app.getPath('userData')) },
         { type: 'separator' },
-        mac ? { role: 'close', label: 'Cerrar ventana' } : { role: 'quit', label: 'Salir' },
+        mac ? { role: 'close', label: 'Cerrar ventana' } : { label: conf.modo === 'local' ? 'Salir (apaga el servidor)' : 'Salir', click: () => app.quit() },
       ],
     },
     { role: 'editMenu', label: 'Editar' },
@@ -293,10 +461,8 @@ function armarMenu() {
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
-    if (ventana) {
-      if (ventana.isMinimized()) ventana.restore()
-      ventana.focus()
-    }
+    mostrarVentana()
+    if (ventana?.isMinimized()) ventana.restore()
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('mx.labcel.ia')
@@ -305,19 +471,30 @@ else {
     if (process.env.LABCEL_MODO === 'local') conf = { modo: 'local', puerto: process.env.LABCEL_PUERTO || 8787 }
     armarMenu()
     crearVentana()
+    // Abierta al encender la computadora: si es el servidor, arranca escondida en la bandeja.
+    const oculta = conf.modo === 'local' && (process.argv.includes('--oculta') || app.getLoginItemSettings().wasOpenedAsHidden)
+    if (oculta) ventana.hide()
     await abrirSegunConf()
-    app.on('activate', () => {
-      if (!ventana) {
-        crearVentana()
-        abrirSegunConf()
-      }
-    })
+    armarMenu()
+    // Buscar actualizaciones al rato de abrir y luego cada 6 horas.
+    setTimeout(() => buscarActualizacion(false), 30e3)
+    setInterval(() => buscarActualizacion(false), 6 * 3600e3)
+    app.on('activate', mostrarVentana)
   })
   app.on('window-all-closed', () => {
+    // Si esta computadora es el servidor, sigue en la bandeja; si no, se cierra (en Mac se queda en el Dock).
+    if (local && !saliendo) return
     if (process.platform !== 'darwin') app.quit()
   })
-  app.on('before-quit', async () => {
+  let apagado = false
+  app.on('before-quit', async (e) => {
+    saliendo = true
     agente?.detener()
-    await local?.navegador.cerrarTodo?.()
+    if (local && !apagado) {
+      e.preventDefault()
+      apagado = true
+      await apagarLocal().catch(() => {})
+      app.quit()
+    }
   })
 }

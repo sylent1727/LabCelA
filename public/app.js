@@ -337,7 +337,7 @@ async function abrirAdmin(sub) {
   const c = $('#admin-contenido')
   c.innerHTML = '<p class="tenue">Cargando…</p>'
   try {
-    await ({ usuarios: adminUsuarios, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas })[sub](c)
+    await ({ usuarios: adminUsuarios, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -711,6 +711,7 @@ async function abrirDev() {
     }
     $('#d-probar-obrero', c).addEventListener('click', probar('obrero'))
     $('#d-probar-cabeza', c).addEventListener('click', probar('cabeza'))
+    await tarjetasMantenimiento(c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -744,3 +745,103 @@ arrancar()
 
 // En la app de escritorio, muestra en «Mi PC» lo que está haciendo el agente de esta computadora.
 if (escritorio?.alCambiarPC) escritorio.alCambiarPC((t) => ($('#pc-estado').textContent = t))
+
+// ---------- conversaciones del equipo (solo lectura) ----------
+async function adminConversaciones(c, usuarioId) {
+  const usuarios = await api('GET', '/api/admin/usuarios')
+  const visibles = usuarios.filter((u) => u.rol !== 'dev' || yo.usuario.rol === 'dev')
+  const elegido = Number(usuarioId) || visibles.find((u) => u.id !== yo.usuario.id)?.id || visibles[0]?.id
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Conversaciones del equipo</h3>
+      <p class="tenue">Solo lectura. Cada vez que abres una conversación de otra persona queda anotado en la bitácora.</p>
+      <div class="fila">Persona: <select id="conv-usuario">${visibles.map((u) => `<option value="${u.id}" ${u.id === elegido ? 'selected' : ''}>${esc(u.nombre)} (${esc(u.usuario)})</option>`).join('')}</select></div>
+      <div class="conv-revision"><div id="conv-lista" class="lista-alta"></div><div id="conv-detalle" class="conv-detalle"><p class="tenue">Elige una conversación.</p></div></div>
+    </div>`
+  $('#conv-usuario', c).addEventListener('change', (e) => adminConversaciones(c, e.target.value))
+  if (!elegido) return
+  const lista = await api('GET', `/api/admin/usuarios/${elegido}/conversaciones`)
+  $('#conv-lista', c).innerHTML = lista.length
+    ? lista.map((v) => `<button class="conv-item" data-conv="${v.id}"><strong>${esc(v.titulo)}</strong><small class="tenue">${esc(String(v.ultimo || v.creado).slice(0, 16))} · ${v.mensajes} mensajes · ${v.usd} USD</small></button>`).join('')
+    : '<p class="tenue">Sin conversaciones.</p>'
+  $$('[data-conv]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      $$('[data-conv]', c).forEach((x) => x.classList.toggle('activa', x === b))
+      const d = $('#conv-detalle', c)
+      d.innerHTML = '<p class="tenue">Cargando…</p>'
+      try {
+        const conv = await api('GET', `/api/admin/conversaciones/${b.dataset.conv}`)
+        d.innerHTML = `<h4>${esc(conv.titulo)} <small class="tenue">· ${esc(conv.usuario)}</small></h4>` +
+          conv.mensajes.map((m) => `<div class="msg ${m.rol === 'user' ? 'yo' : 'ia'}"><small class="tenue">${m.rol === 'user' ? esc(conv.usuario) : 'Asistente'} · ${esc(m.creado)}</small>${m.rol === 'user' ? `<p>${esc(m.texto)}</p>` : md(m.texto)}</div>`).join('')
+      } catch (e) {
+        d.innerHTML = `<p class="error">${esc(e.message)}</p>`
+      }
+    }),
+  )
+}
+
+// ---------- respaldos y actualizaciones (modo dev) ----------
+async function tarjetasMantenimiento(c) {
+  const caja = document.createElement('div')
+  c.appendChild(caja)
+  const [r, act] = await Promise.all([api('GET', '/api/dev/respaldos'), api('GET', '/api/dev/actualizaciones')])
+  const a = await api('GET', '/api/dev/ajustes')
+  const fecha = (iso) => (iso ? new Date(iso).toLocaleString() : 'nunca')
+  caja.innerHTML = `
+    <div class="tarjeta"><h3>Copias de seguridad</h3>
+      ${r.disponible ? `
+      <p class="tenue">Cada día se guarda un respaldo (base de datos, clave de las llaves, skills e instrucciones); se conservan los ${r.guardar} más nuevos.
+        <strong>El respaldo incluye la clave de las llaves de API: guárdalo en un lugar privado.</strong></p>
+      <p>Último respaldo: <strong>${fecha(r.ultimo)}</strong></p>
+      ${r.errorCopia ? `<p class="aviso">${esc(r.errorCopia)}</p>` : ''}
+      <label class="campo">Copiar también a esta carpeta (recomendado: una de OneDrive, Google Drive o un disco externo, para no perder todo si se descompone esta computadora)
+        <input id="d-carpeta-resp" value="${esc(a.carpeta_respaldo || '')}" placeholder="${escritorio ? 'Ej. C:\\Users\\yo\\OneDrive\\Respaldos LabCel' : 'Ruta completa en el servidor'}"></label>
+      <div class="fila"><button id="d-guardar-resp">Guardar carpeta</button><button id="d-respaldar" class="primario">Respaldar ahora</button><span id="d-res-resp" class="tenue"></span></div>
+      <table><tbody>${r.lista.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${x.kb} KB</td><td><a href="/api/dev/respaldos/${encodeURIComponent(x.nombre)}" download>Descargar</a></td></tr>`).join('') || '<tr><td class="tenue">Aún no hay respaldos (el primero se hace un minuto después de arrancar).</td></tr>'}</tbody></table>
+      <p class="tenue">Para restaurar: ${escritorio ? 'menú LabCel IA → Restaurar respaldo…' : 'apaga el servidor y corre <code>node src/cli.js restaurar &lt;respaldo.zip&gt;</code>'}.</p>`
+      : '<p class="tenue">No disponible en este modo.</p>'}
+    </div>
+    <div class="tarjeta"><h3>Actualizaciones de la app</h3>
+      <p class="tenue">Las apps del equipo se actualizan solas desde los Releases de GitHub, a través de este servidor (la app no lleva ningún token).
+        Si el repo es privado, pon un token de GitHub de <strong>solo lectura</strong> (fine-grained, permiso «Contents: Read-only» solo en ese repo).</p>
+      <div class="rejilla">
+        <label class="campo">Repo de GitHub <input id="d-repo" value="${esc(a.repo_actualizaciones || '')}" placeholder="usuario/repo"></label>
+        <label class="campo">Token de GitHub <small class="tenue">${a.llaves.github ? `guardado ···${esc(a.llaves.github.termina)}` : 'sin token'}</small>
+          <input type="password" id="d-github" placeholder="${a.llaves.github ? 'Deja vacío para no cambiarlo' : 'github_pat_…'}" autocomplete="off"></label>
+      </div>
+      <p>${act.error ? `<span class="error">${esc(act.error)}</span>` : `Última versión publicada: <strong>${esc(act.version)}</strong> (${fecha(act.publicada)}) · esta: ${esc(yo.version || '')}`}</p>
+      <div class="fila"><button id="d-guardar-act" class="primario">Guardar y comprobar</button></div>
+    </div>`
+  if (r.disponible) {
+    $('#d-guardar-resp', caja).addEventListener('click', async () => {
+      try {
+        await api('PUT', '/api/dev/ajustes', { carpeta_respaldo: $('#d-carpeta-resp', caja).value.trim() })
+        $('#d-res-resp', caja).textContent = 'Guardado.'
+      } catch (e) {
+        alert(e.message)
+      }
+    })
+    $('#d-respaldar', caja).addEventListener('click', async (e) => {
+      e.target.disabled = true
+      $('#d-res-resp', caja).textContent = 'Respaldando…'
+      try {
+        const x = await api('POST', '/api/dev/respaldos', {})
+        $('#d-res-resp', caja).textContent = `Listo: ${x.nombre} (${x.kb} KB)${x.copia ? ' · copiado' : ''}${x.errorCopia ? ' · ' + x.errorCopia : ''}`
+        setTimeout(abrirDev, 1500)
+      } catch (err) {
+        $('#d-res-resp', caja).textContent = err.message
+        e.target.disabled = false
+      }
+    })
+  }
+  $('#d-guardar-act', caja).addEventListener('click', async () => {
+    const cuerpo = { repo_actualizaciones: $('#d-repo', caja).value.trim() }
+    const token = $('#d-github', caja).value.trim()
+    if (token) cuerpo.llaves = { github: token }
+    try {
+      await api('PUT', '/api/dev/ajustes', cuerpo)
+      abrirDev()
+    } catch (e) {
+      alert(e.message)
+    }
+  })
+}

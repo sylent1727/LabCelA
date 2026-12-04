@@ -12,6 +12,8 @@ import { crearOrquestador } from './orquestador.js'
 import { crearServidor } from './servidor.js'
 import { crearAjustes } from './ajustes.js'
 import { crearProveedores } from './proveedores.js'
+import { crearRespaldos } from './respaldos.js'
+import { crearActualizaciones } from './actualizaciones.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -51,8 +53,12 @@ export function armar(config, sobrescribir = {}) {
   // Código de un solo uso para crear la primera cuenta (dev). La app de escritorio lo pasa sola.
   const sinUsuarios = db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n === 0
   const instalacion = { codigo: sinUsuarios ? crypto.randomBytes(4).toString('hex') : null }
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion })
-  return { db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion }
+  // Respaldos diarios (solo con base en disco) y actualizaciones de la app desde los Releases de GitHub.
+  const respaldos = sobrescribir.db ? sobrescribir.respaldos || null : crearRespaldos({ db, carpetaDatos: config.datos, ajustes })
+  if (respaldos && !sobrescribir.db) respaldos.iniciar()
+  const actualizaciones = sobrescribir.actualizaciones || crearActualizaciones({ ajustes })
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones })
+  return { db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

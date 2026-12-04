@@ -10,9 +10,10 @@ import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPu
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude } from './conocimiento.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
+const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   const publicoDir = path.join(RAIZ, 'public')
@@ -87,6 +88,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       pc_info: puente.info(u.id),
       cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo() },
       modo_prueba: ajustes.general().modo_prueba,
+      version: VERSION,
     })
   })
 
@@ -238,6 +240,30 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (Number(p.id) === u.id) throw error(400, 'No puedes borrarte a ti mismo')
     db.prepare('DELETE FROM usuarios WHERE id = ?').run(p.id)
     json(res, 200, { ok: true })
+  }, { admin: true })
+
+  // Revisar lo que hace el equipo (solo lectura). Un admin no ve las de una cuenta dev; el dev ve todas.
+  // Cada vez que alguien abre conversaciones ajenas queda en la bitácora.
+  const puedeVer = (u, duenoId) => {
+    const dueno = db.prepare('SELECT id, rol FROM usuarios WHERE id = ?').get(duenoId)
+    if (!dueno) throw error(404, 'No existe')
+    if (dueno.rol === 'dev' && u.rol !== 'dev' && dueno.id !== u.id) throw error(403, 'Las conversaciones de la cuenta dev solo las ve el dev')
+    return dueno
+  }
+  ruta('GET', '/api/admin/usuarios/:id/conversaciones', async (req, res, { u, p }) => {
+    puedeVer(u, Number(p.id))
+    json(res, 200, db.prepare(
+      `SELECT c.id, c.titulo, c.creado, COUNT(m.id) AS mensajes, MAX(m.creado) AS ultimo,
+              (SELECT ROUND(COALESCE(SUM(usd), 0), 4) FROM consumo WHERE conversacion_id = c.id) AS usd
+       FROM conversaciones c LEFT JOIN mensajes m ON m.conversacion_id = c.id
+       WHERE c.usuario_id = ? GROUP BY c.id ORDER BY COALESCE(MAX(m.creado), c.creado) DESC LIMIT 300`).all(Number(p.id)))
+  }, { admin: true })
+  ruta('GET', '/api/admin/conversaciones/:id', async (req, res, { u, p }) => {
+    const c = db.prepare('SELECT c.id, c.titulo, c.usuario_id, us.usuario FROM conversaciones c JOIN usuarios us ON us.id = c.usuario_id WHERE c.id = ?').get(Number(p.id))
+    if (!c) throw error(404, 'No existe')
+    puedeVer(u, c.usuario_id)
+    if (c.usuario_id !== u.id) registrar(db, u.id, 'ver_conversacion', `${c.usuario}: ${c.titulo}`.slice(0, 200))
+    json(res, 200, { ...c, mensajes: db.prepare('SELECT rol, texto, creado FROM mensajes WHERE conversacion_id = ? ORDER BY id').all(c.id) })
   }, { admin: true })
 
   ruta('GET', '/api/admin/paquetes', async (req, res) => {
@@ -417,6 +443,51 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       json(res, 200, { ok: false, ms: Date.now() - inicio, error: e.message })
     }
   }, { dev: true })
+  // ---------- actualizaciones de la app ----------
+  // Públicas: la app las pide antes de que alguien inicie sesión. Solo sirven archivos del último Release.
+  ruta('GET', '/api/actualizaciones/info', async (req, res) => {
+    if (!actualizaciones) throw error(404, 'Sin actualizaciones')
+    const r = await actualizaciones.ultimo()
+    json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre) })
+  }, { publica: true })
+  ruta('GET', '/api/actualizaciones/:archivo', async (req, res, { p }) => {
+    if (!actualizaciones) throw error(404, 'Sin actualizaciones')
+    await actualizaciones.enviar(p.archivo, res)
+  }, { publica: true })
+  ruta('GET', '/api/dev/actualizaciones', async (req, res) => {
+    if (!actualizaciones) return json(res, 200, { error: 'No disponible' })
+    actualizaciones.olvidar()
+    try {
+      const r = await actualizaciones.ultimo()
+      json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre) })
+    } catch (e) {
+      json(res, 200, { error: e.message })
+    }
+  }, { dev: true })
+
+  // ---------- respaldos (dev) ----------
+  ruta('GET', '/api/dev/respaldos', async (req, res) => {
+    if (!respaldos) return json(res, 200, { disponible: false, lista: [] })
+    json(res, 200, { disponible: true, ...respaldos.estado(), carpeta: respaldos.carpeta, lista: respaldos.listar() })
+  }, { dev: true })
+  ruta('POST', '/api/dev/respaldos', async (req, res, { u }) => {
+    if (!respaldos) throw error(400, 'Respaldos no disponibles en este modo')
+    const r = respaldos.hacer(`manual, ${u.usuario}`)
+    json(res, 200, r)
+  }, { dev: true })
+  ruta('GET', '/api/dev/respaldos/:nombre', async (req, res, { u, p }) => {
+    const archivo = respaldos?.ruta(p.nombre)
+    if (!archivo) throw error(404, 'No existe')
+    registrar(db, u.id, 'respaldo_descargado', p.nombre)
+    res.writeHead(200, {
+      'content-type': 'application/zip',
+      'content-length': fs.statSync(archivo).size,
+      'content-disposition': `attachment; filename="${p.nombre}"`,
+      'cache-control': 'no-store',
+    })
+    fs.createReadStream(archivo).pipe(res)
+  }, { dev: true })
+
   ruta('GET', '/api/dev/registro', async (req, res) => {
     json(res, 200, {
       llamadas: db.prepare(

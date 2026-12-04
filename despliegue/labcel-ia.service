@@ -1,0 +1,23 @@
+# Servicio de LabCel IA para un servidor Linux (VPS). Ver docs/SERVIDOR.md.
+#   sudo cp despliegue/labcel-ia.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia
+#   journalctl -u labcel-ia -f        (aquí sale el código de instalación la primera vez)
+[Unit]
+Description=LabCel IA
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=labcel
+WorkingDirectory=/opt/labcel-ia
+ExecStart=/usr/bin/node src/iniciar.js
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+# Los datos (base, llaves cifradas, respaldos) quedan en /opt/labcel-ia/datos (ver config.json).
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

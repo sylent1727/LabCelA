@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const LLAVES = ['anthropic', 'openrouter', 'deepseek']
+export const LLAVES = ['anthropic', 'openrouter', 'deepseek', 'github']
 
 export const AJUSTES_INICIALES = {
   // OpenRouter por defecto: una sola llave para DeepSeek (y otros modelos si se quiere).
@@ -17,6 +17,8 @@ export const AJUSTES_INICIALES = {
   tope_claude_mes_usd: 5,
   modo: 'auto', // 'auto' | 'siempre_cabeza' | 'sin_claude'
   modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
+  carpeta_respaldo: '', // carpeta extra para copiar cada respaldo (p. ej. una de OneDrive / Google Drive / disco externo)
+  repo_actualizaciones: 'sylent1727/LabCelA', // repo de GitHub con los Releases de la app (para actualizar sola)
 }
 
 export function crearAjustes(db, carpetaDatos) {
@@ -69,7 +71,12 @@ export function crearAjustes(db, carpetaDatos) {
       const nuevo = { ...actual }
       if (cambios.cabeza) nuevo.cabeza = { ...actual.cabeza, ...cambios.cabeza }
       if (cambios.obrero) nuevo.obrero = { ...actual.obrero, ...cambios.obrero }
-      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
+      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
+      nuevo.carpeta_respaldo = String(nuevo.carpeta_respaldo || '').trim()
+      if (nuevo.carpeta_respaldo && (!path.isAbsolute(nuevo.carpeta_respaldo) || !fs.existsSync(nuevo.carpeta_respaldo)))
+        throw new Error('La carpeta de respaldo debe ser una ruta completa que ya exista en el servidor')
+      nuevo.repo_actualizaciones = String(nuevo.repo_actualizaciones || '').trim()
+      if (nuevo.repo_actualizaciones && !/^[\w.-]+\/[\w.-]+$/.test(nuevo.repo_actualizaciones)) throw new Error('El repo debe ser usuario/nombre')
       if (!['auto', 'siempre_cabeza', 'sin_claude'].includes(nuevo.modo)) throw new Error('modo inválido')
       if (!['claude', 'openrouter', 'deepseek'].includes(nuevo.cabeza.proveedor)) throw new Error('proveedor de cabeza inválido')
       if (!['openrouter', 'deepseek', 'claude'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
@@ -83,7 +90,7 @@ export function crearAjustes(db, carpetaDatos) {
     llave(nombre) {
       const v = leer(`llave_${nombre}`)
       if (v) return descifrar(v)
-      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY' }[nombre]] || null
+      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY', github: 'LABCEL_GITHUB_TOKEN' }[nombre]] || null
     },
     guardarLlave(nombre, valor) {
       if (!LLAVES.includes(nombre)) throw new Error('llave desconocida')
@@ -95,6 +102,9 @@ export function crearAjustes(db, carpetaDatos) {
       }
       avisar()
     },
+    // Valores internos (p. ej. fecha del último respaldo).
+    dato: (clave) => leer(`dato_${clave}`) ?? null,
+    guardarDato: (clave, valor) => escribir(`dato_${clave}`, String(valor)),
     // Para mostrar en pantalla: solo los últimos 4 caracteres.
     llavesVisibles() {
       return Object.fromEntries(

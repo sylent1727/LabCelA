@@ -1,0 +1,10 @@
+# HTTPS automático delante de LabCel IA (Caddy saca y renueva el certificado solo).
+# Cambia ia.tuempresa.com por tu dominio (un registro A que apunte a la IP del VPS).
+#   sudo cp despliegue/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+ia.tuempresa.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8787 {
+		# Respuestas en vivo (SSE) sin búfer.
+		flush_interval -1
+	}
+}

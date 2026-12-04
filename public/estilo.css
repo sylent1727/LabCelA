@@ -83,3 +83,12 @@ th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--
 .boton-archivo { background: var(--acento); color: #fff; border-radius: 8px; padding: .45rem .8rem; cursor: pointer; }
 a { color: var(--acento); }
 .campo select, .campo input { min-width: 0; max-width: 100%; }
+.conv-revision { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 1rem; margin-top: .6rem; }
+.conv-item { display: block; width: 100%; text-align: left; margin-bottom: .35rem; }
+.conv-item small { display: block; }
+.conv-item.activa { border-color: var(--acento); background: var(--acento-claro); }
+.conv-detalle { max-height: 34rem; overflow: auto; border-left: 1px solid var(--borde); padding-left: 1rem; }
+.conv-detalle .msg { margin-bottom: .8rem; }
+.conv-detalle .msg.yo p { background: var(--acento-claro); padding: .4rem .6rem; border-radius: 8px; margin: .2rem 0; }
+@media (max-width: 800px) { .conv-revision { grid-template-columns: 1fr; } }
+.lista-alta td, .tarjeta td { overflow-wrap: anywhere; }
