@@ -51,6 +51,7 @@
     <main class="principal">
       <nav class="pestanas">
         <button data-pestana="chat" class="activa">Chat</button>
+        <button data-pestana="whatsapp" id="pestana-wa" hidden>WhatsApp</button>
         <button data-pestana="navegador">Navegador</button>
         <button data-pestana="pc">Mi PC</button>
         <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
@@ -59,6 +60,7 @@
       </nav>
 
       <section id="p-chat" class="panel">
+        <div id="resumen-wa" class="resumen-wa" hidden></div>
         <div id="mensajes" class="mensajes">
           <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
         </div>
@@ -66,6 +68,35 @@
           <textarea id="entrada" rows="2" placeholder="Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)"></textarea>
           <button class="primario" id="enviar">Enviar</button>
         </form>
+      </section>
+
+      <section id="p-whatsapp" class="panel" hidden>
+        <div class="barra">
+          <select id="wa-puesto" title="Puesto"></select>
+          <button id="wa-actualizar">Actualizar chats</button>
+          <span id="wa-estado" class="tenue"></span>
+        </div>
+        <div id="wa-vincular" class="tarjeta" hidden>
+          <h3>Vincular el WhatsApp de este puesto</h3>
+          <p>Solo se hace una vez por puesto. En el teléfono del puesto: WhatsApp → <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong> y escanea este código.</p>
+          <div class="nav-vista wa-qr"><img id="wa-img" alt="WhatsApp Web del puesto"></div>
+          <div class="fila"><button id="wa-ya" class="primario">Ya lo escaneé</button><button id="wa-recargar">Recargar WhatsApp</button></div>
+        </div>
+        <div id="wa-trabajo" class="wa-trabajo" hidden>
+          <ul id="wa-chats" class="wa-chats"></ul>
+          <div class="wa-chat">
+            <h3 id="wa-titulo">Elige un chat</h3>
+            <div class="fila"><button id="wa-leer" disabled>Leer mensajes</button><button id="wa-resumir" disabled>Resumir</button></div>
+            <div id="wa-resumen"></div>
+            <div id="wa-mensajes" class="wa-mensajes"></div>
+            <label class="campo">Qué quieres contestar (indicaciones para la IA)
+              <input id="wa-ind" placeholder="Ej. dile que sí autorizamos el cambio y que pase mañana a las 10"></label>
+            <div class="fila"><button id="wa-redactar" disabled>Redactar borrador</button></div>
+            <textarea id="wa-borrador" rows="4" placeholder="Aquí aparece el borrador. Puedes corregirlo antes de enviar."></textarea>
+            <div class="fila"><button id="wa-enviar" class="primario" disabled>Enviar por WhatsApp</button><span id="wa-res" class="tenue"></span></div>
+          </div>
+        </div>
+        <p class="tenue">Una sola sesión de WhatsApp por puesto, compartida por todo el puesto. Leer un chat lo marca como leído en el teléfono. Enviar siempre lo decides tú.</p>
       </section>
 
       <section id="p-navegador" class="panel" hidden>
@@ -120,6 +151,7 @@
       <section id="p-admin" class="panel" hidden>
         <div class="sub-pestanas">
           <button data-sub="usuarios" class="activa">Usuarios</button>
+          <button data-sub="puestos">Puestos</button>
           <button data-sub="conocimiento">Conocimiento</button>
           <button data-sub="skills">Skills</button>
           <button data-sub="conversaciones">Conversaciones</button>

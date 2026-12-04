@@ -40,7 +40,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
 
 .principal { display: flex; flex-direction: column; min-height: 0; }
-.pestanas, .sub-pestanas { display: flex; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--borde); }
+.pestanas, .sub-pestanas { display: flex; flex-wrap: wrap; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--borde); }
 .pestanas button, .sub-pestanas button { border: 0; background: none; border-radius: 6px; }
 .pestanas button.activa, .sub-pestanas button.activa { background: var(--acento-claro); color: var(--acento); font-weight: 600; }
 .panel { flex: 1; overflow: auto; padding: 1rem 1.2rem; min-height: 0; }
@@ -92,3 +92,19 @@ a { color: var(--acento); }
 .conv-detalle .msg.yo p { background: var(--acento-claro); padding: .4rem .6rem; border-radius: 8px; margin: .2rem 0; }
 @media (max-width: 800px) { .conv-revision { grid-template-columns: 1fr; } }
 .lista-alta td, .tarjeta td { overflow-wrap: anywhere; }
+/* WhatsApp por puesto */
+.resumen-wa { margin: .8rem 1.2rem 0; background: var(--panel); border: 1px solid var(--borde); border-left: 3px solid var(--ok); border-radius: var(--radio); padding: .7rem 1rem; max-height: 16rem; overflow: auto; }
+.resumen-wa h4 { margin: .5rem 0 .2rem; }
+.wa-trabajo { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 1rem; margin-top: .4rem; }
+.wa-chats { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; border: 1px solid var(--borde); border-radius: var(--radio); background: var(--panel); }
+.wa-chats li { padding: .5rem .7rem; border-bottom: 1px solid var(--borde); cursor: pointer; }
+.wa-chats li:hover, .wa-chats li.activa { background: var(--acento-claro); }
+.wa-chats li small { display: block; color: var(--tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-chats .pend { background: var(--ok); color: #fff; border-radius: 999px; padding: 0 .45rem; font-size: .78em; margin-left: .3rem; }
+.wa-chat { display: grid; gap: .5rem; align-content: start; min-width: 0; }
+.wa-chat h3 { margin: 0; }
+.wa-mensajes { max-height: 22rem; overflow: auto; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wa-mensajes div { padding: .25rem 0; border-bottom: 1px dashed var(--borde); }
+.wa-qr { max-width: 760px; }
+.puesto-grupo { margin-top: .5rem; }
+@media (max-width: 800px) { .wa-trabajo { grid-template-columns: 1fr; } }

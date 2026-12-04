@@ -161,6 +161,67 @@ export const HERRAMIENTAS = [
     peligro: async ({ objetivo }) => `Abrir en tu PC: ${objetivo}`,
     ejecutar: async ({ objetivo }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'abrir', objetivo })),
   },
+
+  // ---------- WhatsApp del puesto (una sesión compartida por puesto, en el servidor) ----------
+  {
+    nombre: 'whatsapp_chats',
+    grupo: 'whatsapp',
+    descripcion: 'Lista los chats recientes del WhatsApp de un puesto: nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
+    parametros: obj({ puesto: s('nombre del puesto') }),
+    ejecutar: async ({ puesto }, ctx) => {
+      const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      const lista = await ctx.whatsapp.chats(p.id, 30)
+      return lista.map((c) => `${c.nombre}${c.noLeidos ? ` [${c.noLeidos} sin leer]` : ''} · ${c.hora} · ${c.ultimo}`).join('\n') || 'Sin chats visibles.'
+    },
+  },
+  {
+    nombre: 'whatsapp_leer',
+    grupo: 'whatsapp',
+    descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Ojo: lo marca como leído en el teléfono.',
+    parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat o grupo') }),
+    ejecutar: async ({ puesto, chat }, ctx) => {
+      const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      return (await ctx.whatsapp.leer(p.id, chat, 40)).join('\n') || 'Sin mensajes.'
+    },
+  },
+  {
+    nombre: 'whatsapp_enviar',
+    grupo: 'whatsapp',
+    descripcion: 'Envía un mensaje por el WhatsApp del puesto a un chat. Siempre pide el sí de la persona antes.',
+    parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat'), texto: s('mensaje completo') }),
+    peligro: async ({ chat, texto }) => `Enviar por WhatsApp a «${chat}»:\n${String(texto).slice(0, 500)}`,
+    ejecutar: async ({ puesto, chat, texto }, ctx) => {
+      const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      return ctx.whatsapp.enviar(p.id, chat, texto)
+    },
+  },
+
+  // ---------- apps de la empresa (API) ----------
+  {
+    nombre: 'api_consultar',
+    grupo: 'apis',
+    descripcion: 'Consulta una app de la empresa por su API (ver la documentación de cada app en tus instrucciones). GET para leer; otros métodos solo si la app lo permite (piden el sí).',
+    parametros: obj(
+      {
+        conector: s('nombre de la app'),
+        metodo: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+        ruta: s('ruta relativa con parámetros, p. ej. /clientes?buscar=juan'),
+        cuerpo: s('JSON para POST/PUT/PATCH (opcional)'),
+      },
+      ['conector', 'ruta'],
+    ),
+    peligro: async ({ conector, metodo, ruta }, ctx) =>
+      ctx.conectores.esEscritura(metodo) ? `Cambiar datos en la app «${conector}»: ${String(metodo).toUpperCase()} ${ruta}` : null,
+    ejecutar: async (a, ctx) => {
+      let cuerpo = a.cuerpo
+      if (typeof cuerpo === 'string' && cuerpo.trim()) {
+        try {
+          cuerpo = JSON.parse(cuerpo)
+        } catch {}
+      }
+      return ctx.conectores.consultar(ctx.usuario, { ...a, cuerpo })
+    },
+  },
 ]
 
 function resultadoPc(r, max = MAX_RESULTADO) {
@@ -169,11 +230,14 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'navegador', 'pc']
+export const GRUPOS = ['conocimiento', 'archivos', 'navegador', 'pc', 'whatsapp', 'apis']
 
-export function herramientasPara(usuario, grupos) {
+// extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar }
+export function herramientasPara(usuario, grupos, extras = {}) {
   const permitidos = new Set(grupos.filter((g) => GRUPOS.includes(g)))
   if (!usuario.puede_navegador) permitidos.delete('navegador')
   if (!usuario.puede_pc) permitidos.delete('pc')
+  if (!extras.whatsapp) permitidos.delete('whatsapp')
+  if (!extras.apis) permitidos.delete('apis')
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

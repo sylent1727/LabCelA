@@ -6,6 +6,8 @@ Todo lo de configuración (llaves, modelos, topes) lo pone **el dev** en la pest
 
 **Para dejarlo funcionando con el equipo** (dónde poner el servidor, prueba con llaves reales, cargar contenido, revisar en Mac): [docs/SERVIDOR.md](docs/SERVIDOR.md).
 
+**Para modificar el proyecto** (aunque no programes; con Claude Code): [docs/GUIA-VIBECODER.md](docs/GUIA-VIBECODER.md).
+
 Los instaladores están en los **Releases** del repo.
 
 ---
@@ -64,7 +66,28 @@ Al importar se quita el ruido (recordatorios del sistema, «thinking», llamadas
 
 ## Skills
 
-Administración → **Skills** → «Subir carpeta de skills»: elige la carpeta que contiene las skills (mismo formato que Claude: una carpeta por skill con `SKILL.md`). También puedes crear una nueva o «basar una nueva» en otra existente, y darlas por persona. La **descripción** es lo único que ve la cabeza: hazla clara y corta.
+Administración → **Skills** → «Subir carpeta de skills»: elige la carpeta que contiene las skills (mismo formato que Claude: una carpeta por skill con `SKILL.md`). También puedes crear una nueva o «basar una nueva» en otra existente, y darlas por persona o por puesto. La **descripción** es lo único que ve la cabeza: hazla clara y corta.
+
+## Puestos y WhatsApp compartido
+
+Un **puesto** es un rol: «Supervisor de sucursales» (5 personas que usan el mismo WhatsApp) o «Victoria» (solo ella). Administración → **Puestos**: crea el puesto, marca quiénes están y qué heredan (conocimiento, skills, apps de la empresa). Cada persona recibe todo lo de sus puestos, además de lo que se le dé a ella directo.
+
+**WhatsApp del puesto:** el servidor abre **una sola** sesión de WhatsApp Web por puesto, así no hay 5 sesiones abiertas en 5 computadoras.
+
+1. Alguien del puesto abre la pestaña **WhatsApp**, elige el puesto y escanea el código QR con el teléfono del puesto (WhatsApp → Dispositivos vinculados). Solo una vez.
+2. Desde ahí cualquiera del puesto ve los chats (con los no leídos), lee, pide **Resumir** (decisiones, pendientes, montos) y **Redactar borrador** con indicaciones («dile que sí y que pase mañana»). El borrador se puede corregir y se manda con **Enviar**, que siempre lo decide una persona y queda en la bitácora.
+3. **Al iniciar sesión**, arriba del chat aparece un resumen de lo pendiente en el WhatsApp de cada puesto. Se arma solo con la lista de chats (no abre los chats, así no marca nada como leído) y se guarda 20 minutos para no gastar.
+4. En el chat normal también se puede pedir: «¿qué pendientes hay en el WhatsApp de supervisores?» o «contesta a Sucursal Centro que sí»; antes de enviar pide el sí.
+
+Notas: leer un chat lo marca como leído en el teléfono (igual que WhatsApp Web). Esto automatiza WhatsApp Web, no es la API oficial: úsenlo para leer, resumir y contestar, no para envíos masivos (WhatsApp bloquea números que mandan mensajes automáticos en cantidad). El teléfono del puesto debe tener internet de vez en cuando para que la sesión no se cierre. Si WhatsApp cambia su página y algo deja de leerse, lo que se ajusta está en `src/whatsapp.js` → `SELECTORES`.
+
+## Apps de la empresa (API)
+
+Modo dev → **Apps de la empresa**: da de alta cada app con su URL base, la credencial (se guarda cifrada), y una documentación corta de sus rutas, por ejemplo `GET /productos?buscar=texto → productos con precio y existencias`. Luego dásela a los puestos que la usan (o márcala «para todos»). El asistente la consulta cuando la pregunta lo necesita («¿cuántas pantallas A15 hay en Centro?»).
+
+- Solo puede ir a rutas **dentro** de la URL base; la credencial nunca se muestra completa.
+- Leer (GET) es libre. Cambiar datos (POST/PUT/PATCH/DELETE) solo si marcas «permite cambios», y siempre con el sí de la persona.
+- «Probar» hace un GET para comprobar que responde.
 
 ## Cómo gasta poco
 
@@ -103,7 +126,7 @@ Restaurar: en la app, menú **LabCel IA → Restaurar respaldo…** (cuando esa 
 
 ## Actualizaciones de la app
 
-Cada app busca versiones nuevas al abrir y cada 6 horas, a través del servidor del equipo (que las baja de los Releases de GitHub; la app no lleva ningún token). En Windows se baja sola y pregunta «Reiniciar y actualizar». En Mac avisa y abre la descarga del .dmg (sin firma de Apple no se puede instalar sola). También en el menú **LabCel IA → Buscar actualizaciones…**.
+Cada app busca versiones nuevas al abrir y cada 6 horas, a través del servidor del equipo (que las baja de los Releases de GitHub; la app no lleva ningún token). En Windows se baja sola y pregunta «Reiniciar y actualizar» (o se instala al cerrar la app). En Mac el instalador se baja solo a **Descargas** (verificado contra el Release) y la app avisa «ya se descargó»: se abre y se arrastra a Aplicaciones (sin firma de Apple no se puede reemplazar sola). También en el menú **LabCel IA → Buscar actualizaciones…**.
 
 Para que funcione con el repo privado: **Modo dev → Actualizaciones**, token de GitHub de solo lectura (Fine-grained, solo este repo, «Contents: Read-only»).
 
@@ -151,5 +174,5 @@ El de Mac se construye en una Mac (`npm run app:mac`) o en GitHub: sube el proye
 
 ```powershell
 npm test                                       # con modelos falsos: no gastan
-$env:MESA_PRUEBA_NAVEGADOR = "1"; npm test     # + prueba con Edge real
+$env:MESA_PRUEBA_NAVEGADOR = "1"; npm test     # + pruebas con Edge real (navegador y WhatsApp simulado)
 ```

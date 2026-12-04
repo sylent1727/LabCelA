@@ -102,6 +102,9 @@ export function crearAjustes(db, carpetaDatos) {
       }
       avisar()
     },
+    // Cifrado para otros secretos (p. ej. credenciales de las apps conectadas).
+    cifrarTexto: (t) => cifrar(String(t)),
+    descifrarTexto: (v) => (v ? descifrar(v) : ''),
     // Valores internos (p. ej. fecha del último respaldo).
     dato: (clave) => leer(`dato_${clave}`) ?? null,
     guardarDato: (clave, valor) => escribir(`dato_${clave}`, String(valor)),

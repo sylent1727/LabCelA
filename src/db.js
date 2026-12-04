@@ -104,6 +104,55 @@ CREATE TABLE IF NOT EXISTS consumo (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Puesto = un lugar de trabajo (p. ej. «Supervisor de sucursales»). Varias personas pueden compartirlo, y con él
+-- un solo WhatsApp (una sesión en el servidor, no una por persona), conocimiento, skills y apps conectadas.
+CREATE TABLE IF NOT EXISTS puestos (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT UNIQUE NOT NULL,
+  descripcion TEXT NOT NULL DEFAULT '',
+  whatsapp INTEGER NOT NULL DEFAULT 1          -- 1 = este puesto usa WhatsApp
+);
+CREATE TABLE IF NOT EXISTS puesto_miembros (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  PRIMARY KEY (puesto_id, usuario_id)
+);
+CREATE TABLE IF NOT EXISTS puesto_paquetes (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  paquete_id INTEGER NOT NULL REFERENCES paquetes(id) ON DELETE CASCADE,
+  PRIMARY KEY (puesto_id, paquete_id)
+);
+CREATE TABLE IF NOT EXISTS puesto_skills (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  skill TEXT NOT NULL,
+  PRIMARY KEY (puesto_id, skill)
+);
+
+-- Apps de la empresa conectadas por API (el asistente las consulta). La credencial va cifrada.
+CREATE TABLE IF NOT EXISTS conectores (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT UNIQUE NOT NULL,
+  descripcion TEXT NOT NULL DEFAULT '',          -- cuándo usarla (lo ve la IA)
+  base_url TEXT NOT NULL,
+  cabecera TEXT NOT NULL DEFAULT 'Authorization',
+  credencial TEXT NOT NULL DEFAULT '',            -- cifrada
+  documentacion TEXT NOT NULL DEFAULT '',         -- rutas disponibles y qué devuelven (lo ve el obrero)
+  escritura INTEGER NOT NULL DEFAULT 0,           -- 1 = permite POST/PUT/PATCH/DELETE (siempre con el sí de la persona)
+  para_todos INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS puesto_conectores (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  conector_id INTEGER NOT NULL REFERENCES conectores(id) ON DELETE CASCADE,
+  PRIMARY KEY (puesto_id, conector_id)
+);
+
+-- Último resumen de WhatsApp por puesto (para no rehacerlo en cada inicio de sesión).
+CREATE TABLE IF NOT EXISTS wa_resumenes (
+  puesto_id INTEGER PRIMARY KEY REFERENCES puestos(id) ON DELETE CASCADE,
+  texto TEXT NOT NULL,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,
@@ -113,10 +162,20 @@ CREATE TABLE IF NOT EXISTS bitacora (
 );
 `
 
+// Columnas nuevas en tablas que YA existen en las bases del equipo: «CREATE TABLE IF NOT EXISTS» no las agrega.
+// Para agregar una, pon aquí [tabla, columna, definición con DEFAULT]. Nunca borres ni cambies las de arriba.
+export const COLUMNAS_NUEVAS = [
+  // ['usuarios', 'telefono', "TEXT NOT NULL DEFAULT ''"],
+]
+
 export function abrirBase(ruta) {
   if (ruta !== ':memory:') fs.mkdirSync(path.dirname(ruta), { recursive: true })
   const db = new DatabaseSync(ruta)
   db.exec(ESQUEMA)
+  for (const [tabla, columna, definicion] of COLUMNAS_NUEVAS) {
+    const existe = db.prepare(`PRAGMA table_info(${tabla})`).all().some((c) => c.name === columna)
+    if (!existe) db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`)
+  }
   return db
 }
 

@@ -39,7 +39,14 @@ export function cargarSkills(carpetas) {
 
 export function skillsDe(db, usuario, todas) {
   if (usuario.rol === 'admin' || usuario.rol === 'dev') return [...todas.values()]
-  const permitidas = db.prepare('SELECT skill FROM permisos_skill WHERE usuario_id = ?').all(usuario.id).map((r) => r.skill)
+  // Las suyas y las de sus puestos.
+  const permitidas = db
+    .prepare(
+      `SELECT skill FROM permisos_skill WHERE usuario_id = ?
+       UNION SELECT ps.skill FROM puesto_skills ps JOIN puesto_miembros pm ON pm.puesto_id = ps.puesto_id WHERE pm.usuario_id = ?`,
+    )
+    .all(usuario.id, usuario.id)
+    .map((r) => r.skill)
   if (permitidas.includes('*')) return [...todas.values()]
   return permitidas.map((n) => todas.get(n)).filter(Boolean)
 }

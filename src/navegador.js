@@ -4,8 +4,20 @@
 // La persona puede ver y controlar el mismo navegador desde el panel (para iniciar sesión ella misma).
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
+import crypto from 'node:crypto'
 
 let playwright = null
+
+// Carpeta de los perfiles. Windows falla con rutas de más de 260 caracteres y un perfil guarda archivos muy
+// anidados (WhatsApp Web deja de funcionar: «error en la base de datos de tu navegador»). Si la carpeta de datos
+// está muy adentro, los perfiles van a una carpeta corta en %LOCALAPPDATA%.
+export function carpetaPerfiles(carpetaDatos, plataforma = process.platform) {
+  const normal = path.join(carpetaDatos, 'navegadores')
+  if (plataforma !== 'win32' || normal.length <= 90) return normal
+  const id = crypto.createHash('sha1').update(path.resolve(carpetaDatos)).digest('hex').slice(0, 10)
+  return path.join(process.env.LOCALAPPDATA || os.homedir(), 'LabCelIA-nav', id)
+}
 async function cargarPlaywright() {
   if (!playwright) playwright = await import('playwright-core').catch(() => null)
   return playwright
@@ -14,12 +26,13 @@ async function cargarPlaywright() {
 const abiertos = new Map() // usuarioId -> { contexto, pagina, usado }
 
 export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecutable, sinVentana = true, cerrarTrasMin = 30 }) {
+  const perfiles = carpetaPerfiles(carpetaDatos)
   async function pagina(usuario) {
     let n = abiertos.get(usuario.id)
     if (!n) {
       const pw = await cargarPlaywright()
       if (!pw) throw new Error('Falta playwright-core (npm install playwright-core).')
-      const dir = path.join(carpetaDatos, 'navegadores', usuario.usuario)
+      const dir = path.join(perfiles, usuario.usuario)
       fs.mkdirSync(dir, { recursive: true })
       // Usa el navegador que ya tiene la computadora: primero el configurado, luego Edge y luego Chrome.
       const opciones = { headless: sinVentana, viewport: { width: 1280, height: 800 }, locale: 'es-MX' }
@@ -35,10 +48,24 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
         if (!contexto) throw new Error('No encontré Microsoft Edge ni Google Chrome instalados en el servidor. Instala uno de los dos.')
       }
       const p = contexto.pages()[0] || (await contexto.newPage())
-      n = { contexto, pagina: p, usado: Date.now() }
+      // Sin ventana, el navegador se identifica como «Headless» y sitios como WhatsApp Web lo rechazan:
+      // se presenta con la identificación normal del mismo navegador.
+      const ua = (await p.evaluate(() => navigator.userAgent).catch(() => '')).replace(/Headless/g, '')
+      const normal = async (pg) => {
+        if (!ua) return
+        const cdp = await contexto.newCDPSession(pg).catch(() => null)
+        await cdp?.send('Emulation.setUserAgentOverride', { userAgent: ua, acceptLanguage: 'es-MX,es' }).catch(() => {})
+      }
+      await normal(p)
+      // Sin ventana, el navegador niega el «almacenamiento persistente»: WhatsApp Web falla («error en la base de
+      // datos de tu navegador») y no muestra el QR. Se permite (solo evita que el navegador borre sesiones guardadas).
+      const cdp = await contexto.newCDPSession(p).catch(() => null)
+      await cdp?.send('Browser.setPermission', { permission: { name: 'persistent-storage' }, setting: 'granted' }).catch(() => {})
+      n = { contexto, pagina: p, usado: Date.now(), mantener: !!usuario.mantenerAbierto }
       abiertos.set(usuario.id, n)
       contexto.on('page', (nueva) => {
         n.pagina = nueva // si se abre una pestaña nueva, la IA sigue en ella
+        normal(nueva)
       })
     }
     n.usado = Date.now()
@@ -49,7 +76,7 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
   // Cierra navegadores sin uso para no gastar memoria del servidor.
   const reloj = setInterval(async () => {
     for (const [id, n] of abiertos) {
-      if (Date.now() - n.usado > cerrarTrasMin * 60000) {
+      if (!n.mantener && Date.now() - n.usado > cerrarTrasMin * 60000) {
         abiertos.delete(id)
         await n.contexto.close().catch(() => {})
       }
@@ -95,6 +122,17 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
 
   return {
     foto,
+    pagina, // página cruda (la usa el módulo de WhatsApp)
+    async cerrar(usuario) {
+      const n = abiertos.get(usuario.id)
+      abiertos.delete(usuario.id)
+      await n?.contexto.close().catch(() => {})
+    },
+    // Cierra y borra el perfil (sesiones guardadas): la próxima vez empieza de cero.
+    async borrarPerfil(usuario) {
+      await this.cerrar(usuario)
+      fs.rmSync(path.join(perfiles, usuario.usuario), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    },
     nombreDe,
     async ir(usuario, url) {
       if (!/^https?:\/\//i.test(url)) url = 'https://' + url

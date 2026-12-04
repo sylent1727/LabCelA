@@ -157,6 +157,34 @@ const masNueva = (a, b) => {
 }
 let actualizador = null
 let avisada = null
+let descargandoMac = false
+// Baja el .dmg a Descargas y lo compara con el sha512 publicado en latest-mac.yml (si lo hay).
+async function descargarDmg(base, nombre) {
+  const crypto = require('node:crypto')
+  const destino = path.join(app.getPath('downloads'), nombre)
+  let esperado = null
+  try {
+    const yml = await (await fetch(`${base}/latest-mac.yml`, { signal: AbortSignal.timeout(15000) })).text()
+    const i = yml.indexOf(`url: ${nombre}`)
+    const m = i >= 0 ? /sha512:\s*(\S+)/.exec(yml.slice(i)) : null
+    esperado = m ? m[1] : null
+  } catch {}
+  const sha = (f) => crypto.createHash('sha512').update(fs.readFileSync(f)).digest('base64')
+  if (esperado && fs.existsSync(destino) && sha(destino) === esperado) return destino // ya estaba bajado
+  const r = await fetch(`${base}/${encodeURIComponent(nombre)}`)
+  if (!r.ok) throw new Error(`El servidor respondió ${r.status} al bajar ${nombre}`)
+  const temporal = `${destino}.descargando`
+  const { Readable } = require('node:stream')
+  const { pipeline } = require('node:stream/promises')
+  await pipeline(Readable.fromWeb(r.body), fs.createWriteStream(temporal))
+  if (esperado && sha(temporal) !== esperado) {
+    fs.rmSync(temporal, { force: true })
+    throw new Error('El instalador descargado no coincide con el publicado (se borró). Intenta de nuevo.')
+  }
+  fs.renameSync(temporal, destino)
+  return destino
+}
+
 async function buscarActualizacion(manual = false) {
   if (!origenPermitido) return
   const base = `${origenPermitido}/api/actualizaciones`
@@ -195,18 +223,31 @@ async function buscarActualizacion(manual = false) {
       await actualizador.checkForUpdates()
       if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version}… te aviso cuando esté lista.` })
     } else {
+      // Mac: sin firma de Apple la app no puede reemplazarse sola. Se descarga SOLA el instalador a «Descargas»
+      // (verificado con el sha512 del Release) y al terminar se ofrece abrirlo: solo hay que arrastrar la app.
       const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
       const dmg = info.archivos.find((n) => n.endsWith(`-${arch}.dmg`))
       if (!dmg || (avisada === info.version && !manual)) return
-      avisada = info.version
-      const d = await dialog.showMessageBox(ventana, {
-        type: 'info',
-        buttons: ['Descargar', 'Después'],
-        cancelId: 1,
-        message: `Hay una versión nueva de LabCel IA (${info.version})`,
-        detail: 'Se descarga el instalador; ábrelo y arrastra la app a Aplicaciones para reemplazar la anterior.',
-      })
-      if (d.response === 0) shell.openExternal(`${base}/${encodeURIComponent(dmg)}`)
+      if (descargandoMac) {
+        if (manual) dialog.showMessageBox(ventana, { message: `Ya se está descargando la versión ${info.version}…` })
+        return
+      }
+      descargandoMac = true
+      try {
+        if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version} a tu carpeta Descargas… te aviso cuando esté lista.` })
+        const archivo = await descargarDmg(base, dmg)
+        avisada = info.version
+        const d = await dialog.showMessageBox(ventana, {
+          type: 'info',
+          buttons: ['Abrir instalador', 'Después'],
+          cancelId: 1,
+          message: `LabCel IA ${info.version} ya se descargó`,
+          detail: `Está en Descargas (${path.basename(archivo)}). Ábrelo, arrastra LabCel IA a Aplicaciones y elige «Reemplazar». Luego vuelve a abrir la app.`,
+        })
+        if (d.response === 0) shell.openPath(archivo)
+      } finally {
+        descargandoMac = false
+      }
     }
   } catch (e) {
     if (manual) dialog.showMessageBox(ventana, { type: 'warning', message: 'No se pudo buscar actualizaciones', detail: e.message })

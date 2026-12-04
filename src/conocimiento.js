@@ -145,10 +145,13 @@ export function paquetesDe(db, usuario) {
   if (usuario.rol === 'admin' || usuario.rol === 'dev') return db.prepare('SELECT id, nombre, descripcion, resumen FROM paquetes ORDER BY nombre').all()
   return db
     .prepare(
+      // Los suyos y los de sus puestos.
       `SELECT p.id, p.nombre, p.descripcion, p.resumen FROM paquetes p
-       JOIN permisos_paquete pp ON pp.paquete_id = p.id WHERE pp.usuario_id = ? ORDER BY p.nombre`,
+       WHERE p.id IN (SELECT paquete_id FROM permisos_paquete WHERE usuario_id = ?)
+          OR p.id IN (SELECT pp.paquete_id FROM puesto_paquetes pp JOIN puesto_miembros pm ON pm.puesto_id = pp.puesto_id WHERE pm.usuario_id = ?)
+       ORDER BY p.nombre`,
     )
-    .all(usuario.id)
+    .all(usuario.id, usuario.id)
 }
 
 // ---------- Búsqueda ----------

@@ -83,6 +83,7 @@ async function refrescarYo() {
   $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
+  $('#pestana-wa').hidden = !yo.whatsapp
   $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: DeepSeek (${yo.cabeza.respaldo})` : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
@@ -110,6 +111,7 @@ async function arrancar() {
   $('#vista-login').hidden = true
   $('#vista-app').hidden = false
   await cargarConversaciones()
+  mostrarResumenWa() // no bloquea: aparece cuando esté listo
 }
 
 // ---------- pestañas ----------
@@ -118,6 +120,7 @@ $$('.pestanas button').forEach((b) =>
     $$('.pestanas button').forEach((x) => x.classList.toggle('activa', x === b))
     $$('.panel').forEach((p) => (p.hidden = p.id !== `p-${b.dataset.pestana}`))
     if (b.dataset.pestana === 'navegador') verNavegador()
+    if (b.dataset.pestana === 'whatsapp') abrirWhatsApp()
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
@@ -337,7 +340,7 @@ async function abrirAdmin(sub) {
   const c = $('#admin-contenido')
   c.innerHTML = '<p class="tenue">Cargando…</p>'
   try {
-    await ({ usuarios: adminUsuarios, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
+    await ({ usuarios: adminUsuarios, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -711,6 +714,7 @@ async function abrirDev() {
     }
     $('#d-probar-obrero', c).addEventListener('click', probar('obrero'))
     $('#d-probar-cabeza', c).addEventListener('click', probar('cabeza'))
+    await tarjetaApps(c)
     await tarjetasMantenimiento(c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
@@ -843,5 +847,316 @@ async function tarjetasMantenimiento(c) {
     } catch (e) {
       alert(e.message)
     }
+  })
+}
+
+// ---------- WhatsApp por puesto ----------
+// Resumen al iniciar sesión (arriba del chat): lo pendiente de cada puesto, sin abrir chats.
+async function mostrarResumenWa(forzar = false) {
+  const caja = $('#resumen-wa')
+  if (!yo?.whatsapp) return (caja.hidden = true)
+  caja.hidden = false
+  caja.innerHTML = '<p class="tenue">Revisando el WhatsApp de tus puestos…</p>'
+  try {
+    const lista = await api('GET', `/api/whatsapp/resumen${forzar ? '?nuevo=1' : ''}`)
+    caja.innerHTML =
+      `<div class="fila"><strong>WhatsApp: lo pendiente</strong><span style="margin-left:auto"></span>
+        <button class="enlace" data-actualizar>actualizar</button><button class="enlace" data-ocultar>ocultar</button></div>` +
+      lista
+        .map((x) => `<h4>${esc(x.puesto)}</h4>${x.error ? `<p class="tenue">${esc(x.error)}</p>` : md(x.resumen || '')}`)
+        .join('')
+    $('[data-actualizar]', caja).addEventListener('click', () => mostrarResumenWa(true))
+    $('[data-ocultar]', caja).addEventListener('click', () => (caja.hidden = true))
+  } catch (e) {
+    caja.innerHTML = `<p class="tenue">WhatsApp: ${esc(e.message)}</p>`
+  }
+}
+
+let waChat = null
+let relojWa = null
+const waId = () => $('#wa-puesto').value
+const waEstado = (t) => ($('#wa-estado').textContent = t)
+
+async function abrirWhatsApp() {
+  const sel = $('#wa-puesto')
+  const previo = sel.value
+  try {
+    const puestos = await api('GET', '/api/whatsapp/puestos')
+    sel.innerHTML = puestos.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')
+    if (previo && puestos.some((p) => String(p.id) === previo)) sel.value = previo
+    if (!puestos.length) return waEstado('No perteneces a ningún puesto con WhatsApp. Pídeselo al administrador.')
+    await estadoWa()
+  } catch (e) {
+    waEstado(e.message)
+  }
+}
+
+async function estadoWa() {
+  clearInterval(relojWa)
+  $('#wa-trabajo').hidden = true
+  $('#wa-vincular').hidden = true
+  waEstado('Conectando con WhatsApp…')
+  try {
+    const { estado } = await api('GET', `/api/whatsapp/${waId()}/estado`)
+    if (estado === 'vinculado') {
+      waEstado('Vinculado ✔')
+      $('#wa-trabajo').hidden = false
+      return cargarChatsWa()
+    }
+    waEstado(estado === 'qr' ? 'Este puesto aún no tiene WhatsApp vinculado.' : 'WhatsApp está cargando…')
+    $('#wa-vincular').hidden = false
+    const img = $('#wa-img')
+    const cargar = () => {
+      if ($('#p-whatsapp').hidden || $('#wa-vincular').hidden) return clearInterval(relojWa)
+      img.src = `/api/whatsapp/${waId()}/captura?t=${Date.now()}`
+    }
+    cargar()
+    relojWa = setInterval(cargar, 3000)
+  } catch (e) {
+    waEstado(e.message)
+  }
+}
+
+async function cargarChatsWa() {
+  const ul = $('#wa-chats')
+  ul.innerHTML = '<li class="tenue">Cargando chats…</li>'
+  try {
+    const chats = await api('GET', `/api/whatsapp/${waId()}/chats`)
+    ul.innerHTML = chats.length
+      ? chats
+          .map(
+            (c, i) => `<li data-i="${i}" class="${waChat === c.nombre ? 'activa' : ''}"><strong>${esc(c.nombre)}</strong>${c.noLeidos ? `<span class="pend">${c.noLeidos}</span>` : ''}
+            <small>${esc(c.hora)} · ${esc(c.ultimo)}</small></li>`,
+          )
+          .join('')
+      : '<li class="tenue">Sin chats visibles.</li>'
+    $$('li[data-i]', ul).forEach((li) =>
+      li.addEventListener('click', () => {
+        waChat = chats[li.dataset.i].nombre
+        $$('li', ul).forEach((x) => x.classList.toggle('activa', x === li))
+        $('#wa-titulo').textContent = waChat
+        $('#wa-mensajes').innerHTML = ''
+        $('#wa-resumen').innerHTML = ''
+        $('#wa-borrador').value = ''
+        $('#wa-res').textContent = ''
+        for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = false
+      }),
+    )
+  } catch (e) {
+    ul.innerHTML = `<li class="error">${esc(e.message)}</li>`
+  }
+}
+
+const pintarMensajesWa = (mensajes) =>
+  ($('#wa-mensajes').innerHTML = mensajes.map((m) => `<div>${esc(m)}</div>`).join('') || '<p class="tenue">Sin mensajes.</p>')
+const ocupadoWa = async (boton, texto, fn) => {
+  const antes = boton.textContent
+  boton.disabled = true
+  boton.textContent = texto
+  try {
+    await fn()
+  } catch (e) {
+    alert(e.message)
+  } finally {
+    boton.disabled = false
+    boton.textContent = antes
+  }
+}
+
+$('#wa-puesto').addEventListener('change', () => {
+  waChat = null
+  $('#wa-titulo').textContent = 'Elige un chat'
+  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = true
+  estadoWa()
+})
+$('#wa-actualizar').addEventListener('click', estadoWa)
+$('#wa-ya').addEventListener('click', estadoWa)
+$('#wa-recargar').addEventListener('click', () =>
+  api('POST', `/api/whatsapp/${waId()}/recargar`, {})
+    .then(estadoWa)
+    .catch((e) => alert(e.message)),
+)
+$('#wa-img').addEventListener('click', (e) => {
+  const img = e.target
+  const x = Math.round((e.offsetX * img.naturalWidth) / img.clientWidth)
+  const y = Math.round((e.offsetY * img.naturalHeight) / img.clientHeight)
+  api('POST', `/api/whatsapp/${waId()}/clic`, { x, y }).catch(() => {})
+})
+$('#wa-leer').addEventListener('click', (e) =>
+  ocupadoWa(e.target, 'Leyendo…', async () => pintarMensajesWa((await api('POST', `/api/whatsapp/${waId()}/leer`, { chat: waChat })).mensajes)),
+)
+$('#wa-resumir').addEventListener('click', (e) =>
+  ocupadoWa(e.target, 'Resumiendo…', async () => {
+    const r = await api('POST', `/api/whatsapp/${waId()}/resumir`, { chat: waChat })
+    $('#wa-resumen').innerHTML = `<div class="aviso">${md(r.resumen)}</div>`
+    pintarMensajesWa(r.mensajes)
+  }),
+)
+$('#wa-redactar').addEventListener('click', (e) =>
+  ocupadoWa(e.target, 'Redactando…', async () => {
+    const r = await api('POST', `/api/whatsapp/${waId()}/redactar`, { chat: waChat, indicaciones: $('#wa-ind').value })
+    $('#wa-borrador').value = r.borrador
+  }),
+)
+$('#wa-enviar').addEventListener('click', (e) => {
+  const texto = $('#wa-borrador').value.trim()
+  if (!texto) return alert('Escribe o redacta el mensaje primero.')
+  const puesto = $('#wa-puesto').selectedOptions[0]?.textContent
+  if (!confirm(`¿Enviar a «${waChat}» desde el WhatsApp de «${puesto}»?\n\n${texto}`)) return
+  ocupadoWa(e.target, 'Enviando…', async () => {
+    await api('POST', `/api/whatsapp/${waId()}/enviar`, { chat: waChat, texto })
+    $('#wa-res').textContent = 'Enviado ✔'
+    $('#wa-borrador').value = ''
+  })
+})
+
+// ---------- admin: puestos ----------
+async function adminPuestos(c) {
+  const d = await api('GET', '/api/admin/puestos')
+  const grupo = (titulo, tipo, opciones, elegidos, vacio) => `
+    <div class="puesto-grupo"><small class="tenue">${titulo}</small>
+      <div class="chips">${
+        opciones.length
+          ? opciones.map(([v, n]) => `<span class="chip ${elegidos.includes(v) ? 'si' : ''}" data-tipo="${tipo}" data-valor="${esc(v)}">${esc(n)}</span>`).join('')
+          : `<span class="tenue">${vacio}</span>`
+      }</div></div>`
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Nuevo puesto</h3>
+      <p class="tenue">Un puesto es un rol que comparte UN WhatsApp, conocimiento, skills y apps. Ej.: «Supervisor de sucursales» (5 personas, un solo WhatsApp) o «Victoria» (solo ella).
+        Cada persona hereda todo lo de sus puestos. El WhatsApp del puesto se vincula una vez desde la pestaña WhatsApp.</p>
+      <form id="f-puesto" class="fila"><input name="nombre" placeholder="Nombre del puesto" required><input name="descripcion" placeholder="Descripción">
+        <label><input type="checkbox" name="whatsapp" checked> usa WhatsApp</label><button class="primario">Crear</button></form></div>
+    ${
+      d.puestos
+        .map(
+          (p) => `<div class="tarjeta" data-puesto="${p.id}">
+      <div class="fila"><h3 style="margin:0">${esc(p.nombre)}</h3><small class="tenue">${esc(p.descripcion)}</small><span style="margin-left:auto"></span>
+        <label><input type="checkbox" data-wa ${p.whatsapp ? 'checked' : ''}> WhatsApp</label>
+        ${p.whatsapp ? '<button class="enlace" data-desv>cerrar sesión de WhatsApp (empezar de cero)</button>' : ''}
+        <button class="enlace" data-borrar>borrar</button></div>
+      ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, u.nombre]), p.miembros, 'Sin usuarios')}
+      ${grupo('Conocimiento', 'paquete', d.paquetes.map((x) => [x.id, x.nombre]), p.paquetes, 'Sin paquetes')}
+      ${grupo('Skills', 'skill', d.skills.map((s) => [s, s]), p.skills, 'Sin skills')}
+      ${grupo('Apps de la empresa', 'conector', d.conectores.map((x) => [x.id, x.nombre]), p.conectores, 'Sin apps (se dan de alta en Modo dev)')}
+    </div>`,
+        )
+        .join('') || '<p class="tenue">Aún no hay puestos.</p>'
+    }`
+  $('#f-puesto', c).addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const f = new FormData(e.target)
+    try {
+      await api('POST', '/api/admin/puestos', { nombre: f.get('nombre'), descripcion: f.get('descripcion'), whatsapp: !!f.get('whatsapp') })
+      abrirAdmin('puestos')
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $$('[data-puesto]', c).forEach((t) => {
+    const p = d.puestos.find((x) => String(x.id) === t.dataset.puesto)
+    $('[data-wa]', t).addEventListener('change', (e) =>
+      api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: e.target.checked })
+        .then(refrescarYo)
+        .then(() => abrirAdmin('puestos'))
+        .catch((err) => alert(err.message)),
+    )
+    $('[data-desv]', t)?.addEventListener('click', async () => {
+      if (!confirm(`¿Cerrar la sesión de WhatsApp de «${p.nombre}»? Se borra la sesión guardada en el servidor y habrá que escanear el QR otra vez. (Quítalo también en el teléfono: Dispositivos vinculados.)`)) return
+      await api('POST', `/api/whatsapp/${p.id}/desvincular`, {}).catch((e) => alert(e.message))
+    })
+    $('[data-borrar]', t).addEventListener('click', async () => {
+      if (!confirm(`¿Borrar el puesto «${p.nombre}»? Las personas pierden lo que heredaban de él.`)) return
+      await api('DELETE', `/api/admin/puestos/${p.id}`).catch((e) => alert(e.message))
+      abrirAdmin('puestos')
+    })
+    $$('[data-tipo]', t).forEach((ch) =>
+      ch.addEventListener('click', async () => {
+        const dar = !ch.classList.contains('si')
+        try {
+          await api('POST', `/api/admin/puestos/${p.id}/asignar`, { tipo: ch.dataset.tipo, valor: ch.dataset.valor, dar })
+          ch.classList.toggle('si', dar)
+          if (ch.dataset.tipo === 'miembro') refrescarYo()
+        } catch (e) {
+          alert(e.message)
+        }
+      }),
+    )
+  })
+}
+
+// ---------- modo dev: apps de la empresa por API ----------
+async function tarjetaApps(c) {
+  const caja = document.createElement('div')
+  c.appendChild(caja)
+  const apps = await api('GET', '/api/dev/conectores')
+  const ejemplo = [
+    'GET /productos?buscar=texto → productos con precio y existencias',
+    'GET /sucursales → lista de sucursales',
+    'GET /ventas?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&sucursal=ID → ventas',
+  ].join('\n')
+  caja.innerHTML = `
+    <div class="tarjeta"><h3>Apps de la empresa (API)</h3>
+      <p class="tenue">Conecta las apps de la empresa para que el asistente consulte datos reales (clientes, inventario, ventas…). Solo puede ir a rutas DENTRO de la URL base.
+        Leer (GET) es libre; cambiar datos solo si marcas «permite cambios», y siempre con el sí de la persona. Luego dale cada app a los puestos (Administración → Puestos) o márcala «para todos».</p>
+      <table><tbody>${
+        apps
+          .map(
+            (a) => `<tr data-app="${a.id}"><td><strong>${esc(a.nombre)}</strong><br><small class="tenue">${esc(a.base_url)}</small></td>
+          <td><small>${esc(a.descripcion)}</small></td>
+          <td><small>${a.credencial ? `credencial ${esc(a.credencial)}` : 'sin credencial'}${a.escritura ? ' · permite cambios' : ' · solo lectura'}${a.para_todos ? ' · para todos' : ''}</small></td>
+          <td><button data-editar>Editar</button> <button data-probar>Probar</button> <button class="enlace" data-borrar>borrar</button><br><small class="tenue" data-res></small></td></tr>`,
+          )
+          .join('') || '<tr><td class="tenue">Aún no hay apps conectadas.</td></tr>'
+      }</tbody></table>
+      <form id="f-app">
+        <input type="hidden" name="id">
+        <div class="rejilla">
+          <label class="campo">Nombre <input name="nombre" required placeholder="Inventario"></label>
+          <label class="campo">URL base <input name="base_url" required placeholder="https://api.miempresa.com/v1"></label>
+          <label class="campo">Cabecera de la credencial <input name="cabecera" value="Authorization"></label>
+          <label class="campo">Credencial <small class="tenue">se guarda cifrada; deja vacío para no cambiarla</small><input name="credencial" type="password" autocomplete="off" placeholder="Bearer abc123…"></label>
+        </div>
+        <label class="campo">Cuándo usarla (lo lee la IA) <input name="descripcion" placeholder="Existencias y precios de equipos por sucursal"></label>
+        <label class="campo">Documentación: rutas y qué devuelven <textarea name="documentacion" rows="5"></textarea></label>
+        <div class="fila"><label><input type="checkbox" name="escritura"> permite cambios (POST/PUT/PATCH/DELETE)</label><label><input type="checkbox" name="para_todos"> para todos</label>
+          <button class="primario">Guardar app</button><button type="reset">Limpiar</button></div>
+      </form>
+    </div>`
+  const f = $('#f-app', caja)
+  f.documentacion.placeholder = ejemplo
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const d = Object.fromEntries(new FormData(f))
+    d.escritura = !!d.escritura
+    d.para_todos = !!d.para_todos
+    if (!d.id) delete d.id
+    if (!d.credencial) delete d.credencial
+    try {
+      await api('POST', '/api/dev/conectores', d)
+      abrirDev()
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $$('[data-app]', caja).forEach((tr) => {
+    const a = apps.find((x) => String(x.id) === tr.dataset.app)
+    $('[data-editar]', tr).addEventListener('click', () => {
+      for (const k of ['id', 'nombre', 'base_url', 'cabecera', 'descripcion', 'documentacion']) f[k].value = a[k] ?? ''
+      f.credencial.value = ''
+      f.escritura.checked = a.escritura
+      f.para_todos.checked = a.para_todos
+      f.scrollIntoView({ behavior: 'smooth' })
+    })
+    $('[data-probar]', tr).addEventListener('click', async () => {
+      const ruta = prompt('Ruta GET para probar (relativa a la URL base):', '/')
+      if (ruta === null) return
+      const r = await api('POST', `/api/dev/conectores/${a.id}/probar`, { ruta }).catch((e) => ({ ok: false, error: e.message }))
+      $('[data-res]', tr).textContent = r.ok ? `HTTP ${r.estado} en ${r.ms} ms: ${r.muestra}` : `✕ ${r.error}`
+    })
+    $('[data-borrar]', tr).addEventListener('click', async () => {
+      if (!confirm(`¿Borrar la app «${a.nombre}»? El asistente dejará de poder consultarla.`)) return
+      await api('DELETE', `/api/dev/conectores/${a.id}`).catch((e) => alert(e.message))
+      abrirDev()
+    })
   })
 }
