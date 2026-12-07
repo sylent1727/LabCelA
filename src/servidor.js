@@ -10,6 +10,8 @@ import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } f
 import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, hashClave } from './auth.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude } from './conocimiento.js'
 import { leerChatImagenes } from './whatsapp.js'
+import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
+import { responderMcp } from './mcp.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -34,7 +36,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     res.writeHead(codigo, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     res.end(JSON.stringify(datos))
   }
-  const leerCuerpo = (req, max = 2 * 1024 * 1024) =>
+  // crudo = true: devuelve los bytes tal cual (p. ej. una sesión comprimida), sin leerlos como JSON.
+  const leerCuerpo = (req, max = 2 * 1024 * 1024, crudo = false) =>
     new Promise((resolve, reject) => {
       let largo = 0
       const partes = []
@@ -47,6 +50,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       })
       req.on('end', () => {
         try {
+          if (crudo) return resolve(Buffer.concat(partes))
           resolve(partes.length ? JSON.parse(Buffer.concat(partes).toString('utf8')) : {})
         } catch {
           reject(Object.assign(new Error('JSON inválido'), { codigo: 400 }))
@@ -792,6 +796,47 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
   }, { dev: true })
 
+  // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
+  const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+  ruta('GET', '/api/admin/conexiones', async (req, res) => json(res, 200, listarConexiones(db)), { admin: true })
+  // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
+  ruta('POST', '/api/admin/conexiones', async (req, res, { u, cuerpo }) => {
+    const r = crearConexion(db, { tipo: cuerpo.tipo, nombre: cuerpo.nombre, usuarioId: u.id, paqueteId: Number(cuerpo.paquete), proyectos: cuerpo.proyectos })
+    registrar(db, u.id, 'conexion_claude_nueva', `${cuerpo.tipo}: ${cuerpo.nombre}`)
+    json(res, 200, r)
+  }, { admin: true })
+  ruta('DELETE', '/api/admin/conexiones/:id', async (req, res, { u, p }) => {
+    borrarConexion(db, Number(p.id))
+    registrar(db, u.id, 'conexion_claude_quitada', p.id)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  // El gancho de Claude Code manda la sesión (.jsonl comprimido) al terminar respuestas y al cerrar.
+  ruta('POST', '/api/claude-code/sesion', async (req, res, { cuerpo }) => {
+    const con = conexionDeToken(db, llaveDe(req), 'code')
+    if (!con) throw error(401, 'Llave de Claude Code inválida o quitada')
+    json(res, 200, recibirSesion(db, con, { cuerpo, sesion: req.headers['x-sesion'], cwd64: req.headers['x-cwd'] }))
+  }, { publica: true, sinCsrf: true, crudo: true, max: 80 * 1024 * 1024 })
+  // Conector de claude.ai (MCP): la llave va en la dirección (/api/mcp/ca_…) o en «Authorization: Bearer».
+  const mcp = async (req, res, { p, cuerpo }) => {
+    const con = conexionDeToken(db, p.llave || llaveDe(req), 'ai')
+    if (!con) throw error(401, 'Llave del conector inválida o quitada')
+    const respuestas = (Array.isArray(cuerpo) ? cuerpo : [cuerpo]).map((m) => responderMcp(db, con, m, { version: VERSION })).filter(Boolean)
+    if (!respuestas.length) {
+      res.writeHead(202)
+      return res.end()
+    }
+    json(res, 200, Array.isArray(cuerpo) ? respuestas : respuestas[0])
+  }
+  const soloPost = async (req, res) => {
+    res.writeHead(405, { allow: 'POST' })
+    res.end()
+  }
+  for (const patron of ['/api/mcp', '/api/mcp/:llave']) {
+    ruta('POST', patron, mcp, { publica: true, sinCsrf: true })
+    ruta('GET', patron, soloPost, { publica: true })
+    ruta('DELETE', patron, soloPost, { publica: true, sinCsrf: true })
+  }
+
   // ---------- despachador ----------
   async function manejar(req, res) {
     const url = new URL(req.url, 'http://x')
@@ -813,8 +858,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         if (r.dev && contexto.u.rol !== 'dev') throw error(403, 'Solo el desarrollador (modo dev)')
       }
       // Protección CSRF: toda petición que cambia algo debe traer la cabecera propia (los formularios ajenos no pueden).
-      if (req.method !== 'GET' && !r.puente && req.headers['x-mesa'] !== '1') throw error(403, 'Falta cabecera x-mesa')
-      contexto.cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req, r.max)
+      // (sinCsrf: rutas que se autorizan solo con una llave propia, nunca con la cookie del navegador.)
+      if (req.method !== 'GET' && !r.puente && !r.sinCsrf && req.headers['x-mesa'] !== '1') throw error(403, 'Falta cabecera x-mesa')
+      contexto.cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req, r.max, r.crudo)
       contexto.u && (contexto.u.puede_navegador = !!contexto.u.puede_navegador, contexto.u.puede_pc = !!contexto.u.puede_pc)
       await r.fn(req, res, contexto)
     } catch (e) {

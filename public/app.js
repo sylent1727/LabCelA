@@ -2,7 +2,6 @@
 // En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
 import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
-import { sincronizarClaude, CADA_MS } from './sincro.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 const $ = (s, el = document) => el.querySelector(s)
@@ -116,24 +115,6 @@ async function arrancar() {
   $('#vista-app').hidden = false
   await cargarConversaciones()
   mostrarResumenWa() // no bloquea: aparece cuando esté listo
-  iniciarSincro()
-}
-
-// Sincronizar solo (Claude Code de esta computadora → paquetes). Solo en la app de escritorio y para admin/dev;
-// sin proyectos elegidos no hace nada. Revisa al entrar (a los 20 s) y cada 15 minutos mientras la app esté abierta.
-let sincroReloj = null
-let sincronizando = null
-function sincronizarAhora() {
-  if (!escritorio?.pendientesClaude || !esAdminRol(yo?.usuario?.rol)) return Promise.resolve(null)
-  sincronizando ||= sincronizarClaude({ escritorio, api })
-    .catch((e) => ({ resultado: `Error: ${e.message}` }))
-    .finally(() => (sincronizando = null))
-  return sincronizando
-}
-function iniciarSincro() {
-  if (sincroReloj || !escritorio?.pendientesClaude || !esAdminRol(yo?.usuario?.rol)) return
-  setTimeout(sincronizarAhora, 20e3)
-  sincroReloj = setInterval(sincronizarAhora, CADA_MS)
 }
 
 // ---------- pestañas ----------
@@ -893,20 +874,25 @@ async function adminConocimiento(c) {
       <div class="fila"><input id="filtro-ses" placeholder="Filtrar por proyecto o texto"><button id="cargar-ses">Ver sesiones</button></div>
       <div id="sesiones" class="lista-alta"></div>
       <button id="importar-ses" class="primario" hidden>Importar sesiones seleccionadas</button>
-      ${
-        escritorio?.sincroClaude
-          ? `<h4>Sincronizar solo (Claude Code de esta computadora)</h4>
-      <p class="tenue">Elige qué proyectos se suben solos y a qué paquete. Mientras la app esté abierta, cada 15 minutos sube las sesiones nuevas o que cambiaron (las que llevan 10 minutos sin moverse). Las llaves, tokens y contraseñas que aparezcan se tapan antes de subir.</p>
-      <div id="sincro" class="lista-alta"><p class="tenue">Cargando proyectos…</p></div>
-      <div class="fila"><button id="guardar-sincro" class="primario">Guardar</button><button id="ya-sincro">Sincronizar ahora</button><span id="estado-sincro" class="tenue"></span></div>`
-          : ''
-      }
 
       <h4>O pega texto</h4>
       <input id="titulo-txt" placeholder="Título" style="width:100%;margin-bottom:.4rem">
       <textarea id="texto-txt" rows="4" style="width:100%" placeholder="Notas, decisiones, reglas…"></textarea>
       <button id="importar-txt">Agregar texto</button>
-      <p id="res-imp" class="tenue"></p></div>`
+      <p id="res-imp" class="tenue"></p></div>
+    <div class="tarjeta" id="conectar-claude"><h3>Conectar Claude (se sube solo)</h3>
+      <p class="tenue"><strong>Claude Code:</strong> cada sesión se sube sola a un paquete al terminar las respuestas (a lo más cada 15 min) y al cerrarla, aunque esta app esté cerrada. <strong>Claude normal (claude.ai, app y celular):</strong> se agrega LabCel como conector; ahí le dices «guarda esto en LabCel» o «busca en LabCel». En los dos, las llaves y contraseñas se tapan.</p>
+      <div id="lista-conexiones"></div>
+      <form id="f-conexion" class="columna">
+        <div class="fila">
+          <select name="tipo"><option value="code">Claude Code</option><option value="ai">Claude normal (claude.ai)</option></select>
+          <input name="nombre" placeholder="Nombre (p. ej. «Mac de Juan»)" required>
+          <select name="paquete">${paquetes.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select>
+        </div>
+        <textarea name="proyectos" rows="2" placeholder="Solo estos proyectos de Claude Code (una palabra de la carpeta por línea, p. ej. «pruebas»). Vacío = todos."></textarea>
+        <div><button class="primario">Crear conexión</button></div>
+      </form>
+      <div id="nueva-conexion"></div></div>`
   const destino = () => $('#destino', c).value
   const importar = async (cuerpo) => {
     if (!destino()) return alert('Primero crea un paquete.')
@@ -1011,40 +997,78 @@ async function adminConocimiento(c) {
   })
   $('#importar-txt', c).addEventListener('click', () => importar({ titulo: $('#titulo-txt', c).value, texto: $('#texto-txt', c).value }))
 
-  // --- Claude Code: sincronizar solo ---
-  if (escritorio?.sincroClaude) {
-    // «C--Users-ana-Documents-tienda» → «Documents-tienda» (la carpeta del proyecto, sin la parte de la cuenta).
-    const nombreProyecto = (p) => p.replace(/^[A-Za-z]--Users-[^-]+-/, '').replace(/^-(Users|home)-[^-]+-/, '') || p
-    const estado = (s) => ($('#estado-sincro', c).textContent = s)
-    const pintarSincro = async () => {
-      const s = await escritorio.sincroClaude()
-      $('#sincro', c).innerHTML = s.proyectos.length
-        ? `<table><thead><tr><th>Proyecto</th><th>Sesiones</th><th>Última</th><th>Se sube a</th></tr></thead><tbody>${s.proyectos
+  // --- Conectar Claude (gancho de Claude Code y conector de claude.ai) ---
+  const caja = $('#conectar-claude', c)
+  const TIPO = { code: 'Claude Code', ai: 'claude.ai' }
+  const pintarConexiones = async () => {
+    const lista = await api('GET', '/api/admin/conexiones')
+    const aqui = escritorio?.estadoClaudeCode ? await escritorio.estadoClaudeCode().catch(() => null) : null
+    $('#lista-conexiones', caja).innerHTML =
+      (lista.length
+        ? `<table><thead><tr><th>Conexión</th><th>Paquete</th><th>Usos</th><th>Último uso</th><th></th></tr></thead><tbody>${lista
             .map(
-              (p) => `<tr><td title="${esc(p.proyecto)}">${esc(nombreProyecto(p.proyecto))}</td><td>${p.sesiones}</td><td>${esc(p.fecha.slice(0, 10))}</td>
-              <td><select data-proyecto="${esc(p.proyecto)}"><option value="">— no se sube —</option>${paquetes.map((q) => `<option value="${q.id}" ${s.reglas[p.proyecto] === q.id ? 'selected' : ''}>${esc(q.nombre)}</option>`).join('')}</select></td></tr>`,
+              (x) => `<tr><td><strong>${esc(x.nombre)}</strong><br><small class="tenue">${TIPO[x.tipo]}${x.proyectos ? ` · solo: ${esc(x.proyectos.split('\n').join(', '))}` : ''}</small></td>
+              <td>${esc(x.paquete)}</td><td>${x.usos}</td><td>${esc((x.ultimo_uso || '—').slice(0, 16))}</td>
+              <td><button class="enlace" data-quitar-con="${x.id}">quitar</button></td></tr>`,
             )
             .join('')}</tbody></table>`
-        : '<p class="tenue">No hay sesiones de Claude Code en esta computadora.</p>'
-      estado(s.ultima ? `Última revisión: ${s.resultado || new Date(s.ultima).toLocaleString('es-MX')}` : 'Todavía no se ha sincronizado.')
-    }
-    pintarSincro().catch((e) => ($('#sincro', c).innerHTML = `<p class="error">${esc(e.message)}</p>`))
-    $('#guardar-sincro', c).addEventListener('click', async () => {
-      const reglas = Object.fromEntries($$('#sincro select', c).filter((s) => s.value).map((s) => [s.dataset.proyecto, Number(s.value)]))
-      if (Object.keys(reglas).length && !paquetes.length) return alert('Primero crea un paquete.')
-      await escritorio.guardarSincroClaude(reglas)
-      estado(Object.keys(reglas).length ? `Guardado: ${Object.keys(reglas).length} proyecto(s). Subiendo…` : 'Guardado: no se sube ningún proyecto.')
-      if (Object.keys(reglas).length) {
-        const r = await sincronizarAhora()
-        if (r) estado(r.resultado)
-      }
-    })
-    $('#ya-sincro', c).addEventListener('click', async () => {
-      estado('Subiendo…')
-      const r = await sincronizarAhora()
-      if (r) estado(r.resultado)
+        : '<p class="tenue">Todavía no hay conexiones.</p>') +
+      (aqui?.instalado
+        ? `<p class="tenue">✔ Claude Code de <strong>esta computadora</strong> ya sube sus sesiones.${aqui.ultima ? ` Última vez: ${esc(aqui.ultima)}` : ''} <button class="enlace" id="quitar-aqui">Quitar de esta computadora</button></p>`
+        : '')
+    $$('[data-quitar-con]', caja).forEach((b) =>
+      b.addEventListener('click', async () => {
+        if (!confirm('¿Quitar esta conexión? Su llave deja de servir (lo que ya se subió se queda).')) return
+        await api('DELETE', `/api/admin/conexiones/${b.dataset.quitarCon}`)
+        pintarConexiones()
+      }),
+    )
+    $('#quitar-aqui', caja)?.addEventListener('click', async () => {
+      await escritorio.quitarClaudeCode().catch((e) => alert(e.message))
+      pintarConexiones()
     })
   }
+  pintarConexiones().catch((e) => ($('#lista-conexiones', caja).innerHTML = `<p class="error">${esc(e.message)}</p>`))
+  const formCon = $('#f-conexion', caja)
+  const verProyectos = () => (formCon.proyectos.hidden = formCon.tipo.value !== 'code')
+  formCon.tipo.addEventListener('change', verProyectos)
+  formCon.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    if (!paquetes.length) return alert('Primero crea un paquete.')
+    const f = new FormData(formCon)
+    const tipo = f.get('tipo')
+    let r
+    try {
+      r = await api('POST', '/api/admin/conexiones', { tipo, nombre: f.get('nombre'), paquete: f.get('paquete'), proyectos: f.get('proyectos') })
+    } catch (er) {
+      return alert(er.message)
+    }
+    formCon.reset()
+    verProyectos()
+    const sinHttps = location.protocol !== 'https:' && tipo === 'ai'
+    $('#nueva-conexion', caja).innerHTML =
+      tipo === 'code'
+        ? `<div class="aviso"><p><strong>Conexión creada.</strong> Falta instalarla en la computadora donde se usa Claude Code:</p>
+          ${escritorio?.instalarClaudeCode ? '<p><button class="primario" id="instalar-aqui">Instalar en esta computadora</button></p>' : ''}
+          <p class="tenue">En otra computadora: abre ahí la app de LabCel IA con tu cuenta, crea otra conexión y dale «Instalar en esta computadora». (Cada computadora con su conexión: si una se pierde, se quita sola esa.)</p></div>`
+        : `<div class="aviso"><p><strong>Conexión creada.</strong> Copia esta dirección (se muestra solo esta vez; quien la tenga puede leer y guardar en LabCel):</p>
+          <p><input id="url-mcp" readonly style="width:100%" value="${esc(`${location.origin}/api/mcp/${r.token}`)}"> <button id="copiar-mcp">Copiar</button></p>
+          <ol class="tenue"><li>En claude.ai: <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Personalizar → Conectores</a> → «+» → <strong>Agregar conector personalizado</strong>.</li>
+          <li>Nombre: <strong>LabCel IA</strong>. URL: la de arriba. Sin inicio de sesión. Agregar.</li>
+          <li>Listo: también aparece en la app de Claude y en el celular. En un chat: «busca en LabCel…» o «guarda esto en LabCel».</li></ol>
+          ${sinHttps ? '<p class="error">Ojo: claude.ai solo se conecta a servidores en internet con https (como el VPS). Esta dirección no le va a funcionar.</p>' : ''}</div>`
+    $('#copiar-mcp', caja)?.addEventListener('click', () => navigator.clipboard.writeText($('#url-mcp', caja).value))
+    $('#instalar-aqui', caja)?.addEventListener('click', async (ev) => {
+      try {
+        await escritorio.instalarClaudeCode(r.token)
+        ev.target.replaceWith(Object.assign(document.createElement('strong'), { textContent: '✔ Instalado. Desde la próxima respuesta de Claude Code se sube solo.' }))
+      } catch (er) {
+        alert(er.message)
+      }
+      pintarConexiones()
+    })
+    pintarConexiones()
+  })
 
   // --- archivos: uno por uno, con su estado ---
   $('#archivos-paq', c).addEventListener('change', async (e) => {

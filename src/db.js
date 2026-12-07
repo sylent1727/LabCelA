@@ -187,6 +187,21 @@ CREATE TABLE IF NOT EXISTS respuestas_guardadas (
   actualizado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Conexiones de Claude con su propia llave: el gancho de Claude Code ('code') que sube las sesiones solo,
+-- y el conector de claude.ai ('ai'). Actúan como quien las creó (admin/dev); solo se guarda el hash de la llave.
+CREATE TABLE IF NOT EXISTS conexiones_claude (
+  id INTEGER PRIMARY KEY,
+  tipo TEXT NOT NULL,
+  nombre TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  paquete_id INTEGER NOT NULL REFERENCES paquetes(id) ON DELETE CASCADE,
+  proyectos TEXT NOT NULL DEFAULT '',              -- 'code': solo carpetas que contengan alguna línea (vacío = todas)
+  usos INTEGER NOT NULL DEFAULT 0,
+  ultimo_uso TEXT,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,

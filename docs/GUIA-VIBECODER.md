@@ -62,7 +62,8 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 | Navegador de la IA | `src/navegador.js` |
 | Conocimiento (chats de Claude, documentos, búsqueda) | `src/conocimiento.js` |
 | Qué datos se tapan al importar (llaves, contraseñas) | `src/conocimiento.js` (busca `SECRETOS` y `taparSecretos`) |
-| Sincronizar solo las sesiones de Claude Code (cada cuánto, cuánto esperar) | `public/sincro.js` (`CADA_MS`), `src/conocimiento.js` (`sesionesPendientes`, `quietoMs`), pantalla en `public/app.js` (busca «sincronizar solo») |
+| Conectar Claude: gancho de Claude Code (cada cuánto sube) y conector de claude.ai (sus herramientas) | `src/gancho-claude.js` (`CADA_MIN`, los scripts), `src/conexiones.js`, `src/mcp.js` (`HERRAMIENTAS`); pantalla en `public/app.js` (busca «Conectar Claude») |
+| Pasar el servidor a un VPS | `docs/VPS.md` |
 | Skills | `src/skills.js` |
 | Modelos, llaves, precios | `src/ajustes.js`, `src/proveedores.js`, `src/llm.js` |
 | Respaldos / actualizaciones | `src/respaldos.js`, `src/actualizaciones.js` |

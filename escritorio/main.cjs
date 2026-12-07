@@ -402,66 +402,57 @@ manejar('labcel:leerSesionesClaude', desdeServidor, async (rutas) => {
   })
 })
 
-// ---------- sincronizar solo: proyectos de Claude Code → paquetes del servidor ----------
-// Se guarda por servidor (los paquetes de un servidor no existen en otro), en la carpeta de la app.
-const ARCHIVO_SINCRO = () => path.join(app.getPath('userData'), 'sincronizar-claude.json')
-const leerSincro = () => {
+// ---------- gancho de Claude Code: cada sesión se sube sola al servidor (aunque esta app esté cerrada) ----------
+const CARPETA_LABCEL = path.join(os.homedir(), '.labcel')
+const SETTINGS_CLAUDE = path.join(os.homedir(), '.claude', 'settings.json')
+const gancho = () => import(pathToFileURL(path.join(RAIZ, 'src', 'gancho-claude.js')).href)
+const leerSettingsClaude = () => {
+  if (!fs.existsSync(SETTINGS_CLAUDE)) return {}
   try {
-    return JSON.parse(fs.readFileSync(ARCHIVO_SINCRO(), 'utf8'))
+    return JSON.parse(fs.readFileSync(SETTINGS_CLAUDE, 'utf8'))
   } catch {
-    return {}
+    throw new Error(`No pude leer ${SETTINGS_CLAUDE} (¿tiene un error?). No lo toqué.`)
   }
 }
-const sincroDe = () => ({ reglas: {}, hechas: {}, ultima: null, resultado: '', ...(leerSincro()[origenPermitido] || {}) })
-const guardarSincro = (s) => {
-  const todo = leerSincro()
-  todo[origenPermitido] = s
-  fs.mkdirSync(path.dirname(ARCHIVO_SINCRO()), { recursive: true })
-  fs.writeFileSync(ARCHIVO_SINCRO(), JSON.stringify(todo))
+const guardarSettingsClaude = (s) => {
+  fs.mkdirSync(path.dirname(SETTINGS_CLAUDE), { recursive: true })
+  // Copia de cómo estaba antes de la primera vez que LabCel lo tocó.
+  const copia = SETTINGS_CLAUDE + '.antes-de-labcel'
+  if (fs.existsSync(SETTINGS_CLAUDE) && !fs.existsSync(copia)) fs.copyFileSync(SETTINGS_CLAUDE, copia)
+  fs.writeFileSync(SETTINGS_CLAUDE, JSON.stringify(s, null, 2) + '\n')
 }
 
-manejar('labcel:sincroClaude', desdeServidor, async () => {
-  const { proyectosClaude } = await conocimiento()
-  const s = sincroDe()
-  return { proyectos: proyectosClaude(CARPETA_CLAUDE), reglas: s.reglas, ultima: s.ultima, resultado: s.resultado }
+manejar('labcel:estadoClaudeCode', desdeServidor, async () => {
+  const { tieneGancho } = await gancho()
+  let instalado = false
+  try {
+    instalado = tieneGancho(leerSettingsClaude())
+  } catch {}
+  let ultima = ''
+  try {
+    ultima = fs.readFileSync(path.join(CARPETA_LABCEL, 'ultima-subida.log'), 'utf8').trim().slice(0, 300)
+  } catch {}
+  return { instalado, ultima, claudeCode: fs.existsSync(path.join(os.homedir(), '.claude')) }
 })
 
-manejar('labcel:guardarSincroClaude', desdeServidor, async (reglas) => {
-  const s = sincroDe()
-  const limpias = {}
-  for (const [proyecto, paquete] of Object.entries(reglas || {})) {
-    const id = Number(paquete)
-    if (!Number.isInteger(id) || id <= 0) continue
-    if (!/^[^/\\]+$/.test(proyecto) || proyecto.startsWith('.') || !fs.existsSync(path.join(CARPETA_CLAUDE, proyecto))) continue
-    limpias[proyecto] = id
-  }
-  s.reglas = limpias
-  guardarSincro(s)
-  return limpias
+manejar('labcel:instalarClaudeCode', desdeServidor, async (token) => {
+  if (!/^cc_[\w-]{20,}$/.test(String(token))) throw new Error('Llave inválida')
+  const { scriptSh, scriptPs, entradaGancho, ajustarSettings, MARCA } = await gancho()
+  const settings = leerSettingsClaude()
+  fs.mkdirSync(CARPETA_LABCEL, { recursive: true })
+  const windows = process.platform === 'win32'
+  const ruta = path.join(CARPETA_LABCEL, `${MARCA}.${windows ? 'ps1' : 'sh'}`)
+  // El script lleva la llave: solo lo puede leer esta cuenta de la computadora.
+  fs.writeFileSync(ruta, (windows ? scriptPs : scriptSh)({ servidor: origenPermitido, token }), { mode: 0o700 })
+  guardarSettingsClaude(ajustarSettings(settings, entradaGancho({ sistema: process.platform, ruta })))
+  return { ok: true, ruta }
 })
 
-// Las siguientes sesiones por subir, ya leídas y con las llaves tapadas.
-manejar('labcel:pendientesClaude', desdeServidor, async () => {
-  const { sesionesPendientes, docSesionClaude } = await conocimiento()
-  const s = sincroDe()
-  return sesionesPendientes(CARPETA_CLAUDE, s.reglas, s.hechas).map((p) => {
-    const doc = docSesionClaude(p.ruta)
-    return { clave: `${p.paquete}|${p.ruta}|${p.mtime}`, paquete: p.paquete, doc: doc.texto.trim() ? doc : null }
-  })
-})
-
-// La página avisa qué subió bien (y el resumen para mostrar la próxima vez).
-manejar('labcel:marcarSincroClaude', desdeServidor, async ({ claves = [], resultado = '' } = {}) => {
-  const s = sincroDe()
-  for (const c of Array.isArray(claves) ? claves : []) {
-    const m = /^(\d+)\|(.+)\|(\d+)$/.exec(String(c))
-    if (!m || !sesionValida(m[2])) continue
-    s.hechas[`${m[1]}|${path.resolve(m[2])}`] = Number(m[3])
-  }
-  s.ultima = new Date().toISOString()
-  s.resultado = String(resultado).slice(0, 300)
-  guardarSincro(s)
-  return true
+manejar('labcel:quitarClaudeCode', desdeServidor, async () => {
+  const { ajustarSettings, MARCA } = await gancho()
+  guardarSettingsClaude(ajustarSettings(leerSettingsClaude(), null))
+  for (const ext of ['sh', 'ps1']) fs.rmSync(path.join(CARPETA_LABCEL, `${MARCA}.${ext}`), { force: true })
+  return { ok: true }
 })
 
 manejar('labcel:conectarPC', desdeServidor, async ({ servidor, llave, confirmar }) => {

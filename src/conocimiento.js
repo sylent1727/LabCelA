@@ -19,7 +19,11 @@ const PARADAS = new Set(
 // Conversación de Claude Code (~/.claude/projects/<proyecto>/<sesion>.jsonl): solo texto humano y respuestas,
 // sin herramientas, sin thinking y sin <system-reminder> (es ruido que costaba tokens).
 export function leerJsonlClaudeCode(ruta) {
-  const lineas = fs.readFileSync(ruta, 'utf8').split('\n')
+  return textoDeJsonl(fs.readFileSync(ruta, 'utf8'))
+}
+
+export function textoDeJsonl(contenido) {
+  const lineas = String(contenido).split('\n')
   const partes = []
   for (const linea of lineas) {
     if (!linea.trim()) continue
@@ -268,64 +272,51 @@ export function docSesionClaude(ruta) {
   }
 }
 
-// ---------- Sincronizar solo (Claude Code → paquetes) ----------
-// reglas: { <carpeta de proyecto>: <id de paquete> }   ·   hechas: { "<paquete>|<ruta>": mtimeMs ya subido }
-
-// Proyectos de Claude Code de esta computadora, el más reciente primero.
-export function proyectosClaude(base = path.join(os.homedir(), '.claude', 'projects')) {
-  if (!fs.existsSync(base)) return []
-  const lista = []
-  for (const proyecto of fs.readdirSync(base)) {
-    const dir = path.join(base, proyecto)
-    if (!fs.statSync(dir).isDirectory()) continue
-    let sesiones = 0
-    let ultima = 0
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith('.jsonl')) continue
-      sesiones++
-      ultima = Math.max(ultima, fs.statSync(path.join(dir, f)).mtimeMs)
-    }
-    if (sesiones) lista.push({ proyecto, sesiones, fecha: new Date(ultima).toISOString() })
-  }
-  return lista.sort((a, b) => b.fecha.localeCompare(a.fecha))
-}
-
-// Qué sesiones toca subir: las de proyectos con paquete que son nuevas o cambiaron desde la última vez
-// y llevan un rato sin moverse (una sesión abierta se sube cuando se deja de usar, no a cada mensaje).
-export function sesionesPendientes(base, reglas = {}, hechas = {}, { quietoMs = 10 * 60e3, ahora = Date.now(), max = 20 } = {}) {
-  const lista = []
-  for (const [proyecto, paquete] of Object.entries(reglas)) {
-    if (!paquete || proyecto.includes('/') || proyecto.includes('\\') || proyecto.startsWith('.')) continue
-    const dir = path.join(base, proyecto)
-    if (!fs.existsSync(dir)) continue
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith('.jsonl')) continue
-      const ruta = path.join(dir, f)
-      const mtime = Math.floor(fs.statSync(ruta).mtimeMs)
-      if (ahora - mtime < quietoMs) continue
-      if ((hechas[`${paquete}|${ruta}`] || 0) >= mtime) continue
-      lista.push({ ruta, proyecto, paquete: Number(paquete), mtime })
-    }
-  }
-  return lista.sort((a, b) => a.mtime - b.mtime).slice(0, max)
-}
-
 function primerMensaje(ruta) {
   try {
     const fd = fs.openSync(ruta, 'r')
     const buf = Buffer.alloc(64 * 1024)
     const n = fs.readSync(fd, buf, 0, buf.length, 0)
     fs.closeSync(fd)
-    for (const linea of buf.slice(0, n).toString('utf8').split('\n')) {
-      try {
-        const e = JSON.parse(linea)
-        if (e.type !== 'user' || e.isMeta) continue
-        const c = e.message?.content
-        const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join(' ') : ''
-        const limpio = t.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-        if (limpio) return taparSecretos(limpio).slice(0, 160)
-      } catch {}
-    }
-  } catch {}
+    return primerMensajeDeJsonl(buf.slice(0, n).toString('utf8'))
+  } catch {
+    return ''
+  }
+}
+
+// El primer mensaje de la persona (para el título), sin etiquetas y con las llaves tapadas.
+export function primerMensajeDeJsonl(contenido) {
+  for (const linea of String(contenido).split('\n')) {
+    try {
+      const e = JSON.parse(linea)
+      if (e.type !== 'user' || e.isMeta) continue
+      const c = e.message?.content
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join(' ') : ''
+      const limpio = t.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+      if (limpio) return taparSecretos(limpio).slice(0, 160)
+    } catch {}
+  }
   return ''
+}
+
+// Una sesión que llegó como texto (la manda el gancho de Claude Code de otra computadora).
+// El gancho manda session_id y cwd; si faltan, se buscan en las líneas de la sesión.
+export function sesionDeJsonl(contenido, { sesion = '', cwd = '' } = {}) {
+  for (const linea of String(contenido).split('\n')) {
+    if (sesion && cwd) break
+    try {
+      const e = JSON.parse(linea)
+      sesion ||= typeof e.sessionId === 'string' ? e.sessionId : ''
+      cwd ||= typeof e.cwd === 'string' ? e.cwd : ''
+    } catch {}
+  }
+  const proyecto = cwd.split(/[\\/]/).filter(Boolean).pop() || 'Claude Code'
+  return {
+    sesion,
+    cwd,
+    proyecto,
+    origen: `claude-code/${String(sesion).replace(/[^\w-]/g, '').slice(0, 80) || 'sin-id'}`,
+    titulo: `${primerMensajeDeJsonl(contenido) || 'Sesión'} (${proyecto})`.slice(0, 200),
+    texto: taparSecretos(textoDeJsonl(contenido)),
+  }
 }

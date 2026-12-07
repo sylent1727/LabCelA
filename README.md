@@ -63,11 +63,14 @@ Administración → **Conocimiento**:
 5. También puedes pegar texto (reglas, precios, decisiones).
 6. Administración → **Usuarios**: dale el paquete a cada persona.
 
-### Sincronizar solo (Claude Code)
+### Conectar Claude (se sube solo, sin .zip)
 
-En la **app de escritorio** de la computadora donde usas Claude Code: Administración → Conocimiento → **Sincronizar solo**. Elige qué proyectos se suben y a qué paquete, y **Guardar**. Desde ahí, mientras la app esté abierta, cada 15 minutos sube las sesiones nuevas o que cambiaron (espera a que una sesión lleve 10 minutos sin moverse, para no subirla a cada mensaje). Los proyectos que dejes en «no se sube» nunca salen de tu computadora.
+Administración → Conocimiento → **Conectar Claude**. Cada conexión tiene su propia llave, va a un paquete y se puede **quitar** cuando quieras (lo ya subido se queda).
 
-Los chats de **claude.ai** no se pueden sincronizar solos: Claude no deja que otras apps lean tu cuenta. Esos siguen con el .zip (cuando vuelves a importar, los chats que ya estaban se actualizan).
+- **Claude Code** → crea la conexión y, en la app de escritorio de esa computadora, **Instalar en esta computadora**. Queda un pequeño script en `~/.labcel` y un gancho en `~/.claude/settings.json` (se guarda copia del original): al terminar las respuestas (a lo más cada 15 min) y al cerrar cada sesión, Claude Code la manda sola al servidor, **aunque LabCel esté cerrado**. Opcional: «Solo estos proyectos» (una palabra de la carpeta por línea); lo demás nunca se guarda. Funciona en Mac (sh + curl) y Windows (PowerShell).
+- **Claude normal (claude.ai, app de escritorio y celular)** → crea la conexión, copia la dirección y en claude.ai: **Personalizar → Conectores → + → Agregar conector personalizado** (nombre «LabCel IA», sin inicio de sesión). En cualquier chat: «busca en LabCel…» o «guarda esto en LabCel» (también puedes dejarlo en las instrucciones de un proyecto de Claude). Necesita el servidor en internet con **https** (VPS: [docs/VPS.md](docs/VPS.md)). Copiar *todos* los chats solos no se puede: Claude no deja que otras apps lean la cuenta; para eso sigue el .zip.
+
+La dirección y las llaves de las conexiones son privadas: quien las tenga puede leer y guardar en el conocimiento. Si una se filtra, quítala y crea otra. Solo funcionan mientras quien las creó siga siendo admin o dev.
 
 **Llaves y contraseñas se tapan** en todo lo que se importa (sesiones, chats, archivos de texto, texto pegado): llaves de OpenRouter/Claude/GitHub, `X-API-Key: …`, `contraseña es …`, tokens largos. Quedan como `[dato oculto]`.
 
@@ -196,7 +199,7 @@ Restaurar: en la app, menú **LabCel IA → Restaurar respaldo…** (cuando esa 
 
 Cada app busca versiones nuevas al abrir y cada 6 horas, a través del servidor del equipo (que las baja de los Releases de GitHub; la app no lleva ningún token). En Windows se baja sola y pregunta «Reiniciar y actualizar» (o se instala al cerrar la app). En Mac el instalador se baja solo a **Descargas** (verificado contra el Release) y la app avisa «ya se descargó»: se abre y se arrastra a Aplicaciones (sin firma de Apple no se puede reemplazar sola). También en el menú **LabCel IA → Buscar actualizaciones…**.
 
-Para que funcione con el repo privado: **Modo dev → Actualizaciones**, token de GitHub de solo lectura (Fine-grained, solo este repo, «Contents: Read-only»).
+El repo es público, así que no hace falta token. (Si algún día vuelve a ser privado: **Modo dev → Actualizaciones**, token de GitHub de solo lectura, Fine-grained, solo este repo, «Contents: Read-only».)
 
 Publicar una versión nueva: sube `version` en `package.json`, haz commit y empuja una etiqueta `v<versión>` (`git tag v1.2.0 && git push origin v1.2.0`). GitHub construye los instaladores y crea el Release; las apps se actualizan solas.
 

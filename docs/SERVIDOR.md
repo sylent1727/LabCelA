@@ -36,6 +36,8 @@ Nadie fuera de su red de Tailscale puede ver el servidor: no se abre ningún pue
 
 ### Opción B: un VPS (Linux)
 
+**Guía paso a paso (con pasar los datos, nginx/Caddy y conectar Claude): [VPS.md](VPS.md).** Resumen:
+
 Cualquier VPS con Ubuntu 24.04 y 1 GB de RAM sirve (2 GB si usarán mucho el navegador de la IA). Necesitas un dominio o subdominio (por ejemplo `ia.tuempresa.com`) apuntando a la IP del VPS.
 
 ```bash
@@ -47,7 +49,7 @@ wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb &
 
 # LabCel IA
 sudo useradd -r -m -d /opt/labcel-ia labcel
-sudo -u labcel git clone https://github.com/sylent1727/LabCelA.git /opt/labcel-ia   # pide usuario y token de GitHub (repo privado)
+sudo -u labcel git clone https://github.com/sylent1727/LabCelA.git /opt/labcel-ia
 cd /opt/labcel-ia
 sudo -u labcel npm ci --omit=dev
 sudo -u labcel cp config.example.json config.json
