@@ -5,6 +5,7 @@
 // de la persona en pantalla antes de hacerse. Sin sí, no se hacen.
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { buscar } from './conocimiento.js'
 import { tipoDe } from './archivos.js'
 import { leerChatImagenes } from './whatsapp.js'
@@ -27,6 +28,61 @@ function dentroDe(base, ruta) {
   const b = path.resolve(base)
   if (r !== b && !r.startsWith(b + path.sep)) throw new Error('Ruta fuera de tu espacio de trabajo.')
   return r
+}
+
+const RAIZ_HARNESS = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'))
+
+function rutaRealConAncestroExistente(ruta) {
+  let resuelta = path.resolve(ruta)
+  const sufijos = []
+  while (!fs.existsSync(resuelta)) {
+    const padre = path.dirname(resuelta)
+    if (padre === resuelta) return null
+    sufijos.unshift(path.basename(resuelta))
+    resuelta = padre
+  }
+  try {
+    return path.resolve(fs.realpathSync(resuelta), ...sufijos)
+  } catch {
+    return null
+  }
+}
+
+function esSubruta(base, ruta) {
+  return ruta === base || ruta.startsWith(base + path.sep)
+}
+
+function remotoGithub(config) {
+  return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
+}
+
+// Revisa solo archivos .git/config de los ancestros; nunca ejecuta comandos ni expone su contenido.
+export function esRutaDeCodigo(ruta, ctx = {}) {
+  const destino = rutaRealConAncestroExistente(ruta)
+  if (!destino) return false
+  const raiz = rutaRealConAncestroExistente(ctx.raizHarness || RAIZ_HARNESS)
+  if (raiz && esSubruta(raiz, destino)) return true
+
+  let actual = destino
+  while (true) {
+    const config = path.join(actual, '.git', 'config')
+    try {
+      if (fs.statSync(config).isFile() && remotoGithub(fs.readFileSync(config, 'utf8'))) return true
+    } catch {}
+    const padre = path.dirname(actual)
+    if (padre === actual) return false
+    actual = padre
+  }
+}
+
+async function esRutaDeCodigoPc(ruta, ctx) {
+  try {
+    const resultado = await ctx.puente.enviar(ctx.usuario.id, { tipo: 'comprobar_codigo', ruta })
+    return resultado?.salida === 'true'
+  } catch {
+    // Si el puente no puede revisar la PC, no bloqueamos la escritura por modo solo consulta.
+    return false
+  }
 }
 
 const obj = (props, req = Object.keys(props)) => ({ type: 'object', properties: props, required: req, additionalProperties: false })
@@ -80,7 +136,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'archivo_escribir',
     grupo: 'archivos',
-    construye: true,
+    construye: ({ ruta }, ctx) => esRutaDeCodigo(path.resolve(ctx.espacio, ruta), ctx),
     detalleAutorizacion: ({ ruta }) => `archivo: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo en tu espacio de trabajo.',
     parametros: obj({ ruta: s('ruta relativa'), contenido: s('texto completo') }),
@@ -179,6 +235,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_escribir',
     grupo: 'pc',
+    construye: ({ ruta }, ctx) => esRutaDeCodigoPc(ruta, ctx),
     detalleAutorizacion: ({ ruta }) => `archivo PC: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo de texto en la PC de la persona.',
     parametros: obj({ ruta: s('ruta absoluta'), contenido: s('texto completo') }),

@@ -182,7 +182,7 @@ test('modo solo consulta bloquea cambios aunque el obrero los pida', async () =>
     config: { solo_consulta: true },
     obrero: (p) => {
       const resultado = p.mensajes.find((m) => m.rol === 'tool')
-      if (!resultado) return { llamadas: [{ id: 'x', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'no debe guardarse' } }] }
+      if (!resultado) return { llamadas: [{ id: 'x', nombre: 'archivo_escribir', args: { ruta: path.join(process.cwd(), 'src', 'bloqueado-por-solo-consulta.txt'), contenido: 'no debe guardarse' } }] }
       return { texto: resultado.texto }
     },
   })
@@ -228,14 +228,14 @@ test('solo consulta pide aprobación normal para PC/WhatsApp y ejecuta si se apr
     pedirAprobacion: async (descripcion, meta) => (aprobaciones.push({ descripcion, meta }), true),
   })
   assert.match(r.texto, /Acciones aprobadas y ejecutadas/)
-  assert.equal(accionesPc.length, 2)
-  assert.deepEqual(accionesPc.map((accion) => accion.tipo), ['comando', 'escribir'])
+  assert.equal(accionesPc.length, 3)
+  assert.deepEqual(accionesPc.map((accion) => accion.tipo), ['comando', 'comprobar_codigo', 'escribir'])
   assert.equal(enviosWa, 1)
   assert.equal(aprobaciones.length, 3)
   assert.ok(aprobaciones.every(({ descripcion, meta }) => descripcion && !meta.soloConsulta))
 })
 
-test('solo consulta bloquea archivo/API de escritura y registra ambas solicitudes', async () => {
+test('solo consulta permite archivo normal con aprobación y sigue bloqueando escritura API', async () => {
   const ctx = base()
   const dir = tmp()
   let escriturasApi = 0
@@ -263,12 +263,80 @@ test('solo consulta bloquea archivo/API de escritura y registra ambas solicitude
   const registros = []
   await orq.preguntar({
     usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'guarda una nota y actualiza el CRM',
-    pedirAprobacion: async (_descripcion, meta) => (registros.push(meta), false),
+    pedirAprobacion: async (_descripcion, meta) => (registros.push(meta), true),
   })
-  assert.equal(fs.existsSync(path.join(dir, 'nota.txt')), false)
+  assert.equal(fs.readFileSync(path.join(dir, 'nota.txt'), 'utf8'), 'borrador')
   assert.equal(escriturasApi, 0)
-  assert.equal(registros.length, 2)
-  assert.ok(registros.every((meta) => meta.soloConsulta === true))
+  assert.equal(registros.length, 2, 'la nota pide aprobación normal y la API registra el bloqueo')
+  assert.equal(registros.filter((meta) => meta.soloConsulta === true).length, 1)
+})
+
+test('solo consulta bloquea archivos en repos GitHub, en el harness y al salir con ..', async () => {
+  const repo = (base) => {
+    const git = path.join(base, '.git')
+    fs.mkdirSync(git, { recursive: true })
+    fs.writeFileSync(path.join(git, 'config'), '[remote "origin"]\n\turl = https://github.com/equipo/proyecto.git\n')
+  }
+  const casos = []
+
+  const carpetaRepo = tmp()
+  repo(carpetaRepo)
+  casos.push({ nombre: 'repo GitHub', espacio: carpetaRepo, ruta: 'nota.txt' })
+
+  const carpetaHarness = tmp()
+  casos.push({ nombre: 'raíz del harness', espacio: carpetaHarness, ruta: path.join(process.cwd(), 'test', 'nota-bloqueada.txt') })
+
+  const carpetaPadre = tmp()
+  const espacioAnidado = path.join(carpetaPadre, 'espacio')
+  const repoVecino = path.join(carpetaPadre, 'repo')
+  fs.mkdirSync(espacioAnidado)
+  fs.mkdirSync(repoVecino)
+  repo(repoVecino)
+  casos.push({ nombre: 'salida con .. hacia repo GitHub', espacio: espacioAnidado, ruta: '../repo/nota.txt' })
+
+  for (const caso of casos) {
+    let llamadasModelo = 0
+    const ctx = base()
+    const obrero = proveedorFalso('obrero', async (p) => {
+      if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["archivos"],"skills":[]}' }
+      if (!llamadasModelo++) return { llamadas: [{ id: 'w', nombre: 'archivo_escribir', args: { ruta: caso.ruta, contenido: 'no guardar' } }] }
+      return { texto: p.mensajes.at(-1).texto }
+    })
+    const orq = crearOrquestador({
+      db: ctx.db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, obtenerSkills: () => new Map(), carpetasSkills: [],
+      navegador: null, puente: crearPuente(), espacioDe: () => caso.espacio, whatsapp: null, config: { solo_consulta: true },
+    })
+    const solicitudes = []
+    await orq.preguntar({
+      usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: `escribe ${caso.nombre}`,
+      pedirAprobacion: async (_descripcion, meta) => (solicitudes.push(meta), true),
+    })
+    assert.equal(solicitudes.length, 1, caso.nombre)
+    assert.equal(solicitudes[0].soloConsulta, true, caso.nombre)
+  }
+})
+
+test('solo consulta permite escribir en carpeta .git sin remoto GitHub si se aprueba', async () => {
+  const ctx = base()
+  const { orq, dir } = orquestadorDe(ctx, {
+    triaje: { ruta: 'herramientas', grupos: ['archivos'], skills: [] },
+    config: { solo_consulta: true },
+    obrero: (p) => {
+      const resultado = p.mensajes.find((m) => m.rol === 'tool')
+      if (!resultado) return { llamadas: [{ id: 'w', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'permitido' } }] }
+      return { texto: resultado.texto }
+    },
+  })
+  fs.mkdirSync(path.join(dir, '.git'))
+  fs.writeFileSync(path.join(dir, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n')
+  const solicitudes = []
+  await orq.preguntar({
+    usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'escribe una nota',
+    pedirAprobacion: async (d, meta) => (solicitudes.push({ d, meta }), true),
+  })
+  assert.equal(fs.readFileSync(path.join(dir, 'nota.txt'), 'utf8'), 'permitido')
+  assert.equal(solicitudes.length, 1)
+  assert.equal(solicitudes[0].meta.soloConsulta, undefined)
 })
 
 test('orquestador: tope diario frena sin llamar a ningún modelo', async () => {
@@ -322,6 +390,11 @@ test('puente PC: ida y vuelta, y el agente no entrega secretos', async () => {
   fs.writeFileSync(path.join(d, 'notas.txt'), 'hola')
   assert.match((await ejecutar({ tipo: 'leer', ruta: path.join(d, '.env') })).error, /secretos/)
   assert.equal((await ejecutar({ tipo: 'leer', ruta: path.join(d, 'notas.txt') })).salida, 'hola')
+  const repo = path.join(d, 'repo')
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/equipo/proyecto.git\n')
+  assert.deepEqual(await ejecutar({ tipo: 'comprobar_codigo', ruta: path.join(repo, 'nuevo.txt') }), { salida: 'true' })
+  assert.deepEqual(await ejecutar({ tipo: 'comprobar_codigo', ruta: path.join(d, 'notas.txt') }), { salida: 'false' })
 })
 
 test('HTTP: login, CSRF, permisos de admin y pregunta en vivo (SSE)', async () => {

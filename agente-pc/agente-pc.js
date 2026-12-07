@@ -49,6 +49,32 @@ function correr(comando) {
   })
 }
 
+function esRutaDeCodigo(ruta) {
+  let resuelta = path.resolve(ruta)
+  const sufijos = []
+  while (!fs.existsSync(resuelta)) {
+    const padre = path.dirname(resuelta)
+    if (padre === resuelta) return false
+    sufijos.unshift(path.basename(resuelta))
+    resuelta = padre
+  }
+  try {
+    resuelta = path.resolve(fs.realpathSync(resuelta), ...sufijos)
+  } catch {
+    return false
+  }
+  let actual = resuelta
+  while (true) {
+    try {
+      const config = fs.readFileSync(path.join(actual, '.git', 'config'), 'utf8')
+      if (/(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)) return true
+    } catch {}
+    const padre = path.dirname(actual)
+    if (padre === actual) return false
+    actual = padre
+  }
+}
+
 const describir = (o) =>
   o.tipo === 'comando' ? `Ejecutar comando:\n${o.comando}` : o.tipo === 'escribir' ? `Escribir el archivo:\n${o.ruta}` : `Abrir:\n${o.objetivo}`
 
@@ -86,6 +112,9 @@ async function ejecutar(o, opciones = {}) {
       fs.mkdirSync(path.dirname(ruta), { recursive: true })
       fs.writeFileSync(ruta, String(o.contenido ?? ''))
       return { salida: `Guardado ${ruta}` }
+    case 'comprobar_codigo':
+      // Solo consulta .git/config en ancestros; no ejecuta comandos ni devuelve su contenido.
+      return { salida: String(esRutaDeCodigo(ruta)) }
     case 'abrir': {
       const obj = String(o.objetivo)
       if (process.platform === 'win32') spawn('cmd.exe', ['/c', 'start', '""', obj], { detached: true, windowsHide: true }).unref()
