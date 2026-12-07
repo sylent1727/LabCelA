@@ -144,3 +144,31 @@ a { color: var(--acento); }
 .wa-qr { max-width: 760px; }
 .puesto-grupo { margin-top: .5rem; }
 @media (max-width: 800px) { .wa-trabajo { grid-template-columns: 1fr; } }
+
+/* ---------- Navegador (se ve y se usa como un navegador normal) ---------- */
+#p-navegador { display: flex; flex-direction: column; padding: .6rem; }
+#p-navegador .nav-marco { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+.nav-pestanas { display: flex; align-items: flex-end; gap: 2px; padding: .4rem .5rem 0; background: var(--fondo); overflow-x: auto; scrollbar-width: none; }
+.nav-pestana { display: flex; align-items: center; gap: .35rem; min-width: 0; width: 13rem; max-width: 13rem; padding: .4rem .45rem .4rem .75rem; border: 0; border-radius: 9px 9px 0 0; background: transparent; color: var(--tenue); font-size: .85rem; cursor: pointer; }
+.nav-pestana:hover { background: color-mix(in srgb, var(--panel) 55%, transparent); border-color: transparent; }
+.nav-pestana.activa { background: var(--panel); color: var(--texto); }
+.nav-pestana .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.nav-pestana .x { flex: none; width: 1.3rem; height: 1.3rem; display: grid; place-items: center; border-radius: 50%; line-height: 1; }
+.nav-pestana .x:hover { background: var(--borde); }
+.nav-nueva { flex: none; border: 0; background: none; font-size: 1.15rem; line-height: 1; padding: .3rem .55rem; margin-bottom: .15rem; border-radius: 50%; color: var(--tenue); }
+.nav-nueva:hover { background: var(--borde); }
+.nav-barra { display: flex; align-items: center; gap: .25rem; padding: .4rem .5rem; border-bottom: 1px solid var(--borde); }
+.nav-icono { flex: none; width: 2.1rem; height: 2.1rem; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 1.1rem; line-height: 1; color: var(--tenue); }
+.nav-icono:hover { background: var(--fondo); color: var(--texto); }
+.nav-icono.activo { background: var(--acento-claro); color: var(--acento); }
+.nav-direccion { flex: 1; min-width: 0; display: flex; align-items: center; gap: .35rem; background: var(--fondo); border: 1px solid transparent; border-radius: 999px; padding: 0 .9rem; height: 2.2rem; }
+.nav-direccion:focus-within { border-color: var(--acento); background: var(--panel); }
+.nav-direccion input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; font-size: .92rem; }
+.nav-candado { font-size: .8rem; color: var(--tenue); }
+#p-navegador .nav-vista { position: relative; flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; background: #fff; outline: none; }
+#p-navegador .nav-vista img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top left; max-width: none; cursor: default; user-select: none; }
+#p-navegador .nav-vista.enfocada { box-shadow: inset 0 0 0 2px var(--acento); }
+#nav-teclado { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
+.nav-aviso { position: absolute; inset: auto 1rem 1rem; padding: .7rem .9rem; border-radius: 10px; background: rgba(31,29,26,.88); color: #fff; font-size: .9rem; display: flex; gap: .7rem; align-items: center; justify-content: space-between; }
+.nav-aviso button { background: #fff; color: #1f1d1a; border: 0; }
+.nav-pie { margin: 0; padding: .35rem .8rem; border-top: 1px solid var(--borde); font-size: .8rem; }

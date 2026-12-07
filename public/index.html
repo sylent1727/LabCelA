@@ -124,20 +124,24 @@
       </section>
 
       <section id="p-navegador" class="panel" hidden>
-        <div class="barra">
-          <input id="nav-url" placeholder="https://mail.google.com">
-          <button id="nav-ir">Ir</button>
-          <button id="nav-refrescar">Actualizar</button>
-          <label class="tenue"><input type="checkbox" id="nav-auto" checked> en vivo</label>
-        </div>
-        <p class="tenue">Este es el navegador de tu asistente. Inicia sesión tú aquí (clic en la imagen y escribe abajo): la IA nunca ve tus contraseñas.</p>
-        <div class="nav-vista"><img id="nav-img" alt="Vista del navegador"></div>
-        <div class="barra">
-          <input id="nav-texto" placeholder="Texto para escribir en la página">
-          <button id="nav-escribir">Escribir</button>
-          <button data-tecla="Enter">Enter</button>
-          <button data-tecla="Tab">Tab</button>
-          <button data-tecla="Backspace">Borrar</button>
+        <div class="nav-marco">
+          <div class="nav-pestanas" id="nav-pestanas" role="tablist" aria-label="Pestañas del navegador"></div>
+          <div class="nav-barra">
+            <button type="button" class="nav-icono" id="nav-atras" title="Atrás" aria-label="Atrás">&#8592;</button>
+            <button type="button" class="nav-icono" id="nav-adelante" title="Adelante" aria-label="Adelante">&#8594;</button>
+            <button type="button" class="nav-icono" id="nav-recargar" title="Recargar" aria-label="Recargar">&#8635;</button>
+            <form class="nav-direccion" id="nav-form">
+              <span class="nav-candado" id="nav-candado" aria-hidden="true"></span>
+              <input id="nav-url" placeholder="Busca o escribe una dirección" autocomplete="off" spellcheck="false" aria-label="Dirección">
+            </form>
+            <button type="button" class="nav-icono" id="nav-ventana" title="Abrir en una ventana real de Edge/Chrome" aria-label="Abrir en ventana real" hidden>&#10697;</button>
+          </div>
+          <div class="nav-vista" id="nav-vista">
+            <img id="nav-img" alt="Vista del navegador" draggable="false">
+            <textarea id="nav-teclado" aria-label="Escribir en la página" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+            <div class="nav-aviso" id="nav-aviso" hidden></div>
+          </div>
+          <p class="nav-pie tenue" id="nav-pie">Haz clic en la página y escribe con tu teclado como en cualquier navegador (también la rueda del ratón y pegar). La IA nunca ve tus contraseñas.</p>
         </div>
       </section>
 

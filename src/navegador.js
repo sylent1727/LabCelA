@@ -23,10 +23,15 @@ async function cargarPlaywright() {
   return playwright
 }
 
-const abiertos = new Map() // usuarioId -> { contexto, pagina, usado }
+const abiertos = new Map() // usuarioId -> { contexto, pagina, usado, tamano }
+const conVentana = new Set() // usuarioId que pidió ver el navegador en una ventana real (solo en la misma computadora)
+
+// Medidas válidas de la vista (las manda el panel según su tamaño).
+const entre = (v, min, max, def) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : def)
 
 export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecutable, sinVentana = true, cerrarTrasMin = 30 }) {
   const perfiles = carpetaPerfiles(carpetaDatos)
+  const ultimoTamano = new Map() // usuarioId -> { width, height } que pidió el panel
   async function pagina(usuario) {
     let n = abiertos.get(usuario.id)
     if (!n) {
@@ -35,7 +40,10 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       const dir = path.join(perfiles, usuario.usuario)
       fs.mkdirSync(dir, { recursive: true })
       // Usa el navegador que ya tiene la computadora: primero el configurado, luego Edge y luego Chrome.
-      const opciones = { headless: sinVentana, viewport: { width: 1280, height: 800 }, locale: 'es-MX' }
+      // Con ventana real el tamaño lo pone la ventana (viewport: null); sin ventana, el que pidió el panel.
+      const tamano = ultimoTamano.get(usuario.id) || { width: 1280, height: 800 }
+      const visible = !sinVentana || conVentana.has(usuario.id)
+      const opciones = { headless: !visible, viewport: visible ? null : tamano, locale: 'es-MX' }
       let contexto
       if (rutaEjecutable) contexto = await pw.chromium.launchPersistentContext(dir, { ...opciones, executablePath: rutaEjecutable })
       else {
@@ -61,11 +69,19 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       // datos de tu navegador») y no muestra el QR. Se permite (solo evita que el navegador borre sesiones guardadas).
       const cdp = await contexto.newCDPSession(p).catch(() => null)
       await cdp?.send('Browser.setPermission', { permission: { name: 'persistent-storage' }, setting: 'granted' }).catch(() => {})
-      n = { contexto, pagina: p, usado: Date.now(), mantener: !!usuario.mantenerAbierto }
+      n = { contexto, pagina: p, usado: Date.now(), mantener: !!usuario.mantenerAbierto || visible, visible }
       abiertos.set(usuario.id, n)
       contexto.on('page', (nueva) => {
         n.pagina = nueva // si se abre una pestaña nueva, la IA sigue en ella
         normal(nueva)
+        if (!visible && ultimoTamano.has(usuario.id)) nueva.setViewportSize(ultimoTamano.get(usuario.id)).catch(() => {})
+      })
+      // Si la persona cierra la ventana real (o el navegador se cae), se olvida: la próxima vez se abre de nuevo,
+      // ya dentro del panel (cerrar la ventana = volver al panel; si no, el panel la volvería a abrir).
+      contexto.on('close', () => {
+        if (abiertos.get(usuario.id) !== n) return
+        abiertos.delete(usuario.id)
+        if (visible) conVentana.delete(usuario.id)
       })
     }
     n.usado = Date.now()
@@ -165,16 +181,99 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
     },
     // --- control manual desde el panel (la persona, no la IA) ---
     async captura(usuario) {
-      return (await pagina(usuario)).screenshot({ type: 'jpeg', quality: 60 })
+      return (await pagina(usuario)).screenshot({ type: 'jpeg', quality: 70, timeout: 10000 })
     },
-    async clicXY(usuario, x, y) {
-      await (await pagina(usuario)).mouse.click(Number(x), Number(y))
+    // Lo que muestra la barra del panel: dirección, título y pestañas abiertas.
+    async estado(usuario) {
+      const p = await pagina(usuario)
+      const n = abiertos.get(usuario.id)
+      const pestanas = []
+      for (const pg of n.contexto.pages()) {
+        pestanas.push({ titulo: (await pg.title().catch(() => '')).slice(0, 80), url: pg.url(), activa: pg === p })
+      }
+      return { url: p.url(), titulo: (await p.title().catch(() => '')).slice(0, 120), pestanas, ventana: !!n.visible }
+    },
+    // boton: left | right | middle; veces: 1 (clic) o 2 (doble clic).
+    async clicXY(usuario, x, y, { boton = 'left', veces = 1 } = {}) {
+      const button = ['left', 'right', 'middle'].includes(boton) ? boton : 'left'
+      await (await pagina(usuario)).mouse.click(Number(x), Number(y), { button, clickCount: entre(veces, 1, 3, 1) })
+    },
+    async mover(usuario, x, y) {
+      await (await pagina(usuario)).mouse.move(Number(x), Number(y))
+    },
+    async rueda(usuario, x, y, dx, dy) {
+      const p = await pagina(usuario)
+      await p.mouse.move(Number(x), Number(y))
+      await p.mouse.wheel(entre(dx, -5000, 5000, 0), entre(dy, -5000, 5000, 0))
     },
     async teclear(usuario, texto) {
-      await (await pagina(usuario)).keyboard.type(String(texto))
+      // Poco texto: tecla por tecla (los sitios ven cada tecla). Mucho (pegar): de una vez.
+      const t = String(texto).slice(0, 5000)
+      const p = await pagina(usuario)
+      if (t.length <= 40) await p.keyboard.type(t)
+      else await p.keyboard.insertText(t)
     },
     async teclaManual(usuario, tecla) {
-      await (await pagina(usuario)).keyboard.press(String(tecla))
+      // Solo nombres de tecla de Playwright («Enter», «ArrowLeft», «ControlOrMeta+a»…), nunca texto libre.
+      tecla = String(tecla)
+      if (!/^([A-Za-z]+\+){0,3}([A-Za-z0-9]+|[^\sA-Za-z0-9])$/.test(tecla) || tecla.length > 40) throw new Error('Tecla no válida')
+      await (await pagina(usuario)).keyboard.press(tecla)
+    },
+    async atras(usuario) {
+      await (await pagina(usuario)).goBack({ waitUntil: 'commit', timeout: 15000 }).catch(() => {})
+    },
+    async adelante(usuario) {
+      await (await pagina(usuario)).goForward({ waitUntil: 'commit', timeout: 15000 }).catch(() => {})
+    },
+    async recargar(usuario) {
+      await (await pagina(usuario)).reload({ waitUntil: 'commit', timeout: 15000 }).catch(() => {})
+    },
+    // El panel avisa de su tamaño para que la página llene el espacio (sin ventana real).
+    async tamano(usuario, ancho, alto) {
+      const t = { width: entre(ancho, 360, 2560, 1280), height: entre(alto, 300, 1600, 800) }
+      ultimoTamano.set(usuario.id, t)
+      const n = abiertos.get(usuario.id)
+      if (n && !n.visible) for (const pg of n.contexto.pages()) await pg.setViewportSize(t).catch(() => {})
+      return t
+    },
+    async pestana(usuario, indice) {
+      await pagina(usuario)
+      const n = abiertos.get(usuario.id)
+      const pg = n.contexto.pages()[Number(indice)]
+      if (!pg) throw new Error('Esa pestaña ya no existe')
+      n.pagina = pg
+      await pg.bringToFront().catch(() => {})
+    },
+    async nuevaPestana(usuario) {
+      await pagina(usuario)
+      const n = abiertos.get(usuario.id)
+      n.pagina = await n.contexto.newPage()
+    },
+    async cerrarPestana(usuario, indice) {
+      await pagina(usuario)
+      const n = abiertos.get(usuario.id)
+      const paginas = n.contexto.pages()
+      const pg = paginas[Number(indice)]
+      if (!pg) return
+      if (paginas.length === 1) return pg.goto('about:blank').catch(() => {}) // siempre queda una
+      await pg.close().catch(() => {})
+      if (n.pagina === pg || n.pagina.isClosed()) n.pagina = n.contexto.pages().at(-1)
+    },
+    // Abre el MISMO perfil en una ventana real de Edge/Chrome (o la vuelve a esconder). Solo tiene sentido si el
+    // servidor corre en la computadora de la persona: la ventana aparece en la pantalla del servidor.
+    async ventana(usuario, visible) {
+      if (!sinVentana) return { ventana: true }
+      if (visible) conVentana.add(usuario.id)
+      else conVentana.delete(usuario.id)
+      const n = abiertos.get(usuario.id)
+      const url = n && !n.pagina.isClosed() ? n.pagina.url() : ''
+      if (n) {
+        abiertos.delete(usuario.id)
+        await n.contexto.close().catch(() => {})
+      }
+      const p = await pagina(usuario)
+      if (/^https?:/.test(url)) await p.goto(url, { waitUntil: 'commit', timeout: 20000 }).catch(() => {})
+      return { ventana: !!visible }
     },
     async cerrarTodo() {
       clearInterval(reloj)

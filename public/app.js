@@ -724,32 +724,224 @@ $('#conv-fin').addEventListener('click', terminarConversacion)
 $('#conv-saltar').addEventListener('click', () => vozAlta.callar())
 
 // ---------- navegador ----------
-let relojNav = null
-async function verNavegador() {
-  clearInterval(relojNav)
-  const img = $('#nav-img')
-  const cargar = () => {
-    if ($('#p-navegador').hidden) return clearInterval(relojNav)
-    img.src = `/api/navegador/captura?t=${Date.now()}`
+// ---------- navegador: se ve y se usa como un navegador normal ----------
+// La página corre en el servidor; aquí se muestra en vivo (capturas seguidas) y todo lo que hace la persona
+// (clic, rueda, teclado, pegar) se manda tal cual. Las órdenes van en fila para que lleguen en orden.
+const nav = { ciclo: 0, rapidoHasta: 0, estadoEn: 0, urlImg: null, ventana: false, cola: Promise.resolve(), ultimoTam: '' }
+const navVisible = () => !$('#p-navegador').hidden
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
+function navAviso(texto, boton) {
+  const a = $('#nav-aviso')
+  a.hidden = !texto
+  a.textContent = texto || ''
+  if (texto && boton) {
+    const b = document.createElement('button')
+    b.textContent = boton.texto
+    b.addEventListener('click', boton.accion)
+    a.append(b)
   }
-  cargar()
-  relojNav = setInterval(() => $('#nav-auto').checked && cargar(), 2000)
 }
-$('#nav-ir').addEventListener('click', () => api('POST', '/api/navegador/ir', { url: $('#nav-url').value }).then(verNavegador).catch((e) => alert(e.message)))
-$('#nav-refrescar').addEventListener('click', verNavegador)
-$('#nav-img').addEventListener('click', (e) => {
-  const img = e.target
-  const x = Math.round((e.offsetX * img.naturalWidth) / img.clientWidth)
-  const y = Math.round((e.offsetY * img.naturalHeight) / img.clientHeight)
-  api('POST', '/api/navegador/clic', { x, y }).then(verNavegador)
-})
-$('#nav-escribir').addEventListener('click', () => {
-  api('POST', '/api/navegador/teclear', { texto: $('#nav-texto').value }).then(() => {
-    $('#nav-texto').value = ''
-    verNavegador()
+// Manda una orden al navegador (en fila) y acelera la vista unos segundos para ver el efecto.
+function navOrden(ruta, datos) {
+  nav.rapidoHasta = Date.now() + 3000
+  nav.estadoEn = 0
+  nav.cola = nav.cola
+    .then(() => api('POST', ruta, datos))
+    .then(() => !nav.ventana && navAviso(''))
+    .catch((e) => navAviso(e.message))
+  return nav.cola
+}
+async function navCuadro() {
+  const r = await fetch(`/api/navegador/captura?t=${Date.now()}`, { cache: 'no-store' })
+  if (r.status === 401) return mostrarLogin()
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `Error ${r.status}`)
+  const url = URL.createObjectURL(await r.blob())
+  const img = $('#nav-img')
+  await new Promise((listo) => {
+    img.onload = img.onerror = listo
+    img.src = url
   })
+  if (nav.urlImg) URL.revokeObjectURL(nav.urlImg)
+  nav.urlImg = url
+}
+function navPintarEstado(e) {
+  const entrada = $('#nav-url')
+  if (document.activeElement !== entrada) entrada.value = e.url === 'about:blank' ? '' : e.url
+  $('#nav-candado').textContent = e.url.startsWith('https:') ? '🔒' : ''
+  const antes = nav.ventana
+  nav.ventana = e.ventana
+  $('#nav-ventana').hidden = !e.local
+  $('#nav-ventana').classList.toggle('activo', e.ventana)
+  $('#nav-ventana').title = e.ventana ? 'Volver a usarlo aquí en el panel' : 'Abrir en una ventana real de Edge/Chrome'
+  if (e.ventana) navAviso('Abierto en una ventana real de Edge/Chrome: úsalo allá.', { texto: 'Volver al panel', accion: () => navVentana(false) })
+  else if (antes) navAviso('')
+  const caja = $('#nav-pestanas')
+  caja.replaceChildren(
+    ...e.pestanas.map((p, i) => {
+      const b = document.createElement('div')
+      b.className = 'nav-pestana' + (p.activa ? ' activa' : '')
+      b.setAttribute('role', 'tab')
+      b.title = p.titulo || p.url
+      const t = document.createElement('span')
+      t.className = 't'
+      t.textContent = p.titulo || (p.url === 'about:blank' ? 'Nueva pestaña' : p.url)
+      const x = document.createElement('span')
+      x.className = 'x'
+      x.textContent = '×'
+      x.title = 'Cerrar pestaña'
+      x.addEventListener('click', (ev) => {
+        ev.stopPropagation()
+        navOrden('/api/navegador/pestana', { accion: 'cerrar', indice: i })
+      })
+      b.append(t, x)
+      b.addEventListener('click', () => navOrden('/api/navegador/pestana', { indice: i }))
+      return b
+    })
+  )
+  const mas = document.createElement('button')
+  mas.className = 'nav-nueva'
+  mas.title = 'Pestaña nueva'
+  mas.textContent = '+'
+  mas.addEventListener('click', () =>
+    navOrden('/api/navegador/pestana', { accion: 'nueva' }).then(() => {
+      $('#nav-url').value = ''
+      $('#nav-url').focus()
+    })
+  )
+  caja.append(mas)
+}
+// Avisa al servidor del tamaño del panel para que la página lo llene (sin bordes ni letras diminutas).
+async function navTamano() {
+  const v = $('#nav-vista')
+  if (!navVisible() || nav.ventana || !v.clientWidth) return
+  const t = `${v.clientWidth}x${v.clientHeight}`
+  if (t === nav.ultimoTam) return
+  nav.ultimoTam = t
+  await navOrden('/api/navegador/tamano', { ancho: v.clientWidth, alto: v.clientHeight })
+}
+async function verNavegador() {
+  const ciclo = ++nav.ciclo // si se vuelve a abrir, el ciclo viejo se detiene
+  nav.ultimoTam = ''
+  await navTamano()
+  while (ciclo === nav.ciclo && navVisible()) {
+    try {
+      if (!document.hidden) {
+        if (Date.now() - nav.estadoEn > 1500) {
+          nav.estadoEn = Date.now()
+          navPintarEstado(await api('GET', '/api/navegador/estado'))
+        }
+        await navCuadro()
+      }
+    } catch (e) {
+      navAviso(e.message)
+      await esperar(2000)
+    }
+    await esperar(document.hidden ? 1000 : Date.now() < nav.rapidoHasta ? 120 : 700)
+  }
+}
+new ResizeObserver(() => {
+  clearTimeout(nav.relojTam)
+  nav.relojTam = setTimeout(navTamano, 300)
+}).observe($('#nav-vista'))
+
+$('#nav-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  let t = $('#nav-url').value.trim()
+  if (!t) return
+  // Como en cualquier navegador: si no parece dirección, se busca.
+  if (/\s/.test(t) || !/^[a-z]+:\/\/|^[\w-]+(\.[\w-]+)+([:/?#]|$)|^localhost([:/]|$)/i.test(t)) t = `https://www.bing.com/search?q=${encodeURIComponent(t)}`
+  $('#nav-url').blur()
+  navOrden('/api/navegador/ir', { url: t })
 })
-$$('[data-tecla]').forEach((b) => b.addEventListener('click', () => api('POST', '/api/navegador/tecla', { tecla: b.dataset.tecla }).then(verNavegador)))
+$('#nav-url').addEventListener('focus', (e) => e.target.select())
+$('#nav-atras').addEventListener('click', () => navOrden('/api/navegador/historial', { accion: 'atras' }))
+$('#nav-adelante').addEventListener('click', () => navOrden('/api/navegador/historial', { accion: 'adelante' }))
+$('#nav-recargar').addEventListener('click', () => navOrden('/api/navegador/historial', { accion: 'recargar' }))
+async function navVentana(visible) {
+  navAviso(visible ? 'Abriendo la ventana…' : '')
+  await navOrden('/api/navegador/ventana', { visible })
+  nav.ultimoTam = ''
+  if (!visible) navTamano()
+}
+$('#nav-ventana').addEventListener('click', () => navVentana(!nav.ventana))
+
+// Punto de la página bajo el ratón (la imagen se ajusta al panel sin deformarse).
+function navPunto(e) {
+  const img = $('#nav-img')
+  const r = img.getBoundingClientRect()
+  if (!img.naturalWidth) return null
+  const escala = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight)
+  const x = (e.clientX - r.left) / escala
+  const y = (e.clientY - r.top) / escala
+  if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return null
+  return { x: Math.round(x), y: Math.round(y) }
+}
+const navTeclado = () => {
+  $('#nav-teclado').focus({ preventScroll: true })
+  $('#nav-vista').classList.add('enfocada')
+}
+$('#nav-teclado').addEventListener('blur', () => $('#nav-vista').classList.remove('enfocada'))
+$('#nav-img').addEventListener('click', (e) => {
+  const p = navPunto(e)
+  navTeclado()
+  if (p) navOrden('/api/navegador/clic', { ...p, veces: Math.min(e.detail || 1, 3) })
+})
+$('#nav-img').addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  const p = navPunto(e)
+  if (p) navOrden('/api/navegador/clic', { ...p, boton: 'right' })
+})
+$('#nav-img').addEventListener('mousemove', (e) => {
+  // Pasar el ratón por encima (menús que se abren al pasar): como mucho 4 veces por segundo.
+  if (Date.now() - (nav.movidoEn || 0) < 250) return
+  const p = navPunto(e)
+  if (!p) return
+  nav.movidoEn = Date.now()
+  api('POST', '/api/navegador/mover', p).catch(() => {})
+})
+$('#nav-vista').addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault()
+    const p = navPunto(e) || { x: 10, y: 10 }
+    const f = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 600 : 1
+    nav.rueda = { x: p.x, y: p.y, dx: (nav.rueda?.dx || 0) + e.deltaX * f, dy: (nav.rueda?.dy || 0) + e.deltaY * f }
+    if (nav.relojRueda) return
+    nav.relojRueda = setTimeout(() => {
+      const r = nav.rueda
+      nav.rueda = nav.relojRueda = null
+      navOrden('/api/navegador/rueda', r)
+    }, 70)
+  },
+  { passive: false }
+)
+// Teclado directo: las letras (y lo pegado) llegan por «input»; las teclas especiales y atajos por «keydown».
+const NAV_ESPECIALES = new Set(['Enter', 'Backspace', 'Tab', 'Delete', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F5'])
+$('#nav-teclado').addEventListener('keydown', (e) => {
+  if (e.isComposing) return
+  const atajo = (e.ctrlKey || e.metaKey) && !e.altKey
+  if (atajo && e.key.toLowerCase() === 'v') return // pegar: llega por «input»
+  if (atajo && e.key.length === 1) {
+    e.preventDefault()
+    return navOrden('/api/navegador/tecla', { tecla: `ControlOrMeta+${e.key.toLowerCase()}` })
+  }
+  if (!NAV_ESPECIALES.has(e.key)) return
+  e.preventDefault()
+  if (e.key === 'F5') return navOrden('/api/navegador/historial', { accion: 'recargar' })
+  const mods = [atajo && 'ControlOrMeta', e.shiftKey && 'Shift', e.altKey && 'Alt'].filter(Boolean)
+  navOrden('/api/navegador/tecla', { tecla: [...mods, e.key].join('+') })
+})
+$('#nav-teclado').addEventListener('input', (e) => {
+  const texto = e.target.value
+  if (!texto || e.isComposing) return
+  e.target.value = ''
+  navOrden('/api/navegador/teclear', { texto })
+})
+$('#nav-teclado').addEventListener('compositionend', (e) => {
+  const texto = e.target.value
+  e.target.value = ''
+  if (texto) navOrden('/api/navegador/teclear', { texto })
+})
 
 // ---------- mi PC ----------
 $('#pc-token').addEventListener('click', async () => {

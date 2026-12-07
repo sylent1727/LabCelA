@@ -32,7 +32,8 @@ export function listarTickets(carpeta, relativa = '.') {
       } else if (entrada.isFile() || entrada.isSymbolicLink()) {
         try {
           const real = realDentro(raiz, archivo)
-          if (fs.statSync(real).isFile()) salida.push(path.relative(raiz, archivo))
+          // Siempre con «/» (en Windows path.relative usa «\»), igual en Mac, Windows y Linux.
+          if (fs.statSync(real).isFile()) salida.push(path.relative(raiz, archivo).split(path.sep).join('/'))
         } catch {}
       }
       if (salida.length >= 500) return

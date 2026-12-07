@@ -259,8 +259,42 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { ok: true })
   })
   ruta('POST', '/api/navegador/clic', async (req, res, { u, cuerpo }) => {
-    await conNavegador(u).clicXY(u, cuerpo.x, cuerpo.y)
+    await conNavegador(u).clicXY(u, cuerpo.x, cuerpo.y, { boton: cuerpo.boton, veces: cuerpo.veces })
     json(res, 200, { ok: true })
+  })
+  // ¿La petición viene de la misma computadora donde corre el servidor? Solo ahí sirve abrir una ventana real.
+  const esLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '')
+  ruta('GET', '/api/navegador/estado', async (req, res, { u }) => {
+    json(res, 200, { ...(await conNavegador(u).estado(u)), local: esLocal(req) })
+  })
+  ruta('POST', '/api/navegador/mover', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).mover(u, cuerpo.x, cuerpo.y)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/rueda', async (req, res, { u, cuerpo }) => {
+    await conNavegador(u).rueda(u, cuerpo.x, cuerpo.y, cuerpo.dx, cuerpo.dy)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/historial', async (req, res, { u, cuerpo }) => {
+    const nav = conNavegador(u)
+    if (cuerpo.accion === 'atras') await nav.atras(u)
+    else if (cuerpo.accion === 'adelante') await nav.adelante(u)
+    else await nav.recargar(u)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/tamano', async (req, res, { u, cuerpo }) => {
+    json(res, 200, await conNavegador(u).tamano(u, cuerpo.ancho, cuerpo.alto))
+  })
+  ruta('POST', '/api/navegador/pestana', async (req, res, { u, cuerpo }) => {
+    const nav = conNavegador(u)
+    if (cuerpo.accion === 'nueva') await nav.nuevaPestana(u)
+    else if (cuerpo.accion === 'cerrar') await nav.cerrarPestana(u, cuerpo.indice)
+    else await nav.pestana(u, cuerpo.indice)
+    json(res, 200, { ok: true })
+  })
+  ruta('POST', '/api/navegador/ventana', async (req, res, { u, cuerpo }) => {
+    if (cuerpo.visible && !esLocal(req)) throw error(400, 'La ventana real se abre en la computadora donde corre el servidor; desde aquí usa el panel.')
+    json(res, 200, await conNavegador(u).ventana(u, !!cuerpo.visible))
   })
   ruta('POST', '/api/navegador/teclear', async (req, res, { u, cuerpo }) => {
     await conNavegador(u).teclear(u, cuerpo.texto)

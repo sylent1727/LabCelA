@@ -181,6 +181,11 @@ Para que nunca se dispare, pon un **tope diario por persona** bajo en Administra
 
 Cada persona tiene un navegador propio (usa el Edge o Chrome ya instalado en el servidor). En la pestaña **Navegador** ve lo que hace la IA y puede tomar el control para **iniciar sesión ella misma**: la IA nunca ve contraseñas. Ejemplo: «manda un correo a Ana con el resumen de hoy» → abre Gmail, redacta y, antes de dar clic en «Enviar», **pide el sí a la persona**. Igual con pagar, borrar, confirmar o comprar.
 
+El panel se usa como un navegador normal: pestañas (＋ y ×), atrás / adelante / recargar, barra de dirección (si no es una dirección, busca), clic, doble clic, clic derecho, rueda del ratón, y **teclado directo**: haz clic en la página y escribe (también pegar con Ctrl/Cmd+V y atajos como Ctrl/Cmd+A). La página toma el tamaño del panel.
+
+- **Abrir en ventana real** (botón ⧉ a la derecha de la dirección): solo aparece cuando la app está en la misma computadora que el servidor. Abre el mismo navegador (mismo perfil y sesiones) en una ventana normal de Edge/Chrome; al cerrarla o con «Volver al panel» regresa al panel. Desde otra computadora la ventana saldría en la pantalla del servidor, por eso ahí no aparece.
+- **Iniciar sesión en Google y algunos bancos:** esos sitios suelen rechazar navegadores controlados por un programa («este navegador puede no ser seguro»). Es una protección de ellos y LabCel IA no la evade. Para esos sitios usa tu navegador normal; para que la IA trabaje con ellos, mejor conectar esa app por API («Apps de la empresa», en Modo dev).
+
 ## Mi PC (estilo cowork)
 
 1. Administración → Usuarios: marca «PC» para esa persona (la cuenta dev ya lo tiene).
