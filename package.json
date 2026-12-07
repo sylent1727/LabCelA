@@ -1,6 +1,6 @@
 {
   "name": "labcel-ia",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "LabCel IA: asistente para el equipo. DeepSeek (vía OpenRouter) hace el trabajo; Claude decide solo lo difícil.",
   "main": "escritorio/main.cjs",
   "scripts": {
@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "electron-updater": "^6.8.11",
+    "pdf-lib": "^1.17.1",
     "playwright-core": "^1.65.2",
     "unpdf": "^2.2.3"
   },
@@ -79,7 +80,13 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.png",
       "artifactName": "LabCel-IA-${version}-${arch}.${ext}",
-      "identity": "-"
+      "identity": "-",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "LabCel IA usa el micrófono para que le hables al asistente (dictar y conversación por voz).",
+        "NSCameraUsageDescription": "LabCel IA usa la cámara para mostrarle cosas al asistente (fotos de equipos, tickets o documentos)."
+      }
     },
     "linux": {
       "target": [

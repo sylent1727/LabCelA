@@ -17,6 +17,9 @@ export const AJUSTES_INICIALES = {
   // Lector: el modelo que VE imágenes y PDF escaneados (DeepSeek no puede). Lee cada archivo una vez y lo pasa a
   // texto para los obreros. Haiku por OpenRouter es lo más barato. Con llave de Anthropic: proveedor 'claude', 'claude-haiku-5-5'.
   lector: { proveedor: 'openrouter', modelo: 'anthropic/claude-haiku-5.5' },
+  // Voz: pasa a texto lo que se dice al micrófono (endpoint de transcripción de OpenRouter, misma llave).
+  // Whisper turbo ≈ 0.0002 USD por minuto. Leer en voz alta usa la voz de la computadora (gratis).
+  voz: { proveedor: 'openrouter', modelo: 'openai/whisper-large-v3-turbo', idioma: 'es' },
   tope_claude_mes_usd: 5,
   modo: 'auto', // 'auto' | 'siempre_cabeza' | 'sin_claude'
   modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
@@ -75,6 +78,11 @@ export function crearAjustes(db, carpetaDatos) {
       if (cambios.cabeza) nuevo.cabeza = { ...actual.cabeza, ...cambios.cabeza }
       if (cambios.obrero) nuevo.obrero = { ...actual.obrero, ...cambios.obrero }
       if (cambios.lector) nuevo.lector = { ...actual.lector, ...cambios.lector }
+      if (cambios.voz) nuevo.voz = { ...actual.voz, ...cambios.voz }
+      nuevo.voz.idioma = String(nuevo.voz.idioma || '').trim().toLowerCase()
+      if (nuevo.voz.idioma && !/^[a-z]{2}$/.test(nuevo.voz.idioma)) throw new Error('El idioma de la voz va en 2 letras (es, en…) o vacío para detectarlo')
+      if (nuevo.voz.proveedor !== 'openrouter') throw new Error('La voz se transcribe por OpenRouter')
+      if (!String(nuevo.voz.modelo || '').trim()) throw new Error('Falta el modelo de voz')
       for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
       nuevo.carpeta_respaldo = String(nuevo.carpeta_respaldo || '').trim()
       if (nuevo.carpeta_respaldo && (!path.isAbsolute(nuevo.carpeta_respaldo) || !fs.existsSync(nuevo.carpeta_respaldo)))

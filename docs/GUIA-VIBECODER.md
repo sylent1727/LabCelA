@@ -54,6 +54,8 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 | WhatsApp por puesto | `src/whatsapp.js` (si WhatsApp cambia su página, se ajusta `SELECTORES`) |
 | Apps de la empresa por API | `src/conectores.js` |
 | Leer archivos y fotos (PDF, Word, Excel, PowerPoint, imágenes) | `src/archivos.js` (formatos que acepta: `ACEPTA`; instrucciones del lector: `SYSTEM_LECTOR`) |
+| Voz y cámara | `public/voz.js` (micrófono, pausas, leer en voz alta, cámara), `src/voz.js` (transcribir), botones en `public/app.js` (busca «voz: dictar») |
+| Permisos de micrófono/cámara en la app | `escritorio/main.cjs` (`configurarPermisos`), Mac: `build/entitlements.mac.plist` y `extendInfo` en `package.json` |
 | Navegador de la IA | `src/navegador.js` |
 | Conocimiento (chats de Claude, documentos, búsqueda) | `src/conocimiento.js` |
 | Skills | `src/skills.js` |
@@ -74,6 +76,8 @@ Palabras que vas a ver en el código:
 - **conector**: una app de la empresa conectada por API.
 - **lector**: el modelo que «ve» (Claude Haiku por OpenRouter); pasa fotos y PDF escaneados a texto una sola vez.
 - **adjunto**: un archivo que alguien subió en el chat; se guarda en su espacio (`adjuntos/`) con su versión en texto (`.txt`).
+- **oyente**: el modelo que pasa la voz a texto (Whisper turbo por OpenRouter).
+- **turno**: en conversación por voz, lo que dices hasta que haces una pausa (`escucharTurno` en `public/voz.js`; la pausa son 1.1 s).
 - **bitácora**: registro de acciones importantes (quién envió qué, quién vio qué).
 
 ## 4. Cómo pedir cambios a la IA (ejemplos que funcionan)

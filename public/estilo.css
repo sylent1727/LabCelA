@@ -56,8 +56,29 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .aprobar { align-self: flex-start; border: 1px solid var(--acento); background: var(--acento-claro); border-radius: var(--radio); padding: .7rem .9rem; display: grid; gap: .5rem; max-width: 40rem; }
 .uso { align-self: flex-start; font-size: .78em; color: var(--tenue); }
 .caja { display: flex; gap: .5rem; padding: .8rem 1rem; border-top: 1px solid var(--borde); background: var(--panel); }
-.caja textarea { flex: 1; }
-#adjuntar { font-size: 1.15rem; padding: .3rem .6rem; align-self: flex-end; }
+.caja textarea { flex: 1 1 14rem; min-width: 9rem; }
+.caja { flex-wrap: wrap; }
+@media (max-width: 900px) {
+  .caja textarea { order: -1; flex-basis: 100%; }
+  .caja #enviar { margin-left: auto; }
+}
+#adjuntar, .caja .icono { font-size: 1.15rem; padding: .3rem .55rem; align-self: flex-end; }
+.caja .icono.activo { background: var(--acento-claro); border-color: var(--acento); }
+#dictar.grabando { background: var(--mal); color: #fff; border-color: var(--mal); font-size: .9rem; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 calc(var(--nivel, 0) * 6px) rgba(180, 35, 24, .35); }
+.msj .leer { float: right; margin: -.2rem -.3rem 0 .4rem; opacity: .55; font-size: .95rem; }
+.msj .leer:hover { opacity: 1; }
+.panel-camara { display: grid; gap: .5rem; padding: .7rem 1rem; border-top: 1px solid var(--borde); background: var(--panel); }
+.panel-camara video { max-height: 240px; max-width: 100%; border-radius: var(--radio); background: #000; justify-self: start; }
+.conversacion { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; padding: .6rem 1rem; border-top: 1px solid var(--borde); background: var(--acento-claro); }
+.conversacion .punto { width: .75rem; height: .75rem; border-radius: 50%; background: var(--tenue); }
+.conversacion[data-estado="escuchando"] .punto { background: var(--ok); }
+.conversacion[data-estado="oyendo"] .punto { background: var(--mal); animation: latir 1s infinite; }
+.conversacion[data-estado="pensando"] .punto { background: var(--acento); animation: latir .6s infinite; }
+.conversacion[data-estado="hablando"] .punto { background: #2b6cb0; }
+.conversacion .nivel { flex: 0 0 8rem; height: .45rem; background: var(--panel); border: 1px solid var(--borde); border-radius: 999px; overflow: hidden; }
+.conversacion .nivel span { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s; }
+.conversacion #conv-fin { margin-left: auto; }
+@keyframes latir { 50% { opacity: .3; } }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1rem 0; border-top: 1px solid var(--borde); background: var(--panel); }
 .chip { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--borde); border-radius: 999px; padding: .2rem .4rem .2rem .7rem; font-size: .85em; max-width: 24rem; }
 .chip small { color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

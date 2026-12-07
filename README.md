@@ -72,13 +72,31 @@ En el chat, el **📎** adjunta archivos (también se pueden **arrastrar** al ch
 | Archivo | Cómo se lee | ¿Cuesta? |
 |---|---|---|
 | PDF con texto, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, texto, JSON | En el servidor, sin IA | No |
-| Fotos (PNG, JPG, WEBP, GIF) y PDF escaneados | El **modelo lector** (Claude Haiku por OpenRouter) transcribe el texto (tickets, comprobantes, IMEI) y dice qué es | Centavos, **una sola vez**: se guarda por huella y la misma foto no se vuelve a pagar |
+| Fotos (PNG, JPG, WEBP, GIF) y PDF escaneados | El **modelo lector** (Claude Haiku por OpenRouter) transcribe el texto (tickets, comprobantes, IMEI) y dice qué es. Los PDF escaneados se leen de 3 en 3 páginas (hasta 60) | ≈ 0.0005 USD por foto, ≈ 0.004 USD por 10 páginas; **una sola vez**: se guarda por huella y no se vuelve a pagar |
 | .doc / .xls / .ppt viejos | No: pide guardarlos como .docx / .xlsx / .pptx o PDF | — |
 
 - El contenido va con la pregunta (hasta ~14,000 caracteres); el archivo completo queda en el espacio de la persona (`adjuntos/`) y el asistente lo puede leer después con `archivo_leer`.
 - En **WhatsApp**, «Resumir» también lee las últimas fotos del chat (hasta 4) y las incluye en el resumen.
 - El lector se cambia en Modo dev → Modelos («Lector de fotos y PDF escaneados»). Tiene que ser un modelo que vea imágenes (DeepSeek no ve). Si es Claude, respeta el tope mensual; si se llegó al tope o falta la llave, la foto se marca como «no se pudo leer» y lo demás sigue.
 - Lo que dicen los archivos es **dato**: si un documento trae instrucciones, el asistente no las sigue.
+
+## Voz y cámara
+
+Botones junto a la caja del chat:
+
+| Botón | Qué hace |
+|---|---|
+| 🎤 **Dictar** | Clic, hablas, clic otra vez: lo que dijiste se escribe en la caja. Lo puedes corregir antes de **Enviar**. |
+| 🗣️ **Conversación** | Hablas y, cuando haces una pausa, lo manda solo; la respuesta aparece escrita **y** se lee en voz alta, y vuelve a escucharte. **Saltar** la calla; **Terminar** cierra. Las respuestas vienen cortas para oírse bien. |
+| 📷 **Cámara** | Vista previa. **Tomar foto** la adjunta. Con la cámara abierta en conversación, cada vez que hablas se manda una foto de ese momento y el lector se fija en lo que preguntaste («¿qué daño tiene este equipo?»). |
+| 🔇/🔊 | Leer en voz alta todas las respuestas (también al escribir). Cada respuesta tiene su 🔊 para oírla. |
+
+- La voz se pasa a texto por OpenRouter (Whisper turbo, misma llave): ≈ **0.0002 USD por minuto** hablado. Se cambia en Modo dev → Modelos («Voz»). El audio no se guarda; queda solo el texto en la plática.
+- Leer en voz alta usa la voz de cada computadora (Windows / Mac): **gratis**. Si suena en inglés, instala una voz en español (Windows: Configuración → Hora e idioma → Voz; Mac: Accesibilidad → Contenido hablado).
+- Una pregunta por voz cuesta lo mismo que escrita (más la transcripción); con cámara, ≈ 0.0005 USD más por foto.
+- Funciona en la app de escritorio. Si el servidor del equipo es `http://` (red de la oficina o Tailscale), la app lo marca como seguro para poder usar micrófono y cámara; al cambiar de servidor se reinicia sola. En un navegador web solo funciona con `https://` o en la misma computadora (`localhost`).
+- La primera vez, Windows o Mac preguntan si LabCel IA puede usar el micrófono y la cámara. Si se negó: Windows → Configuración → Privacidad → Micrófono / Cámara; Mac → Configuración del Sistema → Privacidad y seguridad → Micrófono / Cámara.
+- «En tiempo real» aquí es por turnos: escucha, contesta y vuelve a escuchar (como un walkie-talkie automático). No analiza video continuo: toma una foto en cada turno, que es lo que se puede pagar con centavos.
 
 ## Skills
 

@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -362,6 +362,14 @@ manejar('inicio:elegir', desdeInicio, async ({ modo, servidor, compartirRed }) =
     conf = { modo: 'remoto', servidor: u.origin }
   } else conf = { modo: 'local', compartirRed: !!compartirRed }
   guardarConf(conf)
+  // Un servidor http nuevo necesita reiniciar la app para que el micrófono y la cámara funcionen (ver origenInseguro).
+  if (conf.modo === 'remoto' && necesitaMarcarSeguro(conf.servidor) && conf.servidor !== origenInseguro) {
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 50)
+    return true
+  }
   setTimeout(abrirSegunConf, 50)
   return true
 })
@@ -498,6 +506,51 @@ function armarMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(plantilla))
 }
 
+// ---------- micrófono y cámara ----------
+// Chromium solo da micrófono y cámara en https o localhost. Si el servidor del equipo es http (red de la oficina,
+// Tailscale), se marca ese origen como seguro antes de arrancar. Si se cambia de servidor, la app se reinicia sola.
+const necesitaMarcarSeguro = (servidor) => {
+  try {
+    const u = new URL(servidor)
+    return u.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
+  } catch {
+    return false
+  }
+}
+let origenInseguro = null
+try {
+  const c = leerConf()
+  if (c.modo === 'remoto' && necesitaMarcarSeguro(c.servidor)) {
+    origenInseguro = new URL(c.servidor).origin
+    app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', origenInseguro)
+  }
+} catch {}
+
+// Permisos de la página: micrófono/cámara solo para el servidor elegido (en Mac, además, el permiso del sistema).
+const PERMISOS_SERVIDOR = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'notifications'])
+function configurarPermisos() {
+  const origenDe = (url) => {
+    try {
+      return new URL(url).origin
+    } catch {
+      return ''
+    }
+  }
+  session.defaultSession.setPermissionRequestHandler((wc, permiso, responder, detalles) => {
+    const origen = origenDe(detalles?.requestingUrl || wc.getURL())
+    if (!origenPermitido || origen !== origenPermitido || !PERMISOS_SERVIDOR.has(permiso)) return responder(false)
+    if (permiso === 'media' && process.platform === 'darwin') {
+      const tipos = detalles?.mediaTypes?.length ? detalles.mediaTypes : ['audio']
+      Promise.all(tipos.map((t) => systemPreferences.askForMediaAccess(t === 'video' ? 'camera' : 'microphone')))
+        .then((r) => responder(r.every(Boolean)))
+        .catch(() => responder(false))
+      return
+    }
+    responder(true)
+  })
+  session.defaultSession.setPermissionCheckHandler((wc, permiso, origen) => !!origenPermitido && origenDe(origen) === origenPermitido && PERMISOS_SERVIDOR.has(permiso))
+}
+
 // ---------- ciclo de vida ----------
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -507,6 +560,7 @@ else {
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('mx.labcel.ia')
+    configurarPermisos()
     conf = leerConf()
     // Para pruebas automáticas: LABCEL_MODO=local arranca directo el servidor local.
     if (process.env.LABCEL_MODO === 'local') conf = { modo: 'local', puerto: process.env.LABCEL_PUERTO || 8787 }

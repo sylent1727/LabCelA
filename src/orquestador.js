@@ -21,6 +21,9 @@ const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
 const MAX_PASOS_OBRERO = 12
 const MAX_ENTREGA_OBRERO = 2500
 const MAX_ADJUNTOS = 14000 // caracteres de archivos adjuntos que van con una pregunta
+// Cuando la persona habla por el micrófono, la respuesta se lee en voz alta: corta y sin tablas.
+const NOTA_VOZ =
+  '\n\n(La persona habla por voz y la respuesta se le leerá en voz alta: contesta breve y natural, en 1 a 4 frases, sin tablas, viñetas ni símbolos. Si hace falta mucho detalle, da lo esencial y ofrece mandarlo por escrito.)'
 
 const ESQUEMA_PLAN = {
   type: 'object',
@@ -236,7 +239,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   }
 
   // ---------- punto de entrada ----------
-  async function preguntar({ usuario, conversacionId, texto, adjuntos = [], emitir = () => {}, pedirAprobacion = async () => false }) {
+  async function preguntar({ usuario, conversacionId, texto, adjuntos = [], voz = false, emitir = () => {}, pedirAprobacion = async () => false }) {
     const tope = usuario.tope_diario_usd
     if (tope > 0 && gastoHoy(usuario.id) >= tope) {
       const aviso = `Llegaste a tu tope de hoy (${tope} USD). Pídele al administrador que lo suba o espera a mañana.`
@@ -254,7 +257,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       db.prepare('UPDATE conversaciones SET titulo = ? WHERE id = ?').run(texto.replace(/\s+/g, ' ').slice(0, 60), conv.id)
     }
     const listaSkills = skillsDe(db, usuario, obtenerSkills())
-    const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}PETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos)}`
+    const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}PETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos)}${voz ? NOTA_VOZ : ''}`
     let gasto = 0
     let final = ''
 

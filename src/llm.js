@@ -158,6 +158,30 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
   }
 }
 
+// ---------- Voz a texto (endpoint de transcripción de OpenRouter) ----------
+// POST /audio/transcriptions con { model, input_audio: { data: base64, format } }. Devuelve { texto, segundos, usd, modelo }.
+export function transcriptorOpenRouter({ modelo = 'openai/whisper-large-v3-turbo', apiKey, base = 'https://openrouter.ai/api/v1', idioma = 'es', timeoutMs = 90000 } = {}) {
+  return {
+    nombre: 'openrouter',
+    modelo,
+    async transcribir({ datos, formato = 'wav' }) {
+      if (!apiKey) throw new Error('Falta la llave de OpenRouter (Modo dev → Llaves).')
+      const cuerpo = { model: modelo, input_audio: { data: datos, format: formato } }
+      if (idioma) cuerpo.language = idioma
+      const res = await fetch(`${base.replace(/\/+$/, '')}/audio/transcriptions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}`, 'X-Title': 'LabCel IA' },
+        body: JSON.stringify(cuerpo),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!res.ok) throw new Error(`La transcripción respondió ${res.status}: ${(await res.text()).slice(0, 300)}`)
+      const j = await res.json()
+      const u = j.usage || {}
+      return { texto: String(j.text || '').trim(), segundos: Number(u.seconds) || 0, usd: typeof u.cost === 'number' ? u.cost : undefined, modelo }
+    },
+  }
+}
+
 function parsearArgs(s) {
   if (s && typeof s === 'object') return s
   try {

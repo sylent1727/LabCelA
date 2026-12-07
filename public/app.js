@@ -1,6 +1,7 @@
 // Interfaz de LabCel IA (sin frameworks). Todo texto se escapa antes de mostrarse.
 // En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
 import { leerZip, chatsDeClaudeAi } from './zip.js'
+import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 const $ = (s, el = document) => el.querySelector(s)
@@ -172,6 +173,15 @@ function agregarMensaje(rol, texto) {
   const d = document.createElement('div')
   d.className = `msj ${rol}`
   d.innerHTML = rol === 'user' ? `<p>${esc(texto).replace(/\n/g, '<br>')}</p>` : md(texto)
+  if (rol === 'assistant' && vozAlta.disponible) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'enlace leer'
+    b.title = 'Leer en voz alta'
+    b.textContent = '🔊'
+    b.addEventListener('click', () => vozAlta.hablar(texto))
+    d.append(b)
+  }
   $('#mensajes').append(d)
   d.scrollIntoView({ block: 'end' })
   return d
@@ -269,11 +279,20 @@ $('#form-chat').addEventListener('submit', async (e) => {
   const listos = adjuntos.filter((a) => a.estado === 'listo')
   if ((!texto && !listos.length) || ocupado) return
   if (subiendoAdjuntos()) return alert('Espera a que terminen de leerse los archivos.')
-  if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   $('#entrada').value = ''
   adjuntos = []
   pintarAdjuntos()
+  const respuesta = await enviarPregunta(texto, listos)
+  if (respuesta && leerSiempre()) vozAlta.hablar(respuesta)
+})
+
+// Manda una pregunta (con sus archivos) y muestra el avance en vivo. Devuelve el texto de la respuesta ('' si falló).
+// voz = true: la persona habló por el micrófono (la respuesta viene corta, para leerse en voz alta).
+async function enviarPregunta(texto, listos = [], { voz = false } = {}) {
+  if (ocupado) return ''
+  if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
+  let respuesta = ''
   ocupado = true
   $('#enviar').disabled = true
   const prog = document.createElement('div')
@@ -290,7 +309,7 @@ $('#form-chat').addEventListener('submit', async (e) => {
     const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mesa': '1' },
-      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id) }),
+      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id), voz }),
     })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`)
     const lector = r.body.getReader()
@@ -305,7 +324,7 @@ $('#form-chat').addEventListener('submit', async (e) => {
         const bloque = buf.slice(0, i)
         buf = buf.slice(i + 2)
         const dato = bloque.split('\n').find((l) => l.startsWith('data: '))
-        if (dato) manejarEvento(JSON.parse(dato.slice(6)), linea)
+        if (dato) manejarEvento(JSON.parse(dato.slice(6)), linea, (t) => (respuesta = t))
       }
     }
   } catch (err) {
@@ -316,10 +335,11 @@ $('#form-chat').addEventListener('submit', async (e) => {
     refrescarYo()
     cargarConversaciones()
   }
-})
+  return respuesta
+}
 
 const NOMBRES_RUTA = { directa: 'Respuesta directa del obrero', herramientas: 'Obrero con herramientas', cabeza: 'La cabeza reparte el trabajo' }
-function manejarEvento(ev, linea) {
+function manejarEvento(ev, linea, alResponder = () => {}) {
   if (ev.tipo === 'estado') linea(ev.texto)
   else if (ev.tipo === 'ruta') linea(`Ruta: ${NOMBRES_RUTA[ev.ruta] || ev.ruta}`, 'ruta')
   else if (ev.tipo === 'plan') {
@@ -327,7 +347,10 @@ function manejarEvento(ev, linea) {
     ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
   } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
-  else if (ev.tipo === 'respuesta') agregarMensaje('assistant', ev.texto)
+  else if (ev.tipo === 'respuesta') {
+    agregarMensaje('assistant', ev.texto)
+    alResponder(ev.texto)
+  }
   else if (ev.tipo === 'uso') {
     const d = document.createElement('div')
     d.className = 'uso'
@@ -349,7 +372,205 @@ function pedirSi(ev) {
   )
   $('#mensajes').append(d)
   d.scrollIntoView({ block: 'end' })
+  if (conversando) vozAlta.hablar('Necesito que me confirmes en la pantalla.')
 }
+
+// ---------- voz: dictar, leer en voz alta y conversación; cámara ----------
+const vozAlta = crearVozAlta()
+let mic = null // micrófono abierto (dictado o conversación)
+let dictando = null
+let conversando = null // AbortController de la conversación por voz
+let camara = null
+
+const mensajeMedios = (e, que = 'el micrófono') =>
+  e?.name === 'NotAllowedError'
+    ? `No hay permiso para usar ${que}. Actívalo en la configuración de privacidad de tu computadora (Micrófono / Cámara) para LabCel IA y vuelve a intentar.`
+    : e?.name === 'NotFoundError'
+      ? `No encontré ${que} conectado.`
+      : e?.message || String(e)
+async function conMicrofono() {
+  if (!mediosDisponibles()) throw new Error(AVISO_SIN_MEDIOS)
+  if (!mic) mic = await abrirMicrofono()
+  return mic
+}
+function soltarMicrofono() {
+  mic?.cerrar()
+  mic = null
+}
+const transcribir = async (wav) => api('POST', '/api/voz/transcribir', { datos: await aBase64(new Blob([wav], { type: 'audio/wav' })), formato: 'wav' })
+const horaCorta = () => new Date().toTimeString().slice(0, 8).replace(/:/g, '')
+
+// Dictar: clic para empezar, clic para terminar; lo dicho se escribe en la caja (se puede corregir antes de enviar).
+$('#dictar').addEventListener('click', async () => {
+  const b = $('#dictar')
+  if (conversando) return
+  if (!dictando) {
+    try {
+      ;(await conMicrofono()).empezar()
+    } catch (e) {
+      return alert(mensajeMedios(e))
+    }
+    const inicio = Date.now()
+    const quitar = mic.alNivel((n) => b.style.setProperty('--nivel', String(Math.min(1, n * 10))))
+    const reloj = setInterval(() => {
+      const s = Math.floor((Date.now() - inicio) / 1000)
+      b.textContent = `⏹ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+      if (s >= 300) b.click() // máximo 5 minutos
+    }, 250)
+    dictando = { quitar, reloj }
+    b.classList.add('grabando')
+    b.textContent = '⏹ 0:00'
+    b.title = 'Terminar: lo que dijiste se escribe en la caja'
+    return
+  }
+  clearInterval(dictando.reloj)
+  dictando.quitar()
+  dictando = null
+  const segundos = mic.segundos()
+  const wav = mic.detener()
+  soltarMicrofono()
+  b.classList.remove('grabando')
+  b.textContent = '⏳'
+  b.disabled = true
+  try {
+    if (!wav || segundos < 0.5) throw new Error('No se oyó nada. Dale clic al micrófono, habla y vuelve a darle clic.')
+    const { texto } = await transcribir(wav)
+    const caja = $('#entrada')
+    caja.value = `${caja.value.trim()} ${texto}`.trim()
+    caja.focus()
+  } catch (e) {
+    alert(e.message)
+  } finally {
+    b.disabled = false
+    b.textContent = '🎤'
+    b.title = 'Dictar: clic, habla y clic otra vez; se escribe aquí y lo puedes corregir antes de enviar'
+  }
+})
+
+// Leer las respuestas en voz alta (se recuerda en esta computadora).
+const leerSiempre = () => localStorage.getItem('leerVoz') === '1'
+function pintarLeer() {
+  const b = $('#leer-voz')
+  b.hidden = !vozAlta.disponible
+  b.textContent = leerSiempre() ? '🔊' : '🔇'
+  b.setAttribute('aria-pressed', String(leerSiempre()))
+  b.title = leerSiempre() ? 'Leyendo las respuestas en voz alta (clic para apagar)' : 'Leer las respuestas en voz alta'
+}
+$('#leer-voz').addEventListener('click', () => {
+  localStorage.setItem('leerVoz', leerSiempre() ? '0' : '1')
+  if (!leerSiempre()) vozAlta.callar()
+  pintarLeer()
+})
+pintarLeer()
+
+// Cámara: vista previa; «Tomar foto» la adjunta. En conversación, cada vez que hablas se manda una foto.
+async function subirFoto(blob, pista = '') {
+  const nombre = `camara-${horaCorta()}.jpg`
+  const r = await api('POST', '/api/adjuntos', { nombre, datos: await aBase64(blob), pista })
+  return { id: r.id, nombre }
+}
+function cerrarCamara() {
+  camara?.cerrar()
+  camara = null
+  $('#panel-camara').hidden = true
+  $('#camara-btn').classList.remove('activo')
+}
+$('#camara-btn').addEventListener('click', async () => {
+  if (camara) return cerrarCamara()
+  try {
+    if (!mediosDisponibles()) throw new Error(AVISO_SIN_MEDIOS)
+    $('#panel-camara').hidden = false
+    camara = await abrirCamara($('#video-camara'))
+    $('#camara-btn').classList.add('activo')
+  } catch (e) {
+    cerrarCamara()
+    alert(mensajeMedios(e, 'la cámara'))
+  }
+})
+$('#cerrar-camara').addEventListener('click', cerrarCamara)
+$('#foto-camara').addEventListener('click', async () => {
+  if (!camara) return
+  const blob = await camara.foto()
+  adjuntar([new File([blob], `camara-${horaCorta()}.jpg`, { type: 'image/jpeg' })])
+})
+
+// Conversación por voz: escucha → (pausa) → transcribe → pregunta → contesta en voz alta → vuelve a escuchar.
+function estadoConv(texto, clase) {
+  $('#conv-estado').textContent = texto
+  $('#conversacion').dataset.estado = clase
+}
+function terminarConversacion() {
+  conversando?.abort()
+  conversando = null
+  vozAlta.callar()
+  soltarMicrofono()
+  $('#conversacion').hidden = true
+  $('#conv-saltar').hidden = true
+  $('#conversar').classList.remove('activo')
+}
+async function conversar() {
+  if (dictando || conversando) return
+  try {
+    await conMicrofono()
+  } catch (e) {
+    return alert(mensajeMedios(e))
+  }
+  const control = new AbortController()
+  conversando = control
+  const { signal } = control
+  $('#conversacion').hidden = false
+  $('#conversar').classList.add('activo')
+  try {
+    while (!signal.aborted) {
+      estadoConv(camara ? 'Escuchando… (con cámara: muéstrale lo que quieras)' : 'Escuchando… habla cuando quieras', 'escuchando')
+      mic.limpiar()
+      const wav = await escucharTurno(mic, {
+        signal,
+        alEstado: (e, nivel) => {
+          $('#conv-nivel').style.width = `${Math.min(100, Math.round(nivel * 900))}%`
+          if (e === 'oyendo' && $('#conversacion').dataset.estado !== 'oyendo') estadoConv('Te escucho… (haz una pausa para que conteste)', 'oyendo')
+        },
+      })
+      if (!wav || signal.aborted) break
+      estadoConv('Entendiendo lo que dijiste…', 'pensando')
+      let texto = ''
+      try {
+        texto = (await transcribir(wav)).texto
+      } catch (e) {
+        alert(e.message)
+        break
+      }
+      if (signal.aborted) break
+      if (!texto.trim()) continue
+      // Archivos ya listos en el chat y, si la cámara está abierta, una foto de este momento.
+      const listos = adjuntos.filter((a) => a.estado === 'listo')
+      adjuntos = adjuntos.filter((a) => a.estado !== 'listo')
+      pintarAdjuntos()
+      if (camara) {
+        estadoConv('Viendo la cámara…', 'pensando')
+        try {
+          listos.push(await subirFoto(await camara.foto(), texto))
+        } catch (e) {
+          console.warn('foto de la cámara:', e.message)
+        }
+      }
+      estadoConv('Pensando…', 'pensando')
+      const respuesta = await enviarPregunta(texto, listos, { voz: true })
+      if (signal.aborted) break
+      if (respuesta && vozAlta.disponible) {
+        estadoConv('Hablando…', 'hablando')
+        $('#conv-saltar').hidden = false
+        await vozAlta.hablar(respuesta)
+        $('#conv-saltar').hidden = true
+      }
+    }
+  } finally {
+    if (conversando === control) terminarConversacion()
+  }
+}
+$('#conversar').addEventListener('click', () => (conversando ? terminarConversacion() : conversar()))
+$('#conv-fin').addEventListener('click', terminarConversacion)
+$('#conv-saltar').addEventListener('click', () => vozAlta.callar())
 
 // ---------- navegador ----------
 let relojNav = null
@@ -780,6 +1001,11 @@ async function abrirDev() {
           <label class="campo">Lector: modelo <input id="d-lector-mod" list="modelos-lector" value="${esc(a.lector?.modelo || '')}">
             <datalist id="modelos-lector"><option value="anthropic/claude-haiku-5.5"><option value="anthropic/claude-sonnet-5.5"><option value="claude-haiku-5-5"></datalist>
             <small class="tenue">Tiene que «ver» imágenes (DeepSeek no ve). Cada foto se lee una sola vez y se guarda. PDF, Word, Excel y PowerPoint con texto no usan modelo: no cuestan.</small></label>
+          <label class="campo">Voz (micrófono → texto): modelo <input id="d-voz-mod" list="modelos-voz" value="${esc(a.voz?.modelo || '')}">
+            <datalist id="modelos-voz"><option value="openai/whisper-large-v3-turbo"><option value="openai/gpt-4o-mini-transcribe"><option value="deepgram/nova-3"></datalist>
+            <small class="tenue">Por OpenRouter (misma llave). Whisper turbo ≈ 0.0002 USD por minuto hablado. Leer en voz alta usa la voz de cada computadora: no cuesta.</small></label>
+          <label class="campo">Voz: idioma <input id="d-voz-idioma" value="${esc(a.voz?.idioma ?? 'es')}" maxlength="2" placeholder="es">
+            <small class="tenue">2 letras (es, en…). Vacío = lo detecta solo.</small></label>
         </div>
         <div class="fila"><button id="d-guardar" class="primario">Guardar</button><button id="d-probar-obrero">Probar obreros</button><button id="d-probar-cabeza">Probar cabeza</button><span id="d-res" class="tenue"></span></div>
       </div>
@@ -802,6 +1028,7 @@ async function abrirDev() {
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
         cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
         lector: { proveedor: $('#d-lector-prov', c).value, modelo: $('#d-lector-mod', c).value.trim() },
+        voz: { modelo: $('#d-voz-mod', c).value.trim(), idioma: $('#d-voz-idioma', c).value.trim() },
       })
     }
     // Sugerencias de modelo según la conexión de la cabeza.

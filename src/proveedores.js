@@ -2,7 +2,7 @@
 //
 // «Nunca se queda sin contestar»: la cabeza es Claude solo si hay llave y no se pasó el tope mensual.
 // Si no hay llave, se llegó al tope, o Claude falla (crédito, saturación, caída), decide DeepSeek (el obrero).
-import { proveedorClaude, proveedorCompatibleOpenAI } from './llm.js'
+import { proveedorClaude, proveedorCompatibleOpenAI, transcriptorOpenRouter } from './llm.js'
 
 export function proveedorPrueba(papel) {
   return {
@@ -27,7 +27,7 @@ export function proveedorPrueba(papel) {
   }
 }
 
-export function crearProveedores({ ajustes, db, fabrica }) {
+export function crearProveedores({ ajustes, db, fabrica, fabricaVoz }) {
   let cache = null
 
   ajustes.alCambiar(() => (cache = null))
@@ -118,5 +118,24 @@ export function crearProveedores({ ajustes, db, fabrica }) {
     chat: (p) => armar().lector.chat(p),
   }
 
-  return { obrero, cabeza, lector, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
+  // Oyente: voz → texto. En modo prueba devuelve una frase fija (no gasta).
+  const oyente = {
+    get modelo() {
+      return armar().g.voz.modelo
+    },
+    motivoNo() {
+      const { g } = armar()
+      if (g.modo_prueba) return null
+      if (!ajustes.llave('openrouter')) return 'falta la llave de OpenRouter para entender la voz'
+      return null
+    },
+    transcribir(p) {
+      const { g } = armar()
+      if (g.modo_prueba) return Promise.resolve({ texto: '[Modo prueba] Hola, esto es lo que dijiste por el micrófono.', segundos: 0, usd: 0, modelo: 'prueba' })
+      const t = fabricaVoz ? fabricaVoz(g.voz) : transcriptorOpenRouter({ modelo: g.voz.modelo, apiKey: ajustes.llave('openrouter'), idioma: g.voz.idioma })
+      return t.transcribir(p)
+    },
+  }
+
+  return { obrero, cabeza, lector, oyente, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
 }

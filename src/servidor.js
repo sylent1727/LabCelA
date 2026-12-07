@@ -14,7 +14,7 @@ import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } fro
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   const publicoDir = path.join(RAIZ, 'public')
@@ -144,7 +144,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         emitir({ tipo: 'aprobacion', id, descripcion })
       })
     try {
-      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, emitir, pedirAprobacion })
+      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, emitir, pedirAprobacion })
     } catch (e) {
       emitir({ tipo: 'error', texto: e.message })
     } finally {
@@ -160,7 +160,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const buf = Buffer.from(String(cuerpo.datos || ''), 'base64')
     let leido
     try {
-      leido = await lector.leer(u, nombre, buf)
+      // pista: lo que la persona preguntó (fotos de la cámara), para que el lector se fije en eso.
+      const pista = String(cuerpo.pista || '').trim().slice(0, 800)
+      leido = await lector.leer(u, nombre, buf, { pista: pista ? `La persona pregunta: ${pista}` : '' })
     } catch (e) {
       throw error(400, e.message)
     }
@@ -175,6 +177,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     db.prepare('UPDATE adjuntos SET ruta = ? WHERE id = ?').run(ruta, id)
     json(res, 200, { id, nombre, tipo: leido.tipo, caracteres: leido.texto.length, muestra: leido.texto.slice(0, 300) })
   }, { max: 36 * 1024 * 1024 })
+
+  // Voz → texto (el micrófono de la pantalla). El audio no se guarda: solo el texto que sale.
+  ruta('POST', '/api/voz/transcribir', async (req, res, { u, cuerpo }) => {
+    if (!voz) throw error(400, 'La voz no está disponible en este servidor')
+    try {
+      json(res, 200, await voz.transcribir(u, Buffer.from(String(cuerpo.datos || ''), 'base64'), String(cuerpo.formato || 'wav')))
+    } catch (e) {
+      throw error(400, e.message)
+    }
+  }, { max: 18 * 1024 * 1024 })
 
   ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
     const a = aprobaciones.get(p.id)

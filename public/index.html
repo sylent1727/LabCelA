@@ -64,11 +64,30 @@
         <div id="mensajes" class="mensajes">
           <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
         </div>
+        <div id="panel-camara" class="panel-camara" hidden>
+          <video id="video-camara" autoplay muted playsinline></video>
+          <div class="fila">
+            <button type="button" id="foto-camara" class="primario">📸 Tomar foto</button>
+            <button type="button" id="cerrar-camara">Cerrar cámara</button>
+            <span class="tenue">En conversación por voz, cada vez que hablas se le manda una foto de este momento.</span>
+          </div>
+        </div>
+        <div id="conversacion" class="conversacion" hidden>
+          <span class="punto"></span>
+          <strong id="conv-estado">Escuchando…</strong>
+          <span class="nivel"><span id="conv-nivel"></span></span>
+          <button type="button" id="conv-saltar" hidden>Saltar ⏭</button>
+          <button type="button" id="conv-fin" class="primario">Terminar</button>
+        </div>
         <div id="adjuntos-chat" class="chips" hidden></div>
         <form id="form-chat" class="caja">
           <button type="button" id="adjuntar" title="Adjuntar archivos o fotos: PDF, Word, Excel, PowerPoint, imágenes (también puedes arrastrarlos aquí o pegar una captura con Ctrl+V)">📎</button>
+          <button type="button" id="camara-btn" class="icono" title="Cámara: muéstrale algo y toma una foto para el asistente">📷</button>
+          <button type="button" id="dictar" class="icono" title="Dictar: clic, habla y clic otra vez; se escribe aquí y lo puedes corregir antes de enviar">🎤</button>
           <input type="file" id="archivo-chat" multiple hidden>
           <textarea id="entrada" rows="2" placeholder="Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)"></textarea>
+          <button type="button" id="conversar" class="icono" title="Conversación por voz: hablas, contesta en voz alta y sigue escuchando">🗣️</button>
+          <button type="button" id="leer-voz" class="icono" title="Leer las respuestas en voz alta">🔇</button>
           <button class="primario" id="enviar">Enviar</button>
         </form>
       </section>
