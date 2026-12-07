@@ -17,7 +17,7 @@ test('pc_comando clasifica como peligroso cualquier salto de línea', async () =
 test('pc_comando mantiene seguros los comandos de consulta', async () => {
   const comando = HERRAMIENTAS.find((h) => h.nombre === 'pc_comando')
 
-  for (const entrada of ['ls -la', '  whoami', '\tdir']) {
+  for (const entrada of ['ls -la', '  whoami', '\tdir', 'date', 'date +%F', 'cat nota.txt', 'Get-Content carpeta/nota.txt']) {
     assert.equal(await comando.peligro({ comando: entrada }), null, entrada)
   }
 })
@@ -25,14 +25,14 @@ test('pc_comando mantiene seguros los comandos de consulta', async () => {
 test('pc_comando pide aprobación ante sintaxis ejecutable o caracteres fuera de la lista blanca', async () => {
   const comando = HERRAMIENTAS.find((h) => h.nombre === 'pc_comando')
 
-  for (const entrada of ['Get-ChildItem (Start-Process notepad)', 'Get-ChildItem $(Start-Process notepad)', 'Get-ChildItem; Start-Process notepad', 'Get-ChildItem `$(x)', 'Get-ChildItem *.txt', 'Get-ChildItem "archivo.txt"']) {
+  for (const entrada of ['Get-ChildItem (Start-Process notepad)', 'Get-ChildItem $(Start-Process notepad)', 'Get-ChildItem; Start-Process notepad', 'Get-ChildItem `$(x)', 'Get-ChildItem *.txt', 'Get-ChildItem "archivo.txt"', 'date -s 2020-01-01', 'date --set=2020-01-01', 'ipconfig /release', 'cat --output=nota.txt', 'Get-Content -Path nota.txt']) {
     assert.match(await comando.peligro({ comando: entrada }), /^Ejecutar en tu PC:/, entrada)
   }
 })
 
 test('los nombres de acciones de mensajería piden aprobación al hacer clic', async () => {
   const clic = HERRAMIENTAS.find((h) => h.nombre === 'navegador_clic')
-  for (const nombre of ['Mandar mensaje', 'Enviar mensaje', 'Send message', 'Message']) {
+  for (const nombre of ['Mandar mensaje', 'Enviar mensaje', 'Send message', 'Message', 'EnviarMensaje', 'DeleteAccount', 'MandarMensaje', 'PÁGÁR', 'ActualizarCuenta']) {
     assert.match(await clic.peligro({ ref: 'e1' }, { navegador: { nombreDe: async () => nombre } }), /Clic en/)
   }
 })
@@ -61,7 +61,7 @@ test('esRutaDeCodigo sigue worktrees y configuraciones include e includeIf', () 
   fs.mkdirSync(gitdir, { recursive: true })
   fs.writeFileSync(path.join(repo, '.git'), `gitdir: ${path.relative(repo, gitdir)}\n`)
   fs.writeFileSync(path.join(gitdir, 'commondir'), path.relative(gitdir, comun))
-  fs.writeFileSync(path.join(comun, 'config'), '[include]\n\tpath = config.d/remotos\n')
+  fs.writeFileSync(path.join(comun, 'config'), '[include]\n\tPATH = config.d/remotos\n')
   fs.writeFileSync(path.join(comun, 'config.d', 'remotos'), '[remote "origin"]\n\turl = git@github.com:equipo/worktree.git\n')
   assert.equal(esRutaDeCodigo(path.join(repo, 'nuevo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 
@@ -70,6 +70,52 @@ test('esRutaDeCodigo sigue worktrees y configuraciones include e includeIf', () 
   fs.writeFileSync(path.join(repoIf, '.git', 'config'), `[includeIf "gitdir:${repoIf}/**"]\n\tpath = ../../remoto-if\n`)
   fs.writeFileSync(path.join(base, 'remoto-if'), '[remote "origin"]\n\turl = https://github.com/equipo/include-if.git\n')
   assert.equal(esRutaDeCodigo(path.join(repoIf, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+})
+
+test('los includes de GitHub aceptan ~ y respetan profundidad máxima de cinco', () => {
+  const require = createRequire(import.meta.url)
+  const { esRutaDeCodigo } = require('../agente-pc/agente-pc.js')
+  const anterior = process.env.HOME
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'includes-home-'))
+  process.env.HOME = base
+  try {
+    const repo = path.join(base, 'repo')
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+    fs.mkdirSync(path.join(base, 'config'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.git', 'config'), '[include]\n\tpath = ~/config/remoto\n')
+    fs.writeFileSync(path.join(base, 'config', 'remoto'), '[remote "origin"]\n\turl = https://github.com/equipo/tilde.git\n')
+    assert.equal(esRutaDeCodigo(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaDeCodigo(path.join(repo, 'archivo.txt')), true)
+
+    const repoIf = path.join(base, 'repo-if')
+    fs.mkdirSync(path.join(repoIf, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(repoIf, '.git', 'config'), `[includeIf "gitdir:${repoIf}/**"]\n\tpath = ../../condicional\n`)
+    fs.writeFileSync(path.join(base, 'condicional'), '[remote "origin"]\n\turl = https://github.com/equipo/condicional.git\n')
+    assert.equal(esRutaDeCodigo(path.join(repoIf, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaDeCodigo(path.join(repoIf, 'archivo.txt')), true)
+
+    const alLimite = path.join(base, 'al-limite')
+    fs.mkdirSync(path.join(alLimite, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(alLimite, '.git', 'config'), '[include]\n\tpath = ../../limite-1\n')
+    for (let i = 1; i < 5; i++) fs.writeFileSync(path.join(base, `limite-${i}`), `[include]\n\tpath = limite-${i + 1}\n`)
+    fs.writeFileSync(path.join(base, 'limite-5'), '[remote "origin"]\n\turl = https://github.com/equipo/limite.git\n')
+    assert.equal(esRutaDeCodigo(path.join(alLimite, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaDeCodigo(path.join(alLimite, 'archivo.txt')), true)
+
+    const profundo = path.join(base, 'profundo')
+    fs.mkdirSync(path.join(profundo, '.git'), { recursive: true })
+    for (let i = 0; i < 6; i++) {
+      const config = i === 0 ? path.join(profundo, '.git', 'config') : path.join(base, `nivel-${i}`)
+      const incluido = i === 0 ? '../../nivel-1' : `nivel-${i + 1}`
+      fs.writeFileSync(config, `[include]\n\tpath = ${incluido}\n`)
+    }
+    fs.writeFileSync(path.join(base, 'nivel-6'), '[remote "origin"]\n\turl = https://github.com/equipo/profundo.git\n')
+    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), false)
+    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt')), false)
+  } finally {
+    if (anterior === undefined) delete process.env.HOME
+    else process.env.HOME = anterior
+  }
 })
 
 test('agente de PC bloquea una copia del harness LabCelA sin remoto', () => {

@@ -21,10 +21,16 @@ export function recortar(texto, max = MAX_RESULTADO) {
   return `${t.slice(0, cabeza)}\n…[recortado ${t.length - max} caracteres]…\n${t.slice(-(max - cabeza))}`
 }
 
-const RX_PELIGRO = /\b(mandar|mensaje|message|enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign|guardar|save|actualizar|update|crear|create|instalar|install|configurar|configure)\b/i
+const RAICES_PELIGRO = ['envi', 'mand', 'send', 'message', 'mensaje', 'borr', 'elimin', 'delet', 'remov', 'pag', 'pay', 'compr', 'buy', 'transfer', 'guard', 'save', 'instal', 'config', 'cre', 'upd', 'actual']
+function esTextoPeligroso(texto) {
+  const normalizado = String(texto ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  return RAICES_PELIGRO.some((raiz) => normalizado.includes(raiz))
+}
 // Solo permite nombres y argumentos simples de consulta. Sin comillas, comodines,
 // expansiones ni operadores de PowerShell/shell que puedan ejecutar una segunda expresión.
-const RX_COMANDO_SEGURO = /^[ \t]*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[A-Za-z0-9_./:\\ \t-]*$/i
+const RX_COMANDO_SEGURO = /^[ \t]*(?:dir|Get-ChildItem|gci|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|systeminfo|ls(?:[ \t]+-la)?|(?:type|cat|Get-Content)[ \t]+[A-Za-z0-9][A-Za-z0-9_./:\\-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9_./:\\-]*)*|date(?:[ \t]+\+[A-Za-z0-9%_:+.,/-]+)?)[ \t]*$/i
 
 function dentroDe(base, ruta) {
   const r = path.resolve(base, ruta || '.')
@@ -65,8 +71,9 @@ function configPermitido(ruta) {
   return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
 }
 
-function rutasIncluidas(configPath, vistos = new Set()) {
+function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
   const encontrados = []
+  if (profundidad > 5) return encontrados
   let real
   try {
     real = fs.realpathSync(configPath)
@@ -77,6 +84,7 @@ function rutasIncluidas(configPath, vistos = new Set()) {
   }
   let contenido
   try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
+  if (profundidad >= 5) return encontrados
   let seccion = ''
   for (const linea of contenido.split(/\r?\n/)) {
     const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
@@ -85,14 +93,14 @@ function rutasIncluidas(configPath, vistos = new Set()) {
       continue
     }
     if (!/^include(?:if\s+"[^"]*")?\s*$/i.test(seccion)) continue
-    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/.exec(linea)
+    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/i.exec(linea)
     if (!asignacion) continue
     let valor = asignacion[1].trim()
     if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1).replace(/\\(["\\])/g, '$1')
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
     if (!configPermitido(incluido)) continue
-    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos))
+    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos, profundidad + 1))
   }
   return encontrados
 }
@@ -249,7 +257,7 @@ export const HERRAMIENTAS = [
     parametros: obj({ ref: s('p. ej. e12') }),
     peligro: async ({ ref }, ctx) => {
       const nombre = await ctx.navegador.nombreDe(ctx.usuario, ref)
-      return RX_PELIGRO.test(nombre) ? `Clic en «${nombre}» del navegador` : null
+      return esTextoPeligroso(nombre) ? `Clic en «${nombre}» del navegador` : null
     },
     ejecutar: async ({ ref }, ctx) => ctx.navegador.clic(ctx.usuario, ref),
   },

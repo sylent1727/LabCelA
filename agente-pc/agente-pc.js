@@ -94,8 +94,9 @@ function remotoGithub(config) {
   return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
 }
 
-function rutasIncluidas(configPath, vistos = new Set()) {
+function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
   const encontrados = []
+  if (profundidad > 5) return encontrados
   let real
   try {
     real = fs.realpathSync(configPath)
@@ -106,6 +107,7 @@ function rutasIncluidas(configPath, vistos = new Set()) {
   }
   let contenido
   try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
+  if (profundidad >= 5) return encontrados
   let seccion = ''
   for (const linea of contenido.split(/\r?\n/)) {
     const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
@@ -114,14 +116,14 @@ function rutasIncluidas(configPath, vistos = new Set()) {
       continue
     }
     if (!/^include(?:if\s+"[^"]*")?\s*$/i.test(seccion)) continue
-    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/.exec(linea)
+    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/i.exec(linea)
     if (!asignacion) continue
     let valor = asignacion[1].trim()
     if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1).replace(/\\(["\\])/g, '$1')
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
     if (!configPermitido(incluido)) continue
-    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos))
+    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos, profundidad + 1))
   }
   return encontrados
 }
