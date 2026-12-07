@@ -18,6 +18,9 @@ const path = require('path')
 const { spawn } = require('child_process')
 
 const CONFIG = path.join(os.homedir(), '.labcel-pc.json')
+// Ver y controlar la pantalla (se carga la primera vez que se usa).
+let modPantalla = null
+const pantalla = () => (modPantalla ||= require('./pantalla.js'))
 const BITACORA = path.join(os.homedir(), '.labcel-pc.log')
 const MAX_SALIDA = 200 * 1024
 const RX_SECRETO = /(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|.*\.pem|.*\.key|.*\.p12|credentials?(\.json)?|\.npmrc|\.labcel-pc\.json|secreto\.key)$/i
@@ -143,13 +146,24 @@ function directoriosGit(raiz) {
 }
 
 const describir = (o) =>
-  o.tipo === 'comando' ? `Ejecutar comando:\n${o.comando}` : o.tipo === 'escribir' ? `Escribir el archivo:\n${o.ruta}` : `Abrir:\n${o.objetivo}`
+  o.tipo === 'comando'
+    ? `Ejecutar comando:\n${o.comando}`
+    : o.tipo === 'escribir'
+      ? `Escribir el archivo:\n${o.ruta}`
+      : o.tipo === 'clic'
+        ? `Dar ${o.veces > 1 ? 'doble ' : ''}clic${o.boton === 'right' ? ' derecho' : ''} en tu pantalla${o.nombre ? ` sobre «${o.nombre}»` : ''} (${o.x}, ${o.y})`
+        : o.tipo === 'teclear'
+          ? `Escribir en la app abierta:\n${String(o.texto).slice(0, 300)}`
+          : o.tipo === 'tecla'
+            ? `Presionar la tecla ${o.tecla}`
+            : `Abrir:\n${o.objetivo}`
 
 // opciones: { soloLectura, confirmar: async (descripcion) => boolean }
 async function ejecutar(o, opciones = {}) {
   const ruta = o.ruta ? path.resolve(o.ruta) : null
   if (ruta && RX_SECRETO.test(ruta)) return { error: 'Ese archivo parece de llaves o secretos: el agente no lo toca.' }
-  const escribe = ['comando', 'escribir', 'abrir'].includes(o.tipo)
+  // Ver la pantalla es leer; clic, escribir y teclas son actuar.
+  const escribe = ['comando', 'escribir', 'abrir', 'clic', 'teclear', 'tecla'].includes(o.tipo)
   if (escribe && opciones.soloLectura) return { error: 'Este agente está en modo solo lectura.' }
   if (escribe && opciones.confirmar && !(await opciones.confirmar(describir(o)))) return { error: 'La persona no lo permitió en su PC.' }
   switch (o.tipo) {
@@ -188,6 +202,31 @@ async function ejecutar(o, opciones = {}) {
       else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [obj], { detached: true }).unref()
       return { salida: `Abierto: ${obj}` }
     }
+    // --- pantalla (estilo cowork): ver la ventana al frente, clic, escribir y teclas ---
+    case 'pantalla': {
+      const r = await pantalla().ver({ ventana: o.ventana })
+      if (o.imagen) {
+        try {
+          const c = await pantalla().captura()
+          Object.assign(r, { imagen: c.imagen, formato: c.formato, escala: c.escala })
+        } catch (e) {
+          r.errorImagen = e.message
+        }
+      }
+      return r
+    }
+    case 'clic':
+      await pantalla().clic(o)
+      return { salida: 'ok' }
+    case 'rueda':
+      await pantalla().rueda(o)
+      return { salida: 'ok' }
+    case 'teclear':
+      await pantalla().texto(o.texto)
+      return { salida: 'ok' }
+    case 'tecla':
+      await pantalla().tecla(o.tecla)
+      return { salida: 'ok' }
     default:
       return { error: `Orden desconocida: ${o.tipo}` }
   }
@@ -256,6 +295,7 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
     detener() {
       vivo = false
       control?.abort()
+      modPantalla?.cerrar()
     },
     get estado() {
       return estado

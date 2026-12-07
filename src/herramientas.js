@@ -320,6 +320,126 @@ export const HERRAMIENTAS = [
     ejecutar: async ({ objetivo }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'abrir', objetivo })),
   },
 
+  // ---------- pantalla de la PC (estilo cowork): ver la app al frente y usarla con clic y teclado ----------
+  {
+    nombre: 'pc_ver_pantalla',
+    grupo: 'pc',
+    descripcion:
+      'Mira la app abierta al frente en la PC de la persona (no LabCel): lista de elementos [pN] (botones, campos, menús, textos) con su posición. Úsala antes de pc_clic y otra vez después de cada acción importante. describir=true agrega una descripción de una captura hecha por el modelo que ve (cuesta más: solo si la lista no basta, p. ej. imágenes o apps sin elementos).',
+    parametros: obj(
+      {
+        ventana: s('opcional: parte del título o de la app a usar (p. ej. "Excel"); vacío = la que está al frente'),
+        describir: { type: 'boolean', description: 'true = también describir una captura (más caro)' },
+      },
+      []
+    ),
+    ejecutar: async ({ describir, ventana }, ctx) => {
+      const r = await ctx.puente.enviar(ctx.usuario.id, { tipo: 'pantalla', imagen: !!describir, ventana: String(ventana || '') })
+      if (!r) return 'Sin respuesta de la PC.'
+      if (r.error) throw new Error(r.error)
+      const elementos = (Array.isArray(r.elementos) ? r.elementos : []).slice(0, 150).map((e, i) => ({
+        ref: `p${i + 1}`,
+        t: String(e.t || '').slice(0, 30),
+        n: String(e.n || '').slice(0, 80),
+        x: Math.round(Number(e.x) || 0),
+        y: Math.round(Number(e.y) || 0),
+        p: !!e.p,
+      }))
+      const foto = { app: String(r.app || ''), ventana: String(r.ventana || '').slice(0, 120), elementos }
+      fotosPc.set(ctx.usuario.id, foto)
+      const lineas = elementos.map((e) => `[${e.ref}] ${e.t} "${e.n}"${e.p ? ' (campo de contraseña: NO escribas aquí)' : ''} (${e.x},${e.y})`)
+      let texto = `App: ${foto.app} · Ventana: ${foto.ventana}\nPantalla: ${r.ancho}x${r.alto}\n\nElementos:\n${lineas.join('\n') || '(esta app no muestra sus elementos; usa describir: true)'}`
+      if (describir) {
+        if (!r.imagen) texto += `\n\n(No se pudo tomar la captura${r.errorImagen ? `: ${r.errorImagen}` : ''}.)`
+        else if (!ctx.lector) texto += '\n\n(No hay un modelo que vea configurado para describir la captura.)'
+        else {
+          const l = await ctx.lector.leer(ctx.usuario, `pantalla.${r.formato === 'png' ? 'png' : 'jpg'}`, Buffer.from(r.imagen, 'base64'), {
+            pista: `Captura de la pantalla de una computadora. La pantalla mide ${r.ancho}x${r.alto}; la imagen está reducida: multiplica sus coordenadas por ${r.escala || 1}. Di qué app y ventana se ven y lista los botones, campos y textos importantes con su posición aproximada (x,y) en coordenadas de PANTALLA.`,
+          })
+          texto += `\n\nLo que se ve en la captura:\n${l.texto}`
+        }
+      }
+      return recortar(texto, MAX_RESULTADO)
+    },
+  },
+  {
+    nombre: 'pc_clic',
+    grupo: 'pc',
+    descripcion: 'Da clic en la PC de la persona: en un elemento [pN] de la última pc_ver_pantalla, o en coordenadas de pantalla x,y. doble=true para doble clic; boton="derecho" para clic derecho.',
+    parametros: obj(
+      {
+        ref: s('p. ej. p12 (o vacío si usas x,y)'),
+        x: { type: 'number', description: 'x de pantalla (si no hay ref)' },
+        y: { type: 'number', description: 'y de pantalla (si no hay ref)' },
+        doble: { type: 'boolean', description: 'doble clic' },
+        boton: { type: 'string', enum: ['izquierdo', 'derecho'] },
+      },
+      []
+    ),
+    peligro: async (a, ctx) => {
+      const { el, foto, x, y } = puntoPc(a, ctx)
+      const donde = foto?.app ? ` en ${foto.app}` : ' en tu PC'
+      // Dar clic en un campo de texto no hace nada por sí solo; en botones, menús y enlaces se revisa el nombre.
+      const campo = el && /^(Edit|Document|Text|TextField|TextArea|ComboBox)$/i.test(el.t)
+      if (el && !campo && RX_PELIGRO.test(el.n)) return `Clic en «${el.n}»${donde}`
+      if (!el && (!foto || RX_APP_MENSAJES.test(`${foto.app} ${foto.ventana}`))) return `Clic en la posición (${x}, ${y})${donde}`
+      return null
+    },
+    ejecutar: async (a, ctx) => {
+      const { el, foto, x, y } = puntoPc(a, ctx)
+      const orden = { tipo: 'clic', x, y, boton: a.boton === 'derecho' ? 'right' : 'left', veces: a.doble ? 2 : 1, nombre: el?.n || '' }
+      resultadoPc(await ctx.puente.enviar(ctx.usuario.id, orden))
+      if (foto) foto.ultimo = el // para no escribir en un campo de contraseña
+      return `Clic hecho${el ? ` en «${el.n}»` : ''} (${x}, ${y}). Para ver el resultado usa pc_ver_pantalla.`
+    },
+  },
+  {
+    nombre: 'pc_teclear',
+    grupo: 'pc',
+    descripcion: 'Escribe texto en la app al frente de la PC de la persona (donde está el cursor; antes da clic en el campo). enter=true presiona Enter al final. Nunca escribas contraseñas.',
+    parametros: obj({ texto: s('texto a escribir'), enter: { type: 'boolean', description: 'presionar Enter al final' } }, ['texto']),
+    peligro: async ({ texto, enter }, ctx) => {
+      const foto = fotosPc.get(ctx.usuario.id)
+      // Un salto de línea también es un Enter (en WhatsApp manda el mensaje).
+      if ((enter || /[\r\n]/.test(String(texto ?? ''))) && (!foto || RX_APP_MENSAJES.test(`${foto.app} ${foto.ventana}`))) return `Escribir y presionar Enter${foto?.app ? ` en ${foto.app}` : ' en tu PC'} (puede enviar un mensaje): «${String(texto).slice(0, 120)}»`
+      return null
+    },
+    ejecutar: async ({ texto, enter }, ctx) => {
+      if (fotosPc.get(ctx.usuario.id)?.ultimo?.p) throw new Error('Ese es un campo de contraseña: la persona debe escribirla ella misma. Detente y avísale.')
+      resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'teclear', texto: String(texto ?? '') }))
+      if (enter) resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'tecla', tecla: 'Enter' }))
+      return `Escrito (${String(texto ?? '').length} caracteres)${enter ? ' y Enter' : ''}.`
+    },
+  },
+  {
+    nombre: 'pc_tecla',
+    grupo: 'pc',
+    descripcion: 'Presiona una tecla o atajo en la app al frente de la PC de la persona: Enter, Tab, Escape, Backspace, flechas (ArrowDown…), PageDown, F5, Control+s, Alt+F4, Shift+Tab… (en Mac Control+… se vuelve Cmd con «ControlOrMeta+…»).',
+    parametros: obj({ tecla: s('p. ej. Enter, Control+c, ControlOrMeta+s') }),
+    peligro: async ({ tecla }, ctx) => {
+      const foto = fotosPc.get(ctx.usuario.id)
+      const donde = foto?.app ? ` en ${foto.app}` : ' en tu PC'
+      if (/(^|\+)Enter$/i.test(tecla) && (!foto || RX_APP_MENSAJES.test(`${foto.app} ${foto.ventana}`))) return `Presionar Enter${donde} (puede enviar un mensaje)`
+      if (/(^|\+)Delete$/i.test(tecla) && (/Shift/i.test(tecla) || /explorer|finder/i.test(foto?.app || ''))) return `Presionar ${tecla}${donde} (puede borrar lo seleccionado)`
+      return null
+    },
+    ejecutar: async ({ tecla }, ctx) => {
+      resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'tecla', tecla: String(tecla) }))
+      return `Tecla ${tecla} presionada.`
+    },
+  },
+  {
+    nombre: 'pc_rueda',
+    grupo: 'pc',
+    descripcion: 'Mueve la rueda del ratón sobre un elemento [pN] o en x,y de la PC de la persona. muescas > 0 baja, < 0 sube.',
+    parametros: obj({ ref: s('p. ej. p3 (o vacío si usas x,y)'), x: { type: 'number' }, y: { type: 'number' }, muescas: { type: 'number' } }, []),
+    ejecutar: async (a, ctx) => {
+      const { x, y } = puntoPc(a, ctx)
+      resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'rueda', x, y, muescas: Number(a.muescas) || 3 }))
+      return 'Listo. Usa pc_ver_pantalla para ver lo nuevo.'
+    },
+  },
+
   // ---------- WhatsApp del puesto (una sesión compartida por puesto, en el servidor) ----------
   {
     nombre: 'whatsapp_chats',
@@ -388,6 +508,31 @@ export const HERRAMIENTAS = [
     },
   },
 ]
+
+// ---------- pantalla de la PC ----------
+// Última pantalla vista por persona (para convertir [pN] en posición y saber en qué se da clic).
+const fotosPc = new Map() // usuarioId -> { app, ventana, elementos: [{ ref, t, n, x, y, p }], ultimo }
+// Apps donde Enter o un clic «a ciegas» puede mandar un mensaje: ahí se pide el sí.
+const RX_APP_MENSAJES = /whatsapp|telegram|outlook|thunderbird|\bmail\b|correo|teams|slack|discord|messenger|signal|skype|gmail|zoom|wechat|line\b/i
+function puntoPc({ ref, x, y }, ctx) {
+  const foto = fotosPc.get(ctx.usuario.id) || null
+  if (ref && String(ref).trim()) {
+    const el = foto?.elementos.find((e) => e.ref === String(ref).trim())
+    if (!el) throw new Error(`No existe ${ref}; mira la pantalla de nuevo con pc_ver_pantalla.`)
+    return { el, foto, x: el.x, y: el.y }
+  }
+  if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) throw new Error('Indica ref (pN) o x,y.')
+  const X = Math.round(Number(x))
+  const Y = Math.round(Number(y))
+  // El elemento más cercano (a 30 px o menos) dice qué hay en ese punto.
+  let el = null
+  let d = 31
+  for (const e of foto?.elementos || []) {
+    const dd = Math.hypot(e.x - X, e.y - Y)
+    if (dd < d) [d, el] = [dd, e]
+  }
+  return { el, foto, x: X, y: Y }
+}
 
 function resultadoPc(r, max = MAX_RESULTADO) {
   if (!r) return 'Sin respuesta de la PC.'

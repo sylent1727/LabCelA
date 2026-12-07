@@ -192,6 +192,11 @@ El panel se usa como un navegador normal: pestañas (＋ y ×), atrás / adelant
 2. La persona, en la app, pestaña **Mi PC** → «Conectar esta PC».
 3. El asistente puede correr comandos, leer/escribir archivos y abrir programas en esa computadora. Lo delicado pide el sí en la app; con «Pedirme también confirmación aquí» sale además un cuadro de Permitir / No permitir en la PC. Nunca entrega `.env`, llaves `.pem`, `id_rsa` ni credenciales. Bitácora: `~/.labcel-pc.log`.
 
+4. **Usar las apps de la PC** (desde la versión 1.12): el asistente ve la ventana que está al frente (lista de botones y campos, o una captura si hace falta), da clic, escribe y presiona teclas. Pide el sí antes de botones como «Enviar», «Eliminar» o «Pagar», antes de Enter en WhatsApp u otras apps de mensajes y antes de borrar archivos. Nunca escribe en campos de contraseña. En modo «solo lectura» puede mirar pero no dar clic ni escribir. El texto con acentos se pega con el portapapeles y luego se deja lo que tenías copiado.
+   - **Windows:** lee las ventanas con la accesibilidad de Windows (`agente-pc/ventanas-win.ps1`, solo lectura) y usa el componente de código abierto nut.js (incluido en la app) para el ratón, el teclado y la captura. Las apps modernas (Edge, Office, WhatsApp, Explorador) muestran bien sus botones; algunas apps viejas solo se ven con la captura.
+   - **Mac:** la primera vez pide permisos en Ajustes del Sistema → Privacidad y seguridad → **Accesibilidad** y **Grabación de pantalla** (activa LabCel IA). Aún no se ha probado en una Mac real.
+   - Funciona cuando el servidor del equipo y la app están en la 1.12 o más nueva (el agente de la PC viaja dentro de la app).
+
 Sin la app (avanzado): `node agente-pc/agente-pc.js --servidor <dirección> --llave <la de «Generar llave»>`.
 
 ## Copias de seguridad
