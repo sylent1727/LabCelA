@@ -442,7 +442,7 @@ test('HTTP: login, CSRF, permisos de admin y pregunta en vivo (SSE)', async () =
   }
 })
 
-test('autorizaciones HTTP: el solicitante no puede aprobar y otra persona aprueba el ID de la lista', async () => {
+test('autorizaciones HTTP: aprobar una solicitud no aprueba otra del mismo usuario', async () => {
   const datos = tmp()
   const config = {
     puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [path.join(datos, 'skills')],
@@ -451,12 +451,14 @@ test('autorizaciones HTTP: el solicitante no puede aprobar y otra persona aprueb
   const db = abrirBase(':memory:')
   crearUsuario(db, { usuario: 'luz', nombre: 'Luz', clave: 'clave-luz-123' })
   crearUsuario(db, { usuario: 'omar', nombre: 'Omar', clave: 'clave-omar-123', puedeAutorizar: true })
-  let llamadas = 0
+  let emitidas = 0
   const obrero = proveedorFalso('obrero', (p) => {
     if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["archivos"],"skills":[]}' }
-    return llamadas++ === 0
-      ? { llamadas: [{ id: 'w1', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'hola' } }] }
-      : { texto: 'Listo.' }
+    if (emitidas < 2) {
+      const n = ++emitidas
+      return { llamadas: [{ id: `w${n}`, nombre: 'archivo_escribir', args: { ruta: `nota-${n}.txt`, contenido: `hola ${n}` } }] }
+    }
+    return { texto: 'Listo.' }
   })
   const { servidor } = armar(config, { db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, navegador: {} })
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
@@ -471,23 +473,33 @@ test('autorizaciones HTTP: el solicitante no puede aprobar y otra persona aprueb
     method: metodo, headers: { 'content-type': 'application/json', 'x-mesa': '1', cookie }, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   })
   let pregunta
+  let pregunta2
   try {
     const conv = await (await pedir('POST', '/api/conversaciones', {}, luz)).json()
+    const conv2 = await (await pedir('POST', '/api/conversaciones', {}, luz)).json()
     pregunta = await pedir('POST', `/api/conversaciones/${conv.id}/preguntar`, { texto: 'guarda nota' }, luz)
+    pregunta2 = await pedir('POST', `/api/conversaciones/${conv2.id}/preguntar`, { texto: 'guarda otra nota' }, luz)
     let visibles
     for (let i = 0; i < 100; i++) {
       visibles = await (await pedir('GET', '/api/aprobaciones', undefined, omar)).json()
-      if (visibles.length) break
+      if (visibles.length >= 2) break
       await new Promise((r) => setTimeout(r, 10))
     }
     const propias = await (await pedir('GET', '/api/aprobaciones', undefined, luz)).json()
-    assert.ok(visibles.length, 'la solicitud aparece en la lista de quien puede autorizar')
-    assert.equal(propriasId(propias), visibles[0].id, 'ambas listas y la ruta usan el mismo ID')
+    assert.equal(visibles.length, 2, 'las dos solicitudes aparecen para quien puede autorizar')
+    assert.equal(propias.length, 2, 'el mismo usuario conserva sus dos solicitudes pendientes')
+    assert.deepEqual(new Set(propias.map((a) => a.id)), new Set(visibles.map((a) => a.id)), 'ambas listas muestran los mismos IDs')
     assert.equal((await pedir('POST', `/api/aprobaciones/${propias[0].id}`, { si: true }, luz)).status, 403)
     assert.equal((await pedir('POST', `/api/aprobaciones/${visibles[0].id}`, { si: true }, omar)).status, 200)
+    const restante = await (await pedir('GET', '/api/aprobaciones', undefined, omar)).json()
+    assert.deepEqual(restante.map((a) => a.id), [visibles[1].id], 'aprobar una deja pendiente la segunda solicitud')
+    assert.equal(db.prepare('SELECT resultado FROM autorizaciones WHERE id = ?').get(visibles[1].id).resultado, 'pendiente')
+    assert.equal((await pedir('POST', `/api/aprobaciones/${visibles[1].id}`, { si: true }, omar)).status, 200)
     const sse = await pregunta.text()
+    const sse2 = await pregunta2.text()
     assert.match(sse, /"puedeAutorizar":false/, 'el solicitante sin permiso no recibe acción de aprobar')
-    assert.equal(db.prepare('SELECT resultado FROM autorizaciones WHERE id = ?').get(visibles[0].id).resultado, 'aprobó')
+    assert.match(sse2, /"puedeAutorizar":false/)
+    for (const solicitud of visibles) assert.equal(db.prepare('SELECT resultado FROM autorizaciones WHERE id = ?').get(solicitud.id).resultado, 'aprobó')
     const app = await (await fetch(url + '/app.js')).text()
     assert.match(app, /if \(!ev\.puedeAutorizar\)/)
     assert.match(app, /puedeAutorizar \? `<div class="fila">/)
@@ -498,8 +510,6 @@ test('autorizaciones HTTP: el solicitante no puede aprobar y otra persona aprueb
     servidor.close()
   }
 })
-
-const propriasId = (lista) => lista[0]?.id
 
 // Navegador real (Edge/Chrome instalado). Solo corre con MESA_PRUEBA_NAVEGADOR=1.
 test('navegador real: foto de texto, escribir y clic peligroso detectado', { skip: process.env.MESA_PRUEBA_NAVEGADOR !== '1' }, async () => {

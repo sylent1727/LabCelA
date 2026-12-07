@@ -66,12 +66,79 @@ function esRutaDeCodigo(ruta) {
   let actual = resuelta
   while (true) {
     try {
-      const config = fs.readFileSync(path.join(actual, '.git', 'config'), 'utf8')
-      if (/(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)) return true
+      const paquete = JSON.parse(fs.readFileSync(path.join(actual, 'package.json'), 'utf8'))
+      if (paquete.name === 'labcel-ia' || paquete.labcelHarness === true) return true
     } catch {}
+    for (const gitdir of directoriosGit(actual)) {
+      for (const config of [path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree')]) {
+        for (const candidato of [config, ...rutasIncluidas(config)]) {
+          try {
+            if (fs.statSync(candidato).isFile() && remotoGithub(fs.readFileSync(candidato, 'utf8'))) return true
+          } catch {}
+        }
+      }
+    }
     const padre = path.dirname(actual)
     if (padre === actual) return false
     actual = padre
+  }
+}
+
+const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion|auth)($|[\\/])/i
+
+function configPermitido(ruta) {
+  return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
+}
+
+function remotoGithub(config) {
+  return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
+}
+
+function rutasIncluidas(configPath, vistos = new Set()) {
+  const encontrados = []
+  let real
+  try {
+    real = fs.realpathSync(configPath)
+    if (!configPermitido(real) || vistos.has(real)) return encontrados
+    vistos.add(real)
+  } catch {
+    return encontrados
+  }
+  let contenido
+  try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
+  let seccion = ''
+  for (const linea of contenido.split(/\r?\n/)) {
+    const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
+    if (cabecera) {
+      seccion = cabecera[1].trim().toLowerCase()
+      continue
+    }
+    if (!/^include(?:if\s+"[^"]*")?\s*$/i.test(seccion)) continue
+    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/.exec(linea)
+    if (!asignacion) continue
+    let valor = asignacion[1].trim()
+    if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1).replace(/\\(["\\])/g, '$1')
+    if (!valor) continue
+    const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
+    if (!configPermitido(incluido)) continue
+    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos))
+  }
+  return encontrados
+}
+
+function directoriosGit(raiz) {
+  const git = path.join(raiz, '.git')
+  try {
+    if (fs.statSync(git).isDirectory()) return [fs.realpathSync(git)]
+    if (!fs.statSync(git).isFile()) return []
+    const m = /^gitdir:\s*(.+)$/i.exec(fs.readFileSync(git, 'utf8').trim())
+    if (!m) return []
+    const gitdir = path.resolve(raiz, m[1])
+    let comun = gitdir
+    try { comun = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()) } catch {}
+    return [...new Set([gitdir, comun])]
+  } catch {
+    return []
   }
 }
 
@@ -196,7 +263,7 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
   }
 }
 
-module.exports = { ejecutar, crearAgente, RX_SECRETO }
+module.exports = { ejecutar, crearAgente, RX_SECRETO, esRutaDeCodigo }
 
 // ---------- uso por línea de comandos ----------
 if (require.main === module) {
