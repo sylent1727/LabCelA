@@ -26,7 +26,14 @@ const RX_PELIGRO = /\b(mandar|mensaje|message|enviar|env[ií]a|send|publicar|pos
 // expansiones ni operadores de PowerShell/shell que puedan ejecutar una segunda expresión.
 const RX_COMANDO_SEGURO = /^[ \t]*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[A-Za-z0-9_./:\\ \t-]*$/i
 
+// Ruta de una computadora (C:\…, \\servidor\…, /Users/…, ~/…), venga de Windows o de Mac/Linux. En un servidor Mac o
+// Linux, «C:\Users\…» no parece absoluta y se buscaría DENTRO del espacio (salía «vacío»): se reconoce aparte.
+export const esRutaDeComputadora = (ruta) => /^([A-Za-z]:[\\/]|\\\\|~([\\/]|$))/.test(String(ruta || '').trim()) || path.isAbsolute(String(ruta || '').trim())
+
 function dentroDe(base, ruta) {
+  if (esRutaDeComputadora(ruta)) {
+    throw new Error('Esa es una ruta de una computadora, no de tu espacio de trabajo (en el servidor). Para carpetas y archivos de la PC de la persona usa pc_listar / pc_leer.')
+  }
   const r = path.resolve(base, ruta || '.')
   const b = path.resolve(base)
   if (r !== b && !r.startsWith(b + path.sep)) throw new Error('Ruta fuera de tu espacio de trabajo.')

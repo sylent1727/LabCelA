@@ -11,6 +11,8 @@ permissions:
 jobs:
   construir:
     strategy:
+      # Si falla un sistema, el otro sigue (antes una falla en Mac cancelaba también el de Windows).
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -21,7 +23,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      # Si una prueba falla, su nombre y el error salen como aviso público de la corrida (se ven sin iniciar sesión).
+      - name: Pruebas
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee pruebas.log || {
+            grep -E "✖|^not ok|AssertionError|Error:" pruebas.log | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
       - name: Instalador de Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win --publish never

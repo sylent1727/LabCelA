@@ -21,6 +21,30 @@ import { campoEnVivo } from './vivo.js'
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
 const MAX_PASOS_OBRERO = 12
+// Qué es cada grupo (texto fijo: va en el system del triaje y no rompe la caché). Sin esto, «carpetas» caía en
+// «archivos» (el espacio en el servidor) aunque la persona hablara de su computadora.
+export const DESCRIPCION_GRUPOS = [
+  'Qué es cada grupo:',
+  '- conocimiento: documentos y chats que el equipo compartió.',
+  '- archivos: el espacio de trabajo en el SERVIDOR (archivos subidos o creados aquí), no la computadora de la persona.',
+  '- tickets: la carpeta de tickets de la empresa (solo lectura).',
+  '- navegador: páginas web (correo, sitios, bancos) en el navegador de la IA.',
+  '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos y abrir programas.',
+  '- whatsapp: chats de WhatsApp de su puesto.',
+  '- apis: apps de la empresa por API.',
+  'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
+].join('\n')
+// A veces el obrero pega en su entrega los argumentos de una herramienta («```json {"carpeta":"x"} ```» o
+// «json\n{…}»). Se quitan si queda texto de verdad; si la entrega es solo eso, se deja igual.
+export function limpiarEntrega(texto = '') {
+  const limpio = String(texto)
+    .replace(/```(?:json)?[ \t]*\r?\n?[ \t]*\{[^`]{0,400}?\}[ \t]*\r?\n?```[ \t]*\r?\n?/g, '')
+    .replace(/^[ \t]*json[ \t]*\r?\n[ \t]*\{[^\n]{0,400}\}[ \t]*(\r?\n|$)/gim, '')
+    .trim()
+  return limpio || String(texto).trim()
+}
+// Señales de que la persona habla de su computadora (para dar también el grupo pc si la PC está conectada).
+const HABLA_DE_SU_PC = /([A-Za-z]:[\\/])|\/Users\/|~\/|\b(mi|mis|su|sus)\s+(pc|compu|computadora|laptop|mac|carpetas?|escritorio|documentos|descargas)\b/i
 const MAX_ENTREGA_OBRERO = 2500
 const MAX_ADJUNTOS = 14000 // caracteres de archivos adjuntos que van con una pregunta
 // Cuando la persona habla por el micrófono, la respuesta se lee en voz alta: corta y sin tablas.
@@ -157,6 +181,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       '- herramientas: una acción simple y clara con herramientas (abrir una página y leer algo, listar archivos, un comando) sin decisiones delicadas.',
       '- cabeza: varias etapas, decisiones de negocio, dinero, mandar mensajes/correos, algo ambiguo o importante.',
       `grupos posibles: ${GRUPOS.join(', ')}. skills: nombres del índice que apliquen (o vacío).`,
+      DESCRIPCION_GRUPOS,
       listaSkills.length ? `Índice de skills:\n${indiceSkills(listaSkills, 100)}` : '',
     ]
       .filter(Boolean)
@@ -223,7 +248,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       .map((n) => disponibles.find((s) => s.nombre === n))
       .filter(Boolean)
       .map((s) => textoSkill(s))
-    const herramientas = herramientasPara(usuario, tarea.grupos || [], extrasDe(usuario))
+    // Con la PC conectada, si la tarea toca archivos o menciona su computadora, también van las herramientas de la PC
+    // (si el triaje eligió solo «archivos», el obrero buscaba en el servidor y decía «no hay carpetas»).
+    const grupos = [...(tarea.grupos || [])]
+    if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo))) grupos.push('pc')
+    const herramientas = herramientasPara(usuario, grupos, extrasDe(usuario))
     const usa = (g) => herramientas.some((h) => h.grupo === g)
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) system += `\n\nPuestos con WhatsApp de esta persona: ${puestosWa(usuario).map((p) => p.nombre).join(', ')}`
@@ -236,7 +265,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     for (let paso = 0; paso < maxPasos; paso++) {
       const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000, alTexto })
       gasto += anotar(usuario, conversacionId, 'obrero', r)
-      if (!r.llamadas.length) return { texto: recortar(r.texto, MAX_ENTREGA_OBRERO), gasto }
+      if (!r.llamadas.length) return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
       if (alTexto && r.texto) alTexto(null)
       mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: r.llamadas, bloques: r.bloques })
       // Las llamadas de una misma vuelta se ejecutan en orden (el navegador es uno solo).
@@ -275,7 +304,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     mensajes.push({ rol: 'user', texto: 'Se acabaron tus pasos. Entrega ya lo que tengas y di qué faltó.' })
     const r = await obrero.chat({ system, mensajes, maxTokens: 1500, alTexto })
     gasto += anotar(usuario, conversacionId, 'obrero', r)
-    return { texto: recortar(r.texto, MAX_ENTREGA_OBRERO), gasto }
+    return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
   }
 
   // ---------- compresión del historial ----------

@@ -23,6 +23,9 @@ export function listarTickets(carpeta, relativa = '.') {
   if (!fs.existsSync(ruta)) return []
   const realDir = realDentro(raiz, ruta)
   if (!fs.statSync(realDir).isDirectory()) throw new Error('La ruta de tickets no es una carpeta.')
+  // Se recorre la carpeta REAL; las rutas se cuentan desde la raíz real (en Mac /var es /private/var y, sin esto,
+  // salían como «../../private/var/…»).
+  const realRaiz = fs.realpathSync(raiz)
   const salida = []
   const visitar = (dir, nivel) => {
     for (const entrada of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -33,7 +36,7 @@ export function listarTickets(carpeta, relativa = '.') {
         try {
           const real = realDentro(raiz, archivo)
           // Siempre con «/» (en Windows path.relative usa «\»), igual en Mac, Windows y Linux.
-          if (fs.statSync(real).isFile()) salida.push(path.relative(raiz, archivo).split(path.sep).join('/'))
+          if (fs.statSync(real).isFile()) salida.push(path.relative(realRaiz, archivo).split(path.sep).join('/'))
         } catch {}
       }
       if (salida.length >= 500) return

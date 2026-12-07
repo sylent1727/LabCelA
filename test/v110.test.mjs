@@ -173,3 +173,75 @@ test('navegador real: pestañas, atrás/adelante, rueda, teclas y tamaño del pa
     web.close()
   }
 })
+
+// En Mac la carpeta temporal /var es un enlace a /private/var: la lista de tickets debe salir igual si la carpeta
+// configurada pasa por un enlace (aquí se simula con un enlace de carpeta).
+test('tickets: rutas correctas aunque la carpeta configurada sea un enlace (como /var en Mac)', async () => {
+  const { listarTickets } = await import('../src/tickets.js')
+  const real = tmp()
+  fs.mkdirSync(path.join(real, '2026'))
+  fs.writeFileSync(path.join(real, '2026', 'folio-1.txt'), 'Pantalla no enciende')
+  const enlace = path.join(tmp(), 'tickets')
+  fs.symlinkSync(real, enlace, 'junction')
+  assert.deepEqual(listarTickets(enlace), ['2026/folio-1.txt'])
+  assert.deepEqual(listarTickets(enlace, '2026'), ['2026/folio-1.txt'])
+})
+
+// ---------- «mis carpetas» va a la PC de la persona, no al espacio del servidor ----------
+test('archivo_*: una ruta de computadora (C:\\…, /Users/…, ~) no se busca en el espacio y manda a usar la PC', async () => {
+  const { HERRAMIENTAS, esRutaDeComputadora } = await import('../src/herramientas.js')
+  for (const r of [String.raw`C:\Users\Ana\Documents\trabajo`, 'c:/x', String.raw`\\servidor\compartida`, '/Users/ana/proyectos', '~/proyectos', '~']) assert.equal(esRutaDeComputadora(r), true, r)
+  for (const r of ['proyectos', '.', 'notas/hoy.txt', '']) assert.equal(esRutaDeComputadora(r), false, r)
+  const listar = HERRAMIENTAS.find((h) => h.nombre === 'archivo_listar')
+  const espacio = tmp()
+  await assert.rejects(listar.ejecutar({ carpeta: String.raw`C:\Users\Ana\Documents\trabajo` }, { espacio }), /pc_listar/)
+  assert.equal(await listar.ejecutar({ carpeta: '.' }, { espacio }), '(vacío)')
+})
+
+test('con la PC conectada, si el triaje elige «archivos» el obrero también recibe las herramientas de la PC', async () => {
+  const { crearOrquestador, DESCRIPCION_GRUPOS } = await import('../src/orquestador.js')
+  const { crearUsuario } = await import('../src/auth.js')
+  const db = abrirBase(':memory:')
+  const id = crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', tope: 2, pc: true })
+  const fila = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(id)
+  const usuario = { ...fila, puede_pc: !!fila.puede_pc, puede_navegador: !!fila.puede_navegador }
+  const ordenes = []
+  let conectada = true
+  const puente = { conectado: () => conectada, enviar: async (_id, orden) => (ordenes.push(orden), { salida: 'labcel-ia/\nvigia-pc/' }) }
+  const llamadas = []
+  const RUTA = String.raw`C:\Users\Brayan\Documents\trabajo`
+  const obrero = proveedorFalso('obrero', async (p) => {
+    llamadas.push(p)
+    if (p.system.startsWith('Clasifica')) return { texto: JSON.stringify({ ruta: 'herramientas', grupos: ['archivos'], skills: [] }) }
+    if (!p.mensajes.some((m) => m.rol === 'tool')) return { llamadas: [{ id: 'l1', nombre: 'pc_listar', args: { ruta: RUTA } }] }
+    return { texto: '```json\n' + JSON.stringify({ ruta: RUTA }) + '\n```\nTienes 2 carpetas: labcel-ia y vigia-pc.' }
+  })
+  const orq = crearOrquestador({
+    db, cabeza: proveedorFalso('cabeza', async () => ({ texto: '{}' })), obrero, obtenerSkills: () => new Map(), carpetasSkills: [],
+    navegador: null, puente, espacioDe: () => tmp(), whatsapp: null, conectores: null, config: {},
+  })
+  const conv = () => Number(db.prepare('INSERT INTO conversaciones (usuario_id) VALUES (?)').run(id).lastInsertRowid)
+  const r = await orq.preguntar({ usuario, conversacionId: conv(), texto: `y en ${RUTA}?`, pedirAprobacion: async () => true })
+
+  assert.ok(llamadas[0].system.includes(DESCRIPCION_GRUPOS), 'el triaje sabe qué es cada grupo')
+  assert.match(DESCRIPCION_GRUPOS, /pc: la COMPUTADORA/)
+  const nombres = llamadas.find((p) => p.herramientas?.length).herramientas.map((h) => h.nombre)
+  assert.ok(nombres.includes('pc_listar') && nombres.includes('archivo_listar'), nombres.join(','))
+  assert.deepEqual(ordenes, [{ tipo: 'listar', ruta: RUTA }])
+  assert.equal(r.texto, 'Tienes 2 carpetas: labcel-ia y vigia-pc.', 'sin los argumentos pegados en la entrega')
+
+  // Sin la PC conectada no se agregan (el obrero no gasta en herramientas que fallarían).
+  conectada = false
+  llamadas.length = 0
+  await orq.preguntar({ usuario, conversacionId: conv(), texto: 'lista mis archivos', pedirAprobacion: async () => true })
+  const sinPc = llamadas.find((p) => p.herramientas?.length).herramientas.map((h) => h.nombre)
+  assert.equal(sinPc.includes('pc_listar'), false)
+})
+
+test('limpiarEntrega quita argumentos pegados pero no deja vacía una entrega', async () => {
+  const { limpiarEntrega } = await import('../src/orquestador.js')
+  assert.equal(limpiarEntrega('json\n{"carpeta":"proyectos"}\nNo tienes carpetas en "proyectos".'), 'No tienes carpetas en "proyectos".')
+  assert.equal(limpiarEntrega('```json\n{"a":1}\n```\nListo.'), 'Listo.')
+  assert.equal(limpiarEntrega('{"a":1}'), '{"a":1}', 'si solo hay eso, se deja')
+  assert.equal(limpiarEntrega('Total: 3 equipos.'), 'Total: 3 equipos.')
+})
