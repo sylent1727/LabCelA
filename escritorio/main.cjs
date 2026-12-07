@@ -385,19 +385,83 @@ manejar('labcel:listarSesionesClaude', desdeServidor, async () => {
   return listarSesionesClaude(CARPETA_CLAUDE)
 })
 
+const conocimiento = () => import(pathToFileURL(path.join(RAIZ, 'src', 'conocimiento.js')).href)
+// Solo sesiones de Claude Code de esta computadora; nada fuera de esa carpeta.
+const sesionValida = (r) => {
+  const ruta = path.resolve(String(r))
+  return ruta.startsWith(path.resolve(CARPETA_CLAUDE) + path.sep) && ruta.endsWith('.jsonl') && fs.existsSync(ruta) ? ruta : null
+}
+
 manejar('labcel:leerSesionesClaude', desdeServidor, async (rutas) => {
-  const { leerJsonlClaudeCode, listarSesionesClaude } = await import(pathToFileURL(path.join(RAIZ, 'src', 'conocimiento.js')).href)
-  const base = path.resolve(CARPETA_CLAUDE) + path.sep
-  const titulos = new Map(listarSesionesClaude(CARPETA_CLAUDE, 1000).map((s) => [s.ruta, s.inicio]))
+  const { docSesionClaude } = await conocimiento()
   return (Array.isArray(rutas) ? rutas : []).slice(0, 300).flatMap((r) => {
-    const ruta = path.resolve(String(r))
-    // Solo sesiones de Claude Code de esta computadora; nada fuera de esa carpeta.
-    if (!ruta.startsWith(base) || !ruta.endsWith('.jsonl') || !fs.existsSync(ruta)) return []
-    const texto = leerJsonlClaudeCode(ruta)
-    if (!texto.trim()) return []
-    const proyecto = path.basename(path.dirname(ruta))
-    return [{ origen: `claude-code/${path.basename(ruta, '.jsonl')}`, titulo: `${titulos.get(ruta) || 'Sesión'} (${proyecto})`.slice(0, 200), texto }]
+    const ruta = sesionValida(r)
+    if (!ruta) return []
+    const doc = docSesionClaude(ruta)
+    return doc.texto.trim() ? [doc] : []
   })
+})
+
+// ---------- sincronizar solo: proyectos de Claude Code → paquetes del servidor ----------
+// Se guarda por servidor (los paquetes de un servidor no existen en otro), en la carpeta de la app.
+const ARCHIVO_SINCRO = () => path.join(app.getPath('userData'), 'sincronizar-claude.json')
+const leerSincro = () => {
+  try {
+    return JSON.parse(fs.readFileSync(ARCHIVO_SINCRO(), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+const sincroDe = () => ({ reglas: {}, hechas: {}, ultima: null, resultado: '', ...(leerSincro()[origenPermitido] || {}) })
+const guardarSincro = (s) => {
+  const todo = leerSincro()
+  todo[origenPermitido] = s
+  fs.mkdirSync(path.dirname(ARCHIVO_SINCRO()), { recursive: true })
+  fs.writeFileSync(ARCHIVO_SINCRO(), JSON.stringify(todo))
+}
+
+manejar('labcel:sincroClaude', desdeServidor, async () => {
+  const { proyectosClaude } = await conocimiento()
+  const s = sincroDe()
+  return { proyectos: proyectosClaude(CARPETA_CLAUDE), reglas: s.reglas, ultima: s.ultima, resultado: s.resultado }
+})
+
+manejar('labcel:guardarSincroClaude', desdeServidor, async (reglas) => {
+  const s = sincroDe()
+  const limpias = {}
+  for (const [proyecto, paquete] of Object.entries(reglas || {})) {
+    const id = Number(paquete)
+    if (!Number.isInteger(id) || id <= 0) continue
+    if (!/^[^/\\]+$/.test(proyecto) || proyecto.startsWith('.') || !fs.existsSync(path.join(CARPETA_CLAUDE, proyecto))) continue
+    limpias[proyecto] = id
+  }
+  s.reglas = limpias
+  guardarSincro(s)
+  return limpias
+})
+
+// Las siguientes sesiones por subir, ya leídas y con las llaves tapadas.
+manejar('labcel:pendientesClaude', desdeServidor, async () => {
+  const { sesionesPendientes, docSesionClaude } = await conocimiento()
+  const s = sincroDe()
+  return sesionesPendientes(CARPETA_CLAUDE, s.reglas, s.hechas).map((p) => {
+    const doc = docSesionClaude(p.ruta)
+    return { clave: `${p.paquete}|${p.ruta}|${p.mtime}`, paquete: p.paquete, doc: doc.texto.trim() ? doc : null }
+  })
+})
+
+// La página avisa qué subió bien (y el resumen para mostrar la próxima vez).
+manejar('labcel:marcarSincroClaude', desdeServidor, async ({ claves = [], resultado = '' } = {}) => {
+  const s = sincroDe()
+  for (const c of Array.isArray(claves) ? claves : []) {
+    const m = /^(\d+)\|(.+)\|(\d+)$/.exec(String(c))
+    if (!m || !sesionValida(m[2])) continue
+    s.hechas[`${m[1]}|${path.resolve(m[2])}`] = Number(m[3])
+  }
+  s.ultima = new Date().toISOString()
+  s.resultado = String(resultado).slice(0, 300)
+  guardarSincro(s)
+  return true
 })
 
 manejar('labcel:conectarPC', desdeServidor, async ({ servidor, llave, confirmar }) => {

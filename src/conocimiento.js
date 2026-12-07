@@ -90,14 +90,42 @@ export function crearPaquete(db, nombre, descripcion = '') {
   return Number(db.prepare('INSERT INTO paquetes (nombre, descripcion) VALUES (?, ?)').run(nombre, descripcion).lastInsertRowid)
 }
 
+// Llaves, tokens y contraseñas que aparezcan en un chat o documento se tapan antes de guardarlos:
+// el conocimiento lo leen otras personas (y sus asistentes).
+const OCULTO = '[dato oculto]'
+const SECRETOS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /\bsk-[A-Za-z0-9_-]{20,}/g, // OpenAI, OpenRouter (sk-or-v1-…), Anthropic (sk-ant-…), DeepSeek
+  /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{35}/g,
+  /\bxox[abpr]-[A-Za-z0-9-]{10,}/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
+  /\bpc_[\w-]{20,}/g, // llaves de «Mi PC»
+]
+// «clave: …», «token=…», «Authorization: Bearer …», «X-API-Key: …», «contraseña es …»
+const CON_NOMBRE =
+  /((?:api[_ -]?key|x-api-key|apikey|access[_ -]?token|token|secret|password|passwd|pwd|contraseña|clave|llave|authorization)["']?\s*(?:[:=]|es|is)\s*["']?(?:Bearer\s+)?)([^\s"'`,;]{8,})/gi
+// Cualquier palabra larga (32+) de letras y números mezclados que no sea un identificador normal (UUID).
+const LARGO = /\b(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function taparSecretos(texto) {
+  let t = String(texto || '')
+  for (const rx of SECRETOS) t = t.replace(rx, OCULTO)
+  // Solo si el valor parece llave (lleva números o símbolos): «la clave es importante» se queda igual.
+  t = t.replace(CON_NOMBRE, (todo, antes, valor) => (/^\[dato/.test(valor) || !/[\d_\-+/=.!@#$%&*]/.test(valor) ? todo : antes + OCULTO))
+  return t.replace(LARGO, (m) => (UUID.test(m) ? m : OCULTO))
+}
+
 export function agregarDocumento(db, paqueteId, { origen, titulo, texto }) {
   // Reimportar el mismo origen reemplaza el anterior (no se duplica).
   db.prepare('DELETE FROM documentos WHERE paquete_id = ? AND origen = ?').run(paqueteId, origen)
   const docId = Number(
-    db.prepare('INSERT INTO documentos (paquete_id, origen, titulo) VALUES (?, ?, ?)').run(paqueteId, origen, titulo).lastInsertRowid,
+    db.prepare('INSERT INTO documentos (paquete_id, origen, titulo) VALUES (?, ?, ?)').run(paqueteId, origen, (titulo = taparSecretos(titulo))).lastInsertRowid,
   )
   const ins = db.prepare('INSERT INTO trozos (documento_id, paquete_id, texto) VALUES (?, ?, ?)')
-  const trozos = trocear(texto)
+  const trozos = trocear(taparSecretos(texto))
   for (const t of trozos) ins.run(docId, paqueteId, `[${titulo}] ${t}`)
   return { documentoId: docId, trozos: trozos.length }
 }
@@ -230,6 +258,58 @@ export function listarSesionesClaude(base = path.join(os.homedir(), '.claude', '
   return r
 }
 
+// Una sesión lista para importar: { origen, titulo, texto } (texto vacío si no tenía nada que valga).
+export function docSesionClaude(ruta) {
+  const proyecto = path.basename(path.dirname(ruta))
+  return {
+    origen: `claude-code/${path.basename(ruta, '.jsonl')}`,
+    titulo: `${primerMensaje(ruta) || 'Sesión'} (${proyecto})`.slice(0, 200),
+    texto: taparSecretos(leerJsonlClaudeCode(ruta)),
+  }
+}
+
+// ---------- Sincronizar solo (Claude Code → paquetes) ----------
+// reglas: { <carpeta de proyecto>: <id de paquete> }   ·   hechas: { "<paquete>|<ruta>": mtimeMs ya subido }
+
+// Proyectos de Claude Code de esta computadora, el más reciente primero.
+export function proyectosClaude(base = path.join(os.homedir(), '.claude', 'projects')) {
+  if (!fs.existsSync(base)) return []
+  const lista = []
+  for (const proyecto of fs.readdirSync(base)) {
+    const dir = path.join(base, proyecto)
+    if (!fs.statSync(dir).isDirectory()) continue
+    let sesiones = 0
+    let ultima = 0
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      sesiones++
+      ultima = Math.max(ultima, fs.statSync(path.join(dir, f)).mtimeMs)
+    }
+    if (sesiones) lista.push({ proyecto, sesiones, fecha: new Date(ultima).toISOString() })
+  }
+  return lista.sort((a, b) => b.fecha.localeCompare(a.fecha))
+}
+
+// Qué sesiones toca subir: las de proyectos con paquete que son nuevas o cambiaron desde la última vez
+// y llevan un rato sin moverse (una sesión abierta se sube cuando se deja de usar, no a cada mensaje).
+export function sesionesPendientes(base, reglas = {}, hechas = {}, { quietoMs = 10 * 60e3, ahora = Date.now(), max = 20 } = {}) {
+  const lista = []
+  for (const [proyecto, paquete] of Object.entries(reglas)) {
+    if (!paquete || proyecto.includes('/') || proyecto.includes('\\') || proyecto.startsWith('.')) continue
+    const dir = path.join(base, proyecto)
+    if (!fs.existsSync(dir)) continue
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      const ruta = path.join(dir, f)
+      const mtime = Math.floor(fs.statSync(ruta).mtimeMs)
+      if (ahora - mtime < quietoMs) continue
+      if ((hechas[`${paquete}|${ruta}`] || 0) >= mtime) continue
+      lista.push({ ruta, proyecto, paquete: Number(paquete), mtime })
+    }
+  }
+  return lista.sort((a, b) => a.mtime - b.mtime).slice(0, max)
+}
+
 function primerMensaje(ruta) {
   try {
     const fd = fs.openSync(ruta, 'r')
@@ -243,7 +323,7 @@ function primerMensaje(ruta) {
         const c = e.message?.content
         const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join(' ') : ''
         const limpio = t.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-        if (limpio) return limpio.slice(0, 160)
+        if (limpio) return taparSecretos(limpio).slice(0, 160)
       } catch {}
     }
   } catch {}

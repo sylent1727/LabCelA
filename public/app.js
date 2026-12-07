@@ -2,6 +2,7 @@
 // En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
 import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
+import { sincronizarClaude, CADA_MS } from './sincro.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 const $ = (s, el = document) => el.querySelector(s)
@@ -115,6 +116,24 @@ async function arrancar() {
   $('#vista-app').hidden = false
   await cargarConversaciones()
   mostrarResumenWa() // no bloquea: aparece cuando esté listo
+  iniciarSincro()
+}
+
+// Sincronizar solo (Claude Code de esta computadora → paquetes). Solo en la app de escritorio y para admin/dev;
+// sin proyectos elegidos no hace nada. Revisa al entrar (a los 20 s) y cada 15 minutos mientras la app esté abierta.
+let sincroReloj = null
+let sincronizando = null
+function sincronizarAhora() {
+  if (!escritorio?.pendientesClaude || !esAdminRol(yo?.usuario?.rol)) return Promise.resolve(null)
+  sincronizando ||= sincronizarClaude({ escritorio, api })
+    .catch((e) => ({ resultado: `Error: ${e.message}` }))
+    .finally(() => (sincronizando = null))
+  return sincronizando
+}
+function iniciarSincro() {
+  if (sincroReloj || !escritorio?.pendientesClaude || !esAdminRol(yo?.usuario?.rol)) return
+  setTimeout(sincronizarAhora, 20e3)
+  sincroReloj = setInterval(sincronizarAhora, CADA_MS)
 }
 
 // ---------- pestañas ----------
@@ -874,6 +893,14 @@ async function adminConocimiento(c) {
       <div class="fila"><input id="filtro-ses" placeholder="Filtrar por proyecto o texto"><button id="cargar-ses">Ver sesiones</button></div>
       <div id="sesiones" class="lista-alta"></div>
       <button id="importar-ses" class="primario" hidden>Importar sesiones seleccionadas</button>
+      ${
+        escritorio?.sincroClaude
+          ? `<h4>Sincronizar solo (Claude Code de esta computadora)</h4>
+      <p class="tenue">Elige qué proyectos se suben solos y a qué paquete. Mientras la app esté abierta, cada 15 minutos sube las sesiones nuevas o que cambiaron (las que llevan 10 minutos sin moverse). Las llaves, tokens y contraseñas que aparezcan se tapan antes de subir.</p>
+      <div id="sincro" class="lista-alta"><p class="tenue">Cargando proyectos…</p></div>
+      <div class="fila"><button id="guardar-sincro" class="primario">Guardar</button><button id="ya-sincro">Sincronizar ahora</button><span id="estado-sincro" class="tenue"></span></div>`
+          : ''
+      }
 
       <h4>O pega texto</h4>
       <input id="titulo-txt" placeholder="Título" style="width:100%;margin-bottom:.4rem">
@@ -983,6 +1010,41 @@ async function adminConocimiento(c) {
     else importar({ rutas }).then(() => setTimeout(() => abrirAdmin('conocimiento'), 1200))
   })
   $('#importar-txt', c).addEventListener('click', () => importar({ titulo: $('#titulo-txt', c).value, texto: $('#texto-txt', c).value }))
+
+  // --- Claude Code: sincronizar solo ---
+  if (escritorio?.sincroClaude) {
+    // «C--Users-ana-Documents-tienda» → «Documents-tienda» (la carpeta del proyecto, sin la parte de la cuenta).
+    const nombreProyecto = (p) => p.replace(/^[A-Za-z]--Users-[^-]+-/, '').replace(/^-(Users|home)-[^-]+-/, '') || p
+    const estado = (s) => ($('#estado-sincro', c).textContent = s)
+    const pintarSincro = async () => {
+      const s = await escritorio.sincroClaude()
+      $('#sincro', c).innerHTML = s.proyectos.length
+        ? `<table><thead><tr><th>Proyecto</th><th>Sesiones</th><th>Última</th><th>Se sube a</th></tr></thead><tbody>${s.proyectos
+            .map(
+              (p) => `<tr><td title="${esc(p.proyecto)}">${esc(nombreProyecto(p.proyecto))}</td><td>${p.sesiones}</td><td>${esc(p.fecha.slice(0, 10))}</td>
+              <td><select data-proyecto="${esc(p.proyecto)}"><option value="">— no se sube —</option>${paquetes.map((q) => `<option value="${q.id}" ${s.reglas[p.proyecto] === q.id ? 'selected' : ''}>${esc(q.nombre)}</option>`).join('')}</select></td></tr>`,
+            )
+            .join('')}</tbody></table>`
+        : '<p class="tenue">No hay sesiones de Claude Code en esta computadora.</p>'
+      estado(s.ultima ? `Última revisión: ${s.resultado || new Date(s.ultima).toLocaleString('es-MX')}` : 'Todavía no se ha sincronizado.')
+    }
+    pintarSincro().catch((e) => ($('#sincro', c).innerHTML = `<p class="error">${esc(e.message)}</p>`))
+    $('#guardar-sincro', c).addEventListener('click', async () => {
+      const reglas = Object.fromEntries($$('#sincro select', c).filter((s) => s.value).map((s) => [s.dataset.proyecto, Number(s.value)]))
+      if (Object.keys(reglas).length && !paquetes.length) return alert('Primero crea un paquete.')
+      await escritorio.guardarSincroClaude(reglas)
+      estado(Object.keys(reglas).length ? `Guardado: ${Object.keys(reglas).length} proyecto(s). Subiendo…` : 'Guardado: no se sube ningún proyecto.')
+      if (Object.keys(reglas).length) {
+        const r = await sincronizarAhora()
+        if (r) estado(r.resultado)
+      }
+    })
+    $('#ya-sincro', c).addEventListener('click', async () => {
+      estado('Subiendo…')
+      const r = await sincronizarAhora()
+      if (r) estado(r.resultado)
+    })
+  }
 
   // --- archivos: uno por uno, con su estado ---
   $('#archivos-paq', c).addEventListener('change', async (e) => {

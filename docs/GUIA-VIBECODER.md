@@ -61,6 +61,8 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 | Permisos de micrófono/cámara en la app | `escritorio/main.cjs` (`configurarPermisos`), Mac: `build/entitlements.mac.plist` y `extendInfo` en `package.json` |
 | Navegador de la IA | `src/navegador.js` |
 | Conocimiento (chats de Claude, documentos, búsqueda) | `src/conocimiento.js` |
+| Qué datos se tapan al importar (llaves, contraseñas) | `src/conocimiento.js` (busca `SECRETOS` y `taparSecretos`) |
+| Sincronizar solo las sesiones de Claude Code (cada cuánto, cuánto esperar) | `public/sincro.js` (`CADA_MS`), `src/conocimiento.js` (`sesionesPendientes`, `quietoMs`), pantalla en `public/app.js` (busca «sincronizar solo») |
 | Skills | `src/skills.js` |
 | Modelos, llaves, precios | `src/ajustes.js`, `src/proveedores.js`, `src/llm.js` |
 | Respaldos / actualizaciones | `src/respaldos.js`, `src/actualizaciones.js` |

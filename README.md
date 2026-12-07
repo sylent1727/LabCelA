@@ -63,6 +63,14 @@ Administración → **Conocimiento**:
 5. También puedes pegar texto (reglas, precios, decisiones).
 6. Administración → **Usuarios**: dale el paquete a cada persona.
 
+### Sincronizar solo (Claude Code)
+
+En la **app de escritorio** de la computadora donde usas Claude Code: Administración → Conocimiento → **Sincronizar solo**. Elige qué proyectos se suben y a qué paquete, y **Guardar**. Desde ahí, mientras la app esté abierta, cada 15 minutos sube las sesiones nuevas o que cambiaron (espera a que una sesión lleve 10 minutos sin moverse, para no subirla a cada mensaje). Los proyectos que dejes en «no se sube» nunca salen de tu computadora.
+
+Los chats de **claude.ai** no se pueden sincronizar solos: Claude no deja que otras apps lean tu cuenta. Esos siguen con el .zip (cuando vuelves a importar, los chats que ya estaban se actualizan).
+
+**Llaves y contraseñas se tapan** en todo lo que se importa (sesiones, chats, archivos de texto, texto pegado): llaves de OpenRouter/Claude/GitHub, `X-API-Key: …`, `contraseña es …`, tokens largos. Quedan como `[dato oculto]`.
+
 Al importar se quita el ruido (recordatorios del sistema, «thinking», llamadas a herramientas). Reimportar un chat lo actualiza, no lo duplica. Cuando alguien pregunta, el asistente lee **solo los fragmentos que aplican** de los paquetes que tiene, no los chats completos: por eso cuesta poco.
 
 ## Archivos y fotos
