@@ -67,6 +67,8 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 #dictar.grabando { background: var(--mal); color: #fff; border-color: var(--mal); font-size: .9rem; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 calc(var(--nivel, 0) * 6px) rgba(180, 35, 24, .35); }
 .msj .leer { float: right; margin: -.2rem -.3rem 0 .4rem; opacity: .55; font-size: .95rem; }
 .msj .leer:hover { opacity: 1; }
+.msj.escribiendo > :last-child::after { content: '▍'; margin-left: .1rem; color: var(--acento); animation: cursor 1s steps(2) infinite; }
+@keyframes cursor { to { opacity: 0; } }
 .msj .otra-vez { display: block; margin-top: .5rem; font-size: .85rem; }
 .columna { display: grid; gap: .2rem; }
 .columna textarea { width: 100%; }

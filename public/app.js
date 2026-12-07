@@ -301,9 +301,21 @@ $('#form-chat').addEventListener('submit', async (e) => {
   pintarAdjuntos()
   const fondo = aFondo
   ponerAFondo(false)
-  const respuesta = await enviarPregunta(texto, listos, { fondo })
-  if (respuesta && leerSiempre()) vozAlta.hablar(respuesta)
+  await preguntarYLeer(texto, listos, { fondo })
 })
+
+// Si «leer en voz alta» está prendido, empieza a leer en cuanto la primera frase está completa.
+async function preguntarYLeer(texto, listos, opciones = {}) {
+  if (!leerSiempre()) return enviarPregunta(texto, listos, opciones)
+  const lectura = vozAlta.enVivo()
+  const respuesta = await enviarPregunta(texto, listos, {
+    ...opciones,
+    alParcial: (t) => (t === null ? lectura.reiniciar() : lectura.agregar(t)),
+  })
+  if (respuesta) lectura.terminar(respuesta)
+  else lectura.cancelar()
+  return respuesta
+}
 
 // «A fondo» (solo con modo ahorro): la siguiente pregunta va a Claude con respuesta completa. Se apaga al enviar.
 let aFondo = false
@@ -325,7 +337,8 @@ $('#a-fondo').addEventListener('click', () => {
 // voz = true: la persona habló por el micrófono (la respuesta viene corta, para leerse en voz alta).
 // fondo = true: sin modo ahorro para esta pregunta (decide Claude).
 // sinGuardadas = true: no contestar con una respuesta guardada (la persona dijo «no es lo que buscaba»).
-async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, sinGuardadas = false } = {}) {
+// alParcial(textoHastaAhora | null): la respuesta mientras se escribe (null = se borró y empieza de nuevo).
+async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, sinGuardadas = false, alParcial = () => {} } = {}) {
   if (ocupado) return ''
   if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
@@ -361,22 +374,60 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
         const bloque = buf.slice(0, i)
         buf = buf.slice(i + 2)
         const dato = bloque.split('\n').find((l) => l.startsWith('data: '))
-        if (dato)
-          manejarEvento(JSON.parse(dato.slice(6)), linea, (t, ev, msj) => {
-            respuesta = t
-            if (ev.guardada) botonOtraVez(msj, texto)
-          })
+        if (!dato) continue
+        const ev = JSON.parse(dato.slice(6))
+        if (ev.tipo === 'parcial') {
+          borrador.poner(ev)
+          alParcial(ev.reiniciar ? null : borrador.texto)
+          continue
+        }
+        if (ev.tipo === 'respuesta') borrador.quitar()
+        manejarEvento(ev, linea, (t, ev2, msj) => {
+          respuesta = t
+          if (ev2.guardada) botonOtraVez(msj, texto)
+        })
       }
     }
   } catch (err) {
     linea(`Error: ${err.message}`, 'error')
   } finally {
+    borrador.quitar()
     ocupado = false
     $('#enviar').disabled = subiendoAdjuntos()
     refrescarYo()
     cargarConversaciones()
   }
   return respuesta
+}
+
+// Respuesta mientras se escribe: una burbuja que se va llenando y se cambia por la respuesta final al terminar.
+const borrador = {
+  div: null,
+  texto: '',
+  pendiente: false,
+  poner(ev) {
+    if (ev.reiniciar) return this.quitar()
+    if (!this.div) {
+      this.div = document.createElement('div')
+      this.div.className = 'msj assistant escribiendo'
+      $('#mensajes').append(this.div)
+    }
+    this.texto += ev.texto
+    // Se repinta a lo más cada 60 ms (no en cada trozo).
+    if (this.pendiente) return
+    this.pendiente = true
+    setTimeout(() => {
+      this.pendiente = false
+      if (!this.div) return
+      this.div.innerHTML = md(this.texto)
+      this.div.scrollIntoView({ block: 'end' })
+    }, 60)
+  },
+  quitar() {
+    this.div?.remove()
+    this.div = null
+    this.texto = ''
+  },
 }
 
 // Bajo una respuesta guardada: si no era eso, se vuelve a preguntar a la IA.
@@ -387,8 +438,7 @@ function botonOtraVez(msj, texto) {
   b.textContent = '🤖 No es lo que buscaba: preguntar a la IA'
   b.addEventListener('click', async () => {
     b.remove()
-    const respuesta = await enviarPregunta(texto, [], { sinGuardadas: true })
-    if (respuesta && leerSiempre()) vozAlta.hablar(respuesta)
+    await preguntarYLeer(texto, [], { sinGuardadas: true })
   })
   msj.append(b)
 }
@@ -616,14 +666,25 @@ async function conversar() {
         }
       }
       estadoConv('Pensando…', 'pensando')
-      const respuesta = await enviarPregunta(texto, listos, { voz: true })
-      if (signal.aborted) break
-      if (respuesta && vozAlta.disponible) {
+      // Empieza a hablar en cuanto la primera frase está completa, sin esperar la respuesta entera.
+      const hablando = () => {
         estadoConv('Hablando…', 'hablando')
         $('#conv-saltar').hidden = false
-        await vozAlta.hablar(respuesta)
-        $('#conv-saltar').hidden = true
       }
+      const lectura = vozAlta.enVivo({ alEmpezar: hablando })
+      const respuesta = await enviarPregunta(texto, listos, {
+        voz: true,
+        alParcial: (t) => (t === null ? lectura.reiniciar() : lectura.agregar(t)),
+      })
+      if (signal.aborted) {
+        lectura.cancelar()
+        break
+      }
+      if (respuesta && vozAlta.disponible) {
+        hablando()
+        await lectura.terminar(respuesta)
+      } else lectura.cancelar()
+      $('#conv-saltar').hidden = true
     }
   } finally {
     if (conversando === control) terminarConversacion()

@@ -50,6 +50,7 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 | Cómo piensa el asistente (instrucciones de la cabeza y los obreros) | `src/orquestador.js` (busca `systemCabeza` y `SYSTEM_OBRERO`) |
 | Respuestas guardadas (qué tan parecida debe ser la pregunta, palabras que se ignoran) | `src/respuestas.js` (`UMBRAL_DIRECTA`, `RELLENO`); pantalla en `public/app.js` (busca `adminRespuestas`) |
 | Modo ahorro (qué tan cortas las respuestas, cuánto historial, saludos sin IA) | `src/orquestador.js` (busca `AHORRO`, `NOTA_BREVE` y `respuestaTrivial`) |
+| La respuesta mientras se escribe (cada cuánto se repinta, el cursor que parpadea) | `public/app.js` (busca `borrador`), `public/estilo.css` (`.escribiendo`); del lado del servidor `src/vivo.js` y los eventos `parcial` en `src/orquestador.js` |
 | Lo que el asistente puede **hacer** (herramientas) | `src/herramientas.js` |
 | Las direcciones de la API (lo que llaman las pantallas) | `src/servidor.js` (cada `ruta('GET', '/api/...')`) |
 | La base de datos (tablas) | `src/db.js` |

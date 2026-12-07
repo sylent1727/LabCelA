@@ -258,6 +258,89 @@ export function crearVozAlta() {
       turno++
       s?.cancel()
     },
+    // En vivo: va diciendo cada frase en cuanto está completa, mientras la respuesta se sigue escribiendo.
+    //   const l = vozAlta.enVivo({ alEmpezar })
+    //   l.agregar(textoHastaAhora)   (varias veces)   ·   l.reiniciar() si la respuesta se borra
+    //   await l.terminar(textoFinal)  → dice lo que falte y termina cuando acaba de hablar (o si se le calla)
+    enVivo({ alEmpezar = () => {} } = {}) {
+      if (!s) return { agregar() {}, reiniciar() {}, terminar: () => Promise.resolve(), cancelar() {} }
+      s.cancel()
+      const mio = ++turno
+      let gen = 0
+      let cola = []
+      let hablando = false
+      let dicho = ''
+      let empezo = false
+      let cerrado = false
+      let alAcabar = null
+      const vigente = () => mio === turno
+      const acabar = () => {
+        const f = alAcabar
+        alAcabar = null
+        f?.()
+      }
+      const siguiente = (g) => {
+        if (g !== gen) return // de una lectura que ya se borró
+        if (!vigente()) {
+          hablando = false
+          return acabar()
+        }
+        const frase = cola.shift()
+        if (!frase) {
+          hablando = false
+          if (cerrado) acabar()
+          return
+        }
+        hablando = true
+        if (!empezo) {
+          empezo = true
+          alEmpezar()
+        }
+        const u = new SpeechSynthesisUtterance(frase)
+        u.lang = voz?.lang || 'es-MX'
+        if (voz) u.voice = voz
+        u.rate = 1.05
+        u.onend = u.onerror = () => siguiente(g)
+        s.speak(u)
+      }
+      const encolar = (frases) => {
+        if (!frases.length || !vigente()) return
+        cola.push(...frases)
+        if (!hablando) siguiente(gen)
+      }
+      return {
+        agregar(md) {
+          if (!vigente()) return
+          const plano = textoParaLeer(md)
+          if (!plano.startsWith(dicho)) return // cambió lo de antes: se arregla al terminar
+          // Hasta el último fin de frase que ya tiene algo después (la frase está completa).
+          const nuevo = /^[\s\S]*[.!?;:](?=\s)/.exec(plano.slice(dicho.length))?.[0]
+          if (!nuevo) return
+          dicho += nuevo
+          encolar(partirFrases(nuevo))
+        },
+        reiniciar() {
+          gen++
+          cola = []
+          hablando = false
+          dicho = ''
+          s.cancel()
+        },
+        terminar(md) {
+          if (!vigente()) return Promise.resolve()
+          const plano = textoParaLeer(md)
+          // Lo que falta por decir; si la respuesta final no empieza con lo ya dicho, se lee completa.
+          encolar(partirFrases(plano.startsWith(dicho) ? plano.slice(dicho.length) : plano))
+          cerrado = true
+          if (!hablando) return Promise.resolve()
+          return new Promise((ok) => (alAcabar = ok))
+        },
+        cancelar() {
+          if (vigente()) turno++
+          s.cancel()
+        },
+      }
+    },
   }
 }
 

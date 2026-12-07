@@ -16,6 +16,7 @@ import { indiceSkills, skillsDe, textoSkill } from './skills.js'
 import { herramientasPara, recortar, GRUPOS } from './herramientas.js'
 import { costoUsd } from './llm.js'
 import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
+import { campoEnVivo } from './vivo.js'
 
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
@@ -212,7 +213,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   }
 
   // ---------- obrero con herramientas ----------
-  async function correrObrero({ usuario, conversacionId, tarea, emitir, pedirAprobacion, etiqueta, maxPasos = MAX_PASOS_OBRERO }) {
+  // alTexto (opcional): la entrega final se va mostrando mientras se escribe. Si en un paso el obrero decide usar
+  // herramientas, lo que alcanzó a escribir se borra (alTexto(null)).
+  async function correrObrero({ usuario, conversacionId, tarea, emitir, pedirAprobacion, etiqueta, maxPasos = MAX_PASOS_OBRERO, alTexto }) {
     const disponibles = skillsDe(db, usuario, obtenerSkills())
     const textosSkills = (tarea.skills || [])
       .map((n) => disponibles.find((s) => s.nombre === n))
@@ -229,9 +232,10 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let gasto = 0
 
     for (let paso = 0; paso < maxPasos; paso++) {
-      const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000 })
+      const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000, alTexto })
       gasto += anotar(usuario, conversacionId, 'obrero', r)
       if (!r.llamadas.length) return { texto: recortar(r.texto, MAX_ENTREGA_OBRERO), gasto }
+      if (alTexto && r.texto) alTexto(null)
       mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: r.llamadas, bloques: r.bloques })
       // Las llamadas de una misma vuelta se ejecutan en orden (el navegador es uno solo).
       for (const c of r.llamadas) {
@@ -256,7 +260,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
     // Se acabaron los pasos: pide la entrega con lo que haya.
     mensajes.push({ rol: 'user', texto: 'Se acabaron tus pasos. Entrega ya lo que tengas y di qué faltó.' })
-    const r = await obrero.chat({ system, mensajes, maxTokens: 1500 })
+    const r = await obrero.chat({ system, mensajes, maxTokens: 1500, alTexto })
     gasto += anotar(usuario, conversacionId, 'obrero', r)
     return { texto: recortar(r.texto, MAX_ENTREGA_OBRERO), gasto }
   }
@@ -341,6 +345,19 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let final = ''
 
     // 1) Triaje barato (con «A fondo» se va directo a la cabeza)
+    // En vivo: lo que el modelo va escribiendo para la persona sale en eventos «parcial»; reiniciar = borrar lo que
+    // alcanzó a salir (el modelo cambió de plan, falló y contesta otro, o decidió usar herramientas).
+    let enVivo = false
+    const vivo = (delta) => {
+      if (delta === null) {
+        if (enVivo) emitir({ tipo: 'parcial', reiniciar: true })
+        enVivo = false
+      } else if (delta) {
+        enVivo = true
+        emitir({ tipo: 'parcial', texto: delta })
+      }
+    }
+
     let ruta = { ruta: 'cabeza', grupos: [], skills: [] }
     let respuestaTriaje = ''
     if (modoActual() !== 'siempre_cabeza' && !fondo) {
@@ -351,6 +368,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           mensajes: [{ rol: 'user', texto: entrada }],
           maxTokens: ahorro ? 900 : 200,
           esquemaJson: true,
+          // En ahorro el triaje contesta lo simple: su "respuesta" se va mostrando mientras llega.
+          ...(ahorro ? { alTexto: campoEnVivo('respuesta', vivo) } : {}),
         })
         gasto += anotar(usuario, conv.id, 'triaje', t)
         const j = leerJson(t.texto)
@@ -368,6 +387,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       }
     }
     emitir({ tipo: 'ruta', ruta: ruta.ruta })
+    if (!(ruta.ruta === 'directa' && respuestaTriaje)) vivo(null)
 
     if (ruta.ruta === 'directa' && respuestaTriaje) {
       final = respuestaTriaje
@@ -377,6 +397,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         system: SYSTEM_OBRERO.replace('Haces UNA tarea con tus herramientas y entregas el resultado.', 'Contesta a la persona con el CONTEXTO dado; si no está ahí, dilo.'),
         mensajes: [{ rol: 'user', texto: entrada }],
         maxTokens: ahorro ? 900 : 1500,
+        alTexto: vivo,
       })
       gasto += anotar(usuario, conv.id, 'obrero', r)
       final = r.texto
@@ -395,13 +416,20 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         pedirAprobacion,
         etiqueta: 1,
         maxPasos: ahorro ? AHORRO.maxPasos : MAX_PASOS_OBRERO,
+        alTexto: vivo,
       })
       gasto += r.gasto
       final = r.texto
     } else {
       // 2) Cabeza: plan o respuesta
       emitir({ tipo: 'estado', texto: 'La cabeza está decidiendo…' })
-      const plan = await cabeza.chat({ system: systemCabeza(listaSkills), mensajes: [{ rol: 'user', texto: entrada }], esquemaJson: ESQUEMA_PLAN, maxTokens: 16000 })
+      const plan = await cabeza.chat({
+        system: systemCabeza(listaSkills),
+        mensajes: [{ rol: 'user', texto: entrada }],
+        esquemaJson: ESQUEMA_PLAN,
+        maxTokens: 16000,
+        alTexto: campoEnVivo('respuesta', vivo),
+      })
       gasto += anotar(usuario, conv.id, 'cabeza', plan)
       if (plan.respaldo) emitir({ tipo: 'estado', texto: `Decidió DeepSeek en lugar de Claude: ${plan.respaldo}` })
       let p
@@ -414,6 +442,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       if (!tareas.length) {
         final = p.respuesta
       } else {
+        vivo(null) // la nota del plan se ve en el avance; la respuesta llega cuando terminen las tareas
         emitir({ tipo: 'plan', nota: p.respuesta || '', tareas: tareas.map((t, i) => ({ n: i + 1, objetivo: t.objetivo, grupos: t.grupos })) })
         const resultados = await Promise.all(
           tareas.map((t, i) => correrObrero({ usuario, conversacionId: conv.id, tarea: t, emitir, pedirAprobacion, etiqueta: i + 1 })),
@@ -436,6 +465,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
             ],
             esquemaJson: ESQUEMA_PLAN,
             maxTokens: 16000,
+            alTexto: campoEnVivo('respuesta', vivo),
           })
           gasto += anotar(usuario, conv.id, 'cabeza', revision)
           try {

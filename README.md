@@ -87,9 +87,9 @@ Botones junto a la caja del chat:
 | Botón | Qué hace |
 |---|---|
 | 🎤 **Dictar** | Clic, hablas, clic otra vez: lo que dijiste se escribe en la caja. Lo puedes corregir antes de **Enviar**. |
-| 🗣️ **Conversación** | Hablas y, cuando haces una pausa, lo manda solo; la respuesta aparece escrita **y** se lee en voz alta, y vuelve a escucharte. **Saltar** la calla; **Terminar** cierra. Las respuestas vienen cortas para oírse bien. |
+| 🗣️ **Conversación** | Hablas y, cuando haces una pausa, lo manda solo; la respuesta aparece escrita **y** se lee en voz alta (empieza a hablar con la primera frase, sin esperar a que termine de escribirse), y vuelve a escucharte. **Saltar** la calla; **Terminar** cierra. Las respuestas vienen cortas para oírse bien. |
 | 📷 **Cámara** | Vista previa. **Tomar foto** la adjunta. Con la cámara abierta en conversación, cada vez que hablas se manda una foto de ese momento y el lector se fija en lo que preguntaste («¿qué daño tiene este equipo?»). |
-| 🔇/🔊 | Leer en voz alta todas las respuestas (también al escribir). Cada respuesta tiene su 🔊 para oírla. |
+| 🔇/🔊 | Leer en voz alta todas las respuestas (también al escribir; empieza en cuanto sale la primera frase). Cada respuesta tiene su 🔊 para oírla. |
 
 - La voz se pasa a texto por OpenRouter (Whisper turbo, misma llave): ≈ **0.0002 USD por minuto** hablado. Se cambia en Modo dev → Modelos («Voz»). El audio no se guarda; queda solo el texto en la plática.
 - Leer en voz alta usa la voz de cada computadora (Windows / Mac): **gratis**. Si suena en inglés, instala una voz en español (Windows: Configuración → Hora e idioma → Voz; Mac: Accesibilidad → Contenido hablado).
@@ -149,6 +149,7 @@ Persona ──► Triaje (DeepSeek, JSON corto)
 - Lo que ve la cabeza va con tope: resumen de la plática + últimos 6 mensajes + fragmentos relevantes (≤ 5,000 caracteres) + índice de skills. Una prueba automática comprueba que con 60 mensajes largos y un documento enorme sigue siendo < 16,000 caracteres (~4 k tokens).
 - Prompts cortos y cacheados; resultados de herramientas recortados; el navegador se le describe en texto, no en capturas.
 - Tope diario en USD por persona (Administración → Usuarios) y tope mensual de Claude (Modo dev).
+- **La respuesta se ve mientras se escribe** (palabra por palabra, como en ChatGPT): no cuesta más, es la misma respuesta que llega en pedacitos. Si la IA empieza a escribir y luego decide usar una herramienta (buscar, abrir un archivo), ese borrador se borra y aparece la respuesta final.
 
 Costo aproximado: ruta directa ≈ 0.001 USD; ruta con Claude ≈ 0.001 (Haiku) a 0.03 USD (Opus), más lo de los obreros. El gasto real está en Modo dev y en Administración → Consumo.
 

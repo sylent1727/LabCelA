@@ -8,16 +8,24 @@ export function proveedorPrueba(papel) {
   return {
     nombre: 'prueba',
     modelo: 'prueba',
-    async chat({ system, mensajes, esquemaJson }) {
+    async chat({ system, mensajes, esquemaJson, alTexto }) {
       const ultimo = [...mensajes].reverse().find((m) => m.rol === 'user')?.texto || ''
       const uso = { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
       if (system.startsWith('Clasifica')) return { texto: '{"ruta":"directa","grupos":[],"skills":[]}', llamadas: [], uso, modelo: 'prueba', fin: 'end_turn' }
       const contexto = /Fragmentos relevantes del conocimiento compartido:\n([\s\S]*?)(\n\nFECHA:|\n\nPETICIÓN|$)/.exec(ultimo)?.[1] || ''
-      const texto =
-        `[Modo prueba: no se gastó nada] Recibí tu mensaje (${papel}).\n\n` +
+      const cuerpo =
+        `[Modo prueba: no se gastó nada] Recibí tu mensaje (${papel}). Así se ve la respuesta mientras se escribe: va saliendo poco a poco, como cuando contesta el modelo de verdad.\n\n` +
         (contexto ? `Fragmentos que encontré en el conocimiento:\n${contexto.slice(0, 600)}` : 'No encontré fragmentos relacionados en el conocimiento que tienes asignado.')
+      const texto = esquemaJson ? JSON.stringify({ respuesta: cuerpo, tareas: [], revisar: false }) : cuerpo
+      // En vivo: trozos chicos con una pausa corta, para ver cómo se va escribiendo.
+      if (alTexto) {
+        for (const t of texto.match(/[\s\S]{1,6}/g)) {
+          alTexto(t)
+          await new Promise((ok) => setTimeout(ok, 25))
+        }
+      }
       return {
-        texto: esquemaJson ? JSON.stringify({ respuesta: texto, tareas: [], revisar: false }) : texto,
+        texto,
         llamadas: [],
         uso,
         modelo: 'prueba',
@@ -94,6 +102,8 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz }) {
         return await armar().cabeza.chat(p)
       } catch (e) {
         // Claude falló: contesta DeepSeek para no dejar a la persona sin respuesta.
+        // Si ya iba escribiendo en vivo, se borra lo que alcanzó a salir (alTexto(null) = empezar de nuevo).
+        p.alTexto?.(null)
         const r = await armar().obrero.chat(p)
         return { ...r, respaldo: `Claude no respondió (${e.message.slice(0, 120)})` }
       }

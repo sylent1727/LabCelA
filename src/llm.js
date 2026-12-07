@@ -1,5 +1,6 @@
 // Proveedores de modelo con UNA interfaz común:
-//   chat({ system, mensajes, herramientas, maxTokens, esquemaJson }) ->
+//   chat({ system, mensajes, herramientas, maxTokens, esquemaJson, alTexto }) ->
+//   (alTexto(delta): opcional; si viene, el texto llega en partes mientras el modelo escribe; el resultado final es igual)
 //     { texto, llamadas: [{id, nombre, args}], uso: {entrada, salida, cache_lectura, cache_escritura}, modelo, fin }
 // Mensajes neutrales: {rol:'user'|'assistant', texto, llamadas?} y {rol:'tool', id, texto, error?}
 // Un mensaje de usuario puede llevar `partes`: [{tipo:'imagen', media:'image/png', datos:<base64>}, {tipo:'pdf', nombre, datos}]
@@ -45,7 +46,7 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
   return {
     nombre: 'claude',
     modelo,
-    async chat({ system, mensajes, herramientas = [], maxTokens = 16000, esquemaJson }) {
+    async chat({ system, mensajes, herramientas = [], maxTokens = 16000, esquemaJson, alTexto }) {
       const peticion = {
         model: modelo,
         max_tokens: maxTokens,
@@ -59,7 +60,14 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
       }
       let r
       try {
-        if (fallbacks) {
+        if (alTexto) {
+          // En vivo: el SDK junta los eventos y devuelve el mensaje completo al final.
+          const flujo = fallbacks
+            ? cliente.beta.messages.stream({ ...peticion, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+            : cliente.messages.stream(peticion)
+          flujo.on('text', (delta) => alTexto(delta))
+          r = await flujo.finalMessage()
+        } else if (fallbacks) {
           r = await cliente.beta.messages.create({ ...peticion, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
         } else {
           r = await cliente.messages.create(peticion)
@@ -119,7 +127,7 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
   return {
     nombre,
     modelo,
-    async chat({ system, mensajes, herramientas = [], maxTokens = 4000, esquemaJson }) {
+    async chat({ system, mensajes, herramientas = [], maxTokens = 4000, esquemaJson, alTexto }) {
       if (!apiKey) throw new Error(`Falta la llave de ${nombre} (Modo dev → Llaves).`)
       // Si piden un esquema (p. ej. cuando DeepSeek hace de cabeza), se describe en el system: el modo JSON no valida esquemas.
       const sys = esquemaJson && typeof esquemaJson === 'object' ? `${system}\n\nResponde SOLO con un objeto JSON válido que cumpla este esquema:\n${JSON.stringify(esquemaJson)}` : system
@@ -129,6 +137,10 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
       }
       if (esquemaJson) cuerpo.response_format = { type: 'json_object' }
       if (nombre === 'openrouter') cuerpo.usage = { include: true } // OpenRouter devuelve el costo real de la llamada
+      if (alTexto) {
+        cuerpo.stream = true
+        cuerpo.stream_options = { include_usage: true } // el último trozo trae el uso (y en OpenRouter, el costo)
+      }
       const ctrl = AbortSignal.timeout(timeoutMs)
       const res = await fetch(`${base.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST',
@@ -141,7 +153,7 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
         signal: ctrl,
       })
       if (!res.ok) throw new Error(`${nombre} respondió ${res.status}: ${(await res.text()).slice(0, 300)}`)
-      const j = await res.json()
+      const j = alTexto ? await juntarFlujo(res.body, alTexto, nombre) : await res.json()
       const msg = j.choices?.[0]?.message || {}
       const llamadas = (msg.tool_calls || []).map((c) => ({ id: c.id, nombre: c.function?.name, args: parsearArgs(c.function?.arguments) }))
       const u = j.usage || {}
@@ -182,6 +194,62 @@ export function transcriptorOpenRouter({ modelo = 'openai/whisper-large-v3-turbo
   }
 }
 
+// Lee una respuesta en vivo (SSE, formato OpenAI) y la convierte en la misma forma que la respuesta normal:
+// { model, choices: [{ message: { content, tool_calls }, finish_reason }], usage }. Cada trozo de texto va a alTexto.
+export async function juntarFlujo(cuerpo, alTexto, nombre = 'modelo') {
+  const dec = new TextDecoder()
+  let resto = ''
+  let contenido = ''
+  let modelo
+  let fin
+  let uso
+  const llamadas = [] // por índice: { id, type, function: { name, arguments } }
+  const procesar = (linea) => {
+    if (!linea.startsWith('data:')) return // comentarios («: OPENROUTER PROCESSING») y líneas vacías
+    const dato = linea.slice(5).trim()
+    if (!dato || dato === '[DONE]') return
+    let j
+    try {
+      j = JSON.parse(dato)
+    } catch {
+      return
+    }
+    if (j.error) throw new Error(`${nombre} falló a media respuesta: ${String(j.error.message || JSON.stringify(j.error)).slice(0, 300)}`)
+    modelo = j.model || modelo
+    if (j.usage) uso = j.usage
+    const c = j.choices?.[0]
+    if (!c) return
+    if (c.finish_reason) fin = c.finish_reason
+    const d = c.delta || {}
+    if (d.content) {
+      contenido += d.content
+      alTexto(d.content)
+    }
+    for (const t of d.tool_calls || []) {
+      const i = t.index ?? llamadas.length
+      const actual = (llamadas[i] ||= { id: '', type: 'function', function: { name: '', arguments: '' } })
+      if (t.id) actual.id = t.id
+      if (t.function?.name) actual.function.name += t.function.name
+      if (t.function?.arguments) actual.function.arguments += t.function.arguments
+    }
+  }
+  for await (const trozo of cuerpo) {
+    resto += dec.decode(trozo, { stream: true })
+    let i
+    while ((i = resto.indexOf('\n')) >= 0) {
+      procesar(resto.slice(0, i).replace(/\r$/, ''))
+      resto = resto.slice(i + 1)
+    }
+  }
+  if (resto.trim()) procesar(resto.trim())
+  const tool_calls = llamadas.filter(Boolean)
+  return {
+    model: modelo,
+    choices: [{ message: { content: contenido, ...(tool_calls.length ? { tool_calls } : {}) }, finish_reason: fin || 'stop' }],
+    usage: uso,
+  }
+}
+
 function parsearArgs(s) {
   if (s && typeof s === 'object') return s
   try {
@@ -202,6 +270,8 @@ export function proveedorFalso(nombre, guion) {
     async chat(peticion) {
       llamadas.push(peticion)
       const r = (await guion(peticion, llamadas.length)) || {}
+      // En vivo: manda el texto en trozos de ~8 caracteres, como un modelo de verdad.
+      if (peticion.alTexto && r.texto) for (const t of r.texto.match(/[\s\S]{1,8}/g)) peticion.alTexto(t)
       const tokens = Math.ceil((peticion.system.length + JSON.stringify(peticion.mensajes).length) / 4)
       return {
         texto: r.texto || '',
