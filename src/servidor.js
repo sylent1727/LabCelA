@@ -20,6 +20,8 @@ const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
+  db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE resultado = 'pendiente'").run()
+  db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
   const carpetaSkillsPropias = config.carpetasSkills[0]
   const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
@@ -96,6 +98,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       modo_prueba: ajustes.general().modo_prueba,
       ahorro: ajustes.general().ahorro !== false,
       respuestas_guardadas: !!ajustes.general().respuestas_guardadas,
+      solo_consulta: ajustes.general().solo_consulta !== false,
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       version: VERSION,
@@ -140,15 +143,29 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     req.on('close', () => (abierto = false))
     const emitir = (ev) => abierto && res.write(`data: ${JSON.stringify(ev)}\n\n`)
     const latido = setInterval(() => abierto && res.write(': latido\n\n'), 15000)
-    const pedirAprobacion = (descripcion) =>
+    const pedirAprobacion = (descripcion, meta = {}) =>
       new Promise((resolve) => {
         const id = crypto.randomUUID()
+        const vence = new Date(Date.now() + 5 * 60000).toISOString().replace('T', ' ').slice(0, 19)
+        const detalle = String(meta.detalle || descripcion).slice(0, 2000)
+        const autorizacionId = Number(db.prepare(
+          `INSERT INTO autorizaciones (solicitante_id, conversacion_id, obrero, detalle, vence)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(u.id, Number(p.id), String(meta.obrero || 'obrero'), detalle, vence).lastInsertRowid)
+        // Prepara avisos en la bandeja local. No abre WhatsApp ni llama a enviar().
+        const aviso = `Solicitud de autorización en LabCelA\nSolicita: ${u.nombre}\n${detalle}\nVence: ${vence}`.slice(0, 1200)
+        for (const destino of db.prepare("SELECT id, chat_autorizaciones FROM puestos WHERE whatsapp = 1 AND trim(chat_autorizaciones) <> ''").all()) {
+          db.prepare('INSERT OR IGNORE INTO avisos_autorizacion (autorizacion_id, puesto_id, chat, texto) VALUES (?, ?, ?, ?)')
+            .run(autorizacionId, destino.id, destino.chat_autorizaciones, aviso)
+        }
         const timer = setTimeout(() => {
           aprobaciones.delete(id)
+          db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(autorizacionId)
+          db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE autorizacion_id = ? AND estado = 'preparado'").run(autorizacionId)
           resolve(false)
         }, 5 * 60000)
-        aprobaciones.set(id, { usuarioId: u.id, resolver: resolve, timer, descripcion })
-        emitir({ tipo: 'aprobacion', id, descripcion })
+        aprobaciones.set(id, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion })
+        emitir({ tipo: 'aprobacion', id, descripcion, puedeAutorizar: !!u.puede_autorizar })
       })
     try {
       await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, sinGuardadas: !!cuerpo.sin_guardadas, emitir, pedirAprobacion })
@@ -197,12 +214,29 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
     const a = aprobaciones.get(p.id)
-    if (!a || a.usuarioId !== u.id) throw error(404, 'Aprobación no encontrada o vencida')
+    if (!a || (a.usuarioId !== u.id && !u.puede_autorizar)) throw error(404, 'Aprobación no encontrada, vencida o sin permiso para autorizar')
     clearTimeout(a.timer)
     aprobaciones.delete(p.id)
+    const actualizada = db.prepare("UPDATE autorizaciones SET resultado = ?, contestada = datetime('now'), autorizador_id = ? WHERE id = ? AND resultado = 'pendiente' AND vence > datetime('now')").run(cuerpo.si ? 'aprobó' : 'rechazó', u.id, a.id).changes
+    if (!actualizada) {
+      db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(a.id)
+      a.resolver(false)
+      throw error(404, 'La autorización venció')
+    }
     registrar(db, u.id, cuerpo.si ? 'aprobo' : 'rechazo', a.descripcion)
+    db.prepare("UPDATE avisos_autorizacion SET estado = ? WHERE autorizacion_id = ? AND estado = 'preparado'").run(cuerpo.si ? 'autorizada' : 'rechazada', a.id)
     a.resolver(!!cuerpo.si)
     json(res, 200, { ok: true })
+  })
+  ruta('GET', '/api/aprobaciones', async (req, res, { u }) => {
+    const ids = [...aprobaciones.values()].filter((a) => u.puede_autorizar || a.usuarioId === u.id).map((a) => a.id)
+    if (!ids.length) return json(res, 200, [])
+    const signos = ids.map(() => '?').join(',')
+    json(res, 200, db.prepare(
+      `SELECT a.id, a.solicitante_id, a.conversacion_id, a.obrero, a.detalle, a.solicitada, a.vence, u.nombre AS solicitante
+       FROM autorizaciones a JOIN usuarios u ON u.id = a.solicitante_id
+       WHERE a.id IN (${signos}) AND a.resultado = 'pendiente' ORDER BY a.solicitada`
+    ).all(...ids))
   })
 
   // ---------- navegador: control manual de la persona (iniciar sesión, ver qué hace la IA) ----------
@@ -262,18 +296,29 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       pc_conectada: puente.conectado(f.id),
     })))
   }, { admin: true })
+  ruta('GET', '/api/admin/autorizaciones', async (req, res) => {
+    json(res, 200, db.prepare(
+      `SELECT a.id, s.nombre AS solicitante, a.conversacion_id, a.obrero, a.detalle, a.solicitada, a.contestada, a.vence, a.resultado,
+              u.nombre AS autorizador,
+              (SELECT group_concat(p.nombre || ' → ' || v.chat || ' [' || v.estado || ']: ' || v.texto, char(10))
+               FROM avisos_autorizacion v JOIN puestos p ON p.id = v.puesto_id WHERE v.autorizacion_id = a.id) AS aviso_whatsapp
+       FROM autorizaciones a JOIN usuarios s ON s.id = a.solicitante_id
+       LEFT JOIN usuarios u ON u.id = a.autorizador_id
+       ORDER BY a.id DESC LIMIT 500`
+    ).all())
+  }, { admin: true })
   ruta('POST', '/api/admin/usuarios', async (req, res, { u, cuerpo }) => {
     if (cuerpo.rol === 'dev' && u.rol !== 'dev') throw error(403, 'Solo el desarrollador crea otro dev')
-    const id = crearUsuario(db, cuerpo)
+    const id = crearUsuario(db, { ...cuerpo, puedeAutorizar: !!cuerpo.puede_autorizar })
     json(res, 200, { id })
   }, { admin: true })
   ruta('PATCH', '/api/admin/usuarios/:id', async (req, res, { u, cuerpo, p }) => {
-    const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', nombre: 'nombre' }
+    const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', autorizar: 'puede_autorizar', nombre: 'nombre' }
     for (const [k, col] of Object.entries(campos)) {
       if (cuerpo[k] === undefined) continue
       let v = cuerpo[k]
       if (k === 'rol' && !['admin', 'miembro', ...(u.rol === 'dev' ? ['dev'] : [])].includes(v)) throw error(400, 'rol inválido')
-      if (k === 'pc' || k === 'navegador') v = v ? 1 : 0
+      if (k === 'pc' || k === 'navegador' || k === 'autorizar') v = v ? 1 : 0
       if (k === 'tope') v = Number(v)
       db.prepare(`UPDATE usuarios SET ${col} = ? WHERE id = ?`).run(v, p.id)
     }
@@ -589,9 +634,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (nombre.length < 2 || nombre.length > 60) throw error(400, 'El nombre del puesto debe tener 2-60 caracteres')
     const descripcion = String(cuerpo.descripcion || '').slice(0, 300)
     const wa = cuerpo.whatsapp === false ? 0 : 1
+    const chatAutorizaciones = String(cuerpo.chat_autorizaciones || '').trim().slice(0, 160)
     let id = Number(cuerpo.id) || null
-    if (id) db.prepare('UPDATE puestos SET nombre = ?, descripcion = ?, whatsapp = ? WHERE id = ?').run(nombre, descripcion, wa, id)
-    else id = Number(db.prepare('INSERT INTO puestos (nombre, descripcion, whatsapp) VALUES (?, ?, ?)').run(nombre, descripcion, wa).lastInsertRowid)
+    if (id) db.prepare('UPDATE puestos SET nombre = ?, descripcion = ?, whatsapp = ?, chat_autorizaciones = ? WHERE id = ?').run(nombre, descripcion, wa, chatAutorizaciones, id)
+    else id = Number(db.prepare('INSERT INTO puestos (nombre, descripcion, whatsapp, chat_autorizaciones) VALUES (?, ?, ?, ?)').run(nombre, descripcion, wa, chatAutorizaciones).lastInsertRowid)
     registrar(db, u.id, 'puesto_guardado', nombre)
     json(res, 200, { id })
   }, { admin: true })

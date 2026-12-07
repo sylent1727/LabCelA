@@ -52,6 +52,12 @@ test('cuentas: login, contraseña mala, sesión y llave de PC', () => {
   assert.throws(() => crearUsuario(db, { usuario: 'x', nombre: 'x', clave: 'corta' }))
 })
 
+test('permisos: puede autorizar se guarda por persona', () => {
+  const { db } = base()
+  const id = crearUsuario(db, { usuario: 'autorizador', nombre: 'Autorizador', clave: 'clave-autorizador', puedeAutorizar: true })
+  assert.equal(db.prepare('SELECT puede_autorizar FROM usuarios WHERE id = ?').get(id).puede_autorizar, 1)
+})
+
 test('conocimiento: importa Claude Code sin ruido y respeta permisos', () => {
   const { db, admin, vic } = base()
   const dir = tmp()
@@ -93,7 +99,7 @@ test('skills: formato de Claude, índice compacto y skill nueva basada en texto'
   assert.throws(() => guardarSkill(dir, { nombre: 'Mal Nombre', descripcion: '', cuerpo: '' }))
 })
 
-function orquestadorDe(ctx, { triaje, cabeza, obrero }) {
+function orquestadorDe(ctx, { triaje, cabeza, obrero, config = {} }) {
   const dir = tmp()
   const obreroF = proveedorFalso('obrero', async (p, n) => {
     if (p.system.startsWith('Clasifica')) return { texto: JSON.stringify(triaje) }
@@ -109,7 +115,7 @@ function orquestadorDe(ctx, { triaje, cabeza, obrero }) {
     navegador: null,
     puente: crearPuente(),
     espacioDe: () => dir,
-    config: {},
+    config,
   })
   return { orq, cabezaF, obreroF, dir }
 }
@@ -135,7 +141,7 @@ test('orquestador: la cabeza reparte, el obrero usa herramientas y la cabeza no 
       return { texto: 'Listo: guardé nota.txt.' }
     },
   })
-  const r = await orq.preguntar({ usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'guarda una nota' })
+  const r = await orq.preguntar({ usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'guarda una nota', pedirAprobacion: async () => true })
   assert.equal(fs.readFileSync(path.join(dir, 'nota.txt'), 'utf8'), 'hola')
   assert.match(r.texto, /guardé nota.txt/)
   assert.equal(cabezaF.llamadas.length, 1, 'una sola llamada a la cabeza (revisar=false)')
@@ -164,6 +170,28 @@ test('orquestador: acción peligrosa pide el sí; si dicen que no, no se hace', 
   assert.equal(pedidas.length, 1)
   assert.match(pedidas[0], /Remove-Item/)
   assert.match(r.texto, /NO aprobó/)
+})
+
+test('modo solo consulta bloquea cambios aunque el obrero los pida', async () => {
+  const ctx = base()
+  let pidioAprobacion = false
+  const { orq, dir } = orquestadorDe(ctx, {
+    triaje: { ruta: 'herramientas', grupos: ['archivos'], skills: [] },
+    config: { solo_consulta: true },
+    obrero: (p) => {
+      const resultado = p.mensajes.find((m) => m.rol === 'tool')
+      if (!resultado) return { llamadas: [{ id: 'x', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'no debe guardarse' } }] }
+      return { texto: resultado.texto }
+    },
+  })
+  await orq.preguntar({
+    usuario: ctx.vic,
+    conversacionId: nuevaConv(ctx.db, ctx.vic),
+    texto: 'guarda una nota',
+    pedirAprobacion: async () => (pidioAprobacion = true),
+  })
+  assert.equal(fs.existsSync(path.join(dir, 'nota.txt')), false)
+  assert.equal(pidioAprobacion, false, 'solo consulta bloquea antes de pedir autorización')
 })
 
 test('orquestador: tope diario frena sin llamar a ningún modelo', async () => {

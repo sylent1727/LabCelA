@@ -8,6 +8,7 @@ import path from 'node:path'
 import { buscar } from './conocimiento.js'
 import { tipoDe } from './archivos.js'
 import { leerChatImagenes } from './whatsapp.js'
+import { listarTickets, leerTicket } from './tickets.js'
 
 export const MAX_RESULTADO = 4000
 
@@ -18,7 +19,7 @@ export function recortar(texto, max = MAX_RESULTADO) {
   return `${t.slice(0, cabeza)}\n…[recortado ${t.length - max} caracteres]…\n${t.slice(-(max - cabeza))}`
 }
 
-const RX_PELIGRO = /\b(enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign)\b/i
+const RX_PELIGRO = /\b(enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign|guardar|save|actualizar|update|crear|create|instalar|install|configurar|configure)\b/i
 const RX_COMANDO_SEGURO = /^\s*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[^;&|><`$]*$/i
 
 function dentroDe(base, ruta) {
@@ -79,14 +80,33 @@ export const HERRAMIENTAS = [
   {
     nombre: 'archivo_escribir',
     grupo: 'archivos',
+    construye: true,
+    detalleAutorizacion: ({ ruta }) => `archivo: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo en tu espacio de trabajo.',
     parametros: obj({ ruta: s('ruta relativa'), contenido: s('texto completo') }),
+    peligro: async ({ ruta }) => `Crear o cambiar el archivo ${ruta}`,
     ejecutar: async ({ ruta, contenido }, ctx) => {
       const archivo = dentroDe(ctx.espacio, ruta)
       fs.mkdirSync(path.dirname(archivo), { recursive: true })
       fs.writeFileSync(archivo, contenido)
       return `Guardado ${ruta} (${contenido.length} caracteres).`
     },
+  },
+
+  // ---------- tickets locales: lectura dentro de la carpeta configurada ----------
+  {
+    nombre: 'tickets_listar',
+    grupo: 'tickets',
+    descripcion: 'Lista tickets de la carpeta compartida de tickets del servidor. Solo lectura; ruta relativa opcional.',
+    parametros: obj({ carpeta: s('subcarpeta relativa, opcional; usa . para la raíz') }, []),
+    ejecutar: async ({ carpeta }, ctx) => listarTickets(ctx.carpetaTickets, carpeta || '.').join('\n') || '(no hay tickets en esa carpeta)',
+  },
+  {
+    nombre: 'ticket_leer',
+    grupo: 'tickets',
+    descripcion: 'Lee un ticket de la carpeta compartida del servidor. Solo lectura.',
+    parametros: obj({ ruta: s('ruta relativa del ticket, obtenida con tickets_listar') }),
+    ejecutar: async ({ ruta }, ctx) => recortar(await leerTicket(ctx.carpetaTickets, ruta, ctx.lector, ctx.usuario), 8000),
   },
 
   // ---------- navegador ----------
@@ -107,6 +127,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_clic',
     grupo: 'navegador',
+    construye: async ({ ref }, ctx) => RX_PELIGRO.test(await ctx.navegador.nombreDe(ctx.usuario, ref)),
     descripcion: 'Da clic en un elemento por su referencia [eN] de la última foto.',
     parametros: obj({ ref: s('p. ej. e12') }),
     peligro: async ({ ref }, ctx) => {
@@ -118,6 +139,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_escribir',
     grupo: 'navegador',
+    construye: ({ enter }) => !!enter,
     descripcion: 'Escribe texto en un campo [eN]. enter=true presiona Enter al final. Nunca escribas contraseñas.',
     parametros: obj({ ref: s('p. ej. e3'), texto: s('lo que se escribe'), enter: { type: 'boolean' } }),
     peligro: async ({ enter }) => (enter ? 'Escribir y presionar Enter en el navegador (puede enviar un formulario)' : null),
@@ -126,6 +148,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_tecla',
     grupo: 'navegador',
+    construye: ({ tecla }) => /enter/i.test(tecla),
     descripcion: 'Presiona una tecla (Enter, Tab, Escape, PageDown…).',
     parametros: obj({ tecla: s('nombre de la tecla') }),
     peligro: async ({ tecla }) => (/enter/i.test(tecla) ? 'Presionar Enter en el navegador (puede enviar un formulario)' : null),
@@ -136,6 +159,8 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_comando',
     grupo: 'pc',
+    construye: ({ comando }) => !RX_COMANDO_SEGURO.test(comando),
+    detalleAutorizacion: ({ comando }) => `comando: ${comando}`,
     descripcion: 'Ejecuta un comando en la PC de la persona (PowerShell en Windows, bash en Mac/Linux). Devuelve salida.',
     parametros: obj({ comando: s('comando completo') }),
     peligro: async ({ comando }) => (RX_COMANDO_SEGURO.test(comando) ? null : `Ejecutar en tu PC: ${comando}`),
@@ -158,6 +183,8 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_escribir',
     grupo: 'pc',
+    construye: true,
+    detalleAutorizacion: ({ ruta }) => `archivo PC: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo de texto en la PC de la persona.',
     parametros: obj({ ruta: s('ruta absoluta'), contenido: s('texto completo') }),
     peligro: async ({ ruta }) => `Escribir el archivo ${ruta} en tu PC`,
@@ -202,6 +229,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
+    detalleAutorizacion: ({ puesto, chat }) => `destinatario WhatsApp: ${puesto} / ${chat}`,
     descripcion: 'Envía un mensaje por el WhatsApp del puesto a un chat. Siempre pide el sí de la persona antes.',
     parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat'), texto: s('mensaje completo') }),
     peligro: async ({ chat, texto }) => `Enviar por WhatsApp a «${chat}»:\n${String(texto).slice(0, 500)}`,
@@ -215,6 +243,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'api_consultar',
     grupo: 'apis',
+    construye: ({ metodo }, ctx) => ctx.conectores.esEscritura(metodo),
     descripcion: 'Consulta una app de la empresa por su API (ver la documentación de cada app en tus instrucciones). GET para leer; otros métodos solo si la app lo permite (piden el sí).',
     parametros: obj(
       {
@@ -245,7 +274,7 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'navegador', 'pc', 'whatsapp', 'apis']
+export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis']
 
 // extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar }
 export function herramientasPara(usuario, grupos, extras = {}) {
@@ -254,5 +283,6 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!usuario.puede_pc) permitidos.delete('pc')
   if (!extras.whatsapp) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
+  if (!extras.tickets) permitidos.delete('tickets')
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

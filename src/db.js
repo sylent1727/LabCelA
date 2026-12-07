@@ -22,6 +22,19 @@ CREATE TABLE IF NOT EXISTS usuarios (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS autorizaciones (
+  id INTEGER PRIMARY KEY,
+  solicitante_id INTEGER NOT NULL REFERENCES usuarios(id),
+  conversacion_id INTEGER NOT NULL REFERENCES conversaciones(id) ON DELETE CASCADE,
+  obrero TEXT NOT NULL,
+  detalle TEXT NOT NULL,
+  solicitada TEXT NOT NULL DEFAULT (datetime('now')),
+  contestada TEXT,
+  vence TEXT NOT NULL,
+  resultado TEXT NOT NULL DEFAULT 'pendiente', -- pendiente | aprobó | rechazó | venció
+  autorizador_id INTEGER REFERENCES usuarios(id)
+);
+
 CREATE TABLE IF NOT EXISTS sesiones (
   token_hash TEXT PRIMARY KEY,
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -110,7 +123,18 @@ CREATE TABLE IF NOT EXISTS puestos (
   id INTEGER PRIMARY KEY,
   nombre TEXT UNIQUE NOT NULL,
   descripcion TEXT NOT NULL DEFAULT '',
-  whatsapp INTEGER NOT NULL DEFAULT 1          -- 1 = este puesto usa WhatsApp
+  whatsapp INTEGER NOT NULL DEFAULT 1,         -- 1 = este puesto usa WhatsApp
+  chat_autorizaciones TEXT NOT NULL DEFAULT ''  -- destino del aviso preparado; nunca se envía automáticamente
+);
+CREATE TABLE IF NOT EXISTS avisos_autorizacion (
+  id INTEGER PRIMARY KEY,
+  autorizacion_id INTEGER NOT NULL REFERENCES autorizaciones(id) ON DELETE CASCADE,
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  chat TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'preparado',
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(autorizacion_id, puesto_id)
 );
 CREATE TABLE IF NOT EXISTS puesto_miembros (
   puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
@@ -214,7 +238,8 @@ CREATE TABLE IF NOT EXISTS bitacora (
 // Columnas nuevas en tablas que YA existen en las bases del equipo: «CREATE TABLE IF NOT EXISTS» no las agrega.
 // Para agregar una, pon aquí [tabla, columna, definición con DEFAULT]. Nunca borres ni cambies las de arriba.
 export const COLUMNAS_NUEVAS = [
-  // ['usuarios', 'telefono', "TEXT NOT NULL DEFAULT ''"],
+  ['usuarios', 'puede_autorizar', 'INTEGER NOT NULL DEFAULT 0'],
+  ['puestos', 'chat_autorizaciones', "TEXT NOT NULL DEFAULT ''"],
 ]
 
 export function abrirBase(ruta) {

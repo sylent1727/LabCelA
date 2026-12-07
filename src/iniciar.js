@@ -67,6 +67,8 @@ export function armar(config, sobrescribir = {}) {
       obtenerAhorro: () => (sobrescribir.cabeza ? !!config.ahorro : ajustes.general().ahorro !== false),
       // Respuestas guardadas: apagadas salvo que el dev las prenda (o config.guardadas con modelos falsos).
       obtenerGuardadas: () => (sobrescribir.cabeza ? !!config.guardadas : !!ajustes.general().respuestas_guardadas),
+      obtenerSoloConsulta: () => (sobrescribir.cabeza ? config.solo_consulta !== false : ajustes.general().solo_consulta !== false),
+      obtenerCarpetaTickets: () => ajustes.general().carpeta_tickets,
     },
   })
   // Código de un solo uso para crear la primera cuenta (dev). La app de escritorio lo pasa sola.

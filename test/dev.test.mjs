@@ -25,6 +25,12 @@ test('ajustes: la llave se guarda cifrada y solo se muestran 4 caracteres', () =
   a.guardarLlave('openrouter', '')
   assert.equal(a.llavesVisibles().openrouter, process.env.OPENROUTER_API_KEY ? a.llavesVisibles().openrouter : null)
   assert.throws(() => a.guardarGeneral({ modo: 'inventado' }))
+  assert.equal(a.general().solo_consulta, true)
+  assert.equal(a.general().codex.comando, 'codex')
+  a.guardarGeneral({ solo_consulta: false, obrero: { proveedor: 'codex' }, codex: { comando: '/opt/codex', modo: 'exec-json' } })
+  assert.equal(a.general().solo_consulta, false)
+  assert.deepEqual(a.general().codex, { comando: '/opt/codex', modo: 'exec-json' })
+  assert.throws(() => a.guardarGeneral({ codex: { modo: 'shell' } }), /modo de Codex inválido/)
 })
 
 test('cabeza: sin llave de Claude, o pasado el tope, o si Claude falla, decide DeepSeek', async () => {

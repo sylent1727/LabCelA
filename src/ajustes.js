@@ -3,6 +3,7 @@
 // Así las llaves son del desarrollador que instala el servidor, no de nadie más, y nunca salen completas por la API.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 export const LLAVES = ['anthropic', 'openrouter', 'deepseek', 'github']
@@ -25,6 +26,9 @@ export const AJUSTES_INICIALES = {
   modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
   // Modo ahorro: respuestas cortas, una sola llamada para lo simple, menos contexto y Claude solo con «A fondo».
   ahorro: true,
+  solo_consulta: true,
+  carpeta_tickets: path.join(os.homedir(), 'tickets-equipo'),
+  codex: { comando: 'codex', modo: 'exec' },
   // Respuestas guardadas (Administración): apagadas por defecto; se prenden en Modo dev.
   respuestas_guardadas: false,
   carpeta_respaldo: '', // carpeta extra para copiar cada respaldo (p. ej. una de OneDrive / Google Drive / disco externo)
@@ -83,22 +87,29 @@ export function crearAjustes(db, carpetaDatos) {
       if (cambios.obrero) nuevo.obrero = { ...actual.obrero, ...cambios.obrero }
       if (cambios.lector) nuevo.lector = { ...actual.lector, ...cambios.lector }
       if (cambios.voz) nuevo.voz = { ...actual.voz, ...cambios.voz }
+      if (cambios.codex) nuevo.codex = { ...actual.codex, ...cambios.codex }
       nuevo.voz.idioma = String(nuevo.voz.idioma || '').trim().toLowerCase()
       if (nuevo.voz.idioma && !/^[a-z]{2}$/.test(nuevo.voz.idioma)) throw new Error('El idioma de la voz va en 2 letras (es, en…) o vacío para detectarlo')
       if (nuevo.voz.proveedor !== 'openrouter') throw new Error('La voz se transcribe por OpenRouter')
       if (!String(nuevo.voz.modelo || '').trim()) throw new Error('Falta el modelo de voz')
-      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'ahorro', 'respuestas_guardadas', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
+      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'ahorro', 'respuestas_guardadas', 'solo_consulta', 'carpeta_respaldo', 'carpeta_tickets', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
       nuevo.carpeta_respaldo = String(nuevo.carpeta_respaldo || '').trim()
       if (nuevo.carpeta_respaldo && (!path.isAbsolute(nuevo.carpeta_respaldo) || !fs.existsSync(nuevo.carpeta_respaldo)))
         throw new Error('La carpeta de respaldo debe ser una ruta completa que ya exista en el servidor')
+      nuevo.carpeta_tickets = String(nuevo.carpeta_tickets || path.join(os.homedir(), 'tickets-equipo')).trim().replace(/^~(?=$|[\\/])/, os.homedir())
+      if (!path.isAbsolute(nuevo.carpeta_tickets)) throw new Error('La carpeta de tickets debe ser una ruta completa en el servidor')
       nuevo.repo_actualizaciones = String(nuevo.repo_actualizaciones || '').trim()
       if (nuevo.repo_actualizaciones && !/^[\w.-]+\/[\w.-]+$/.test(nuevo.repo_actualizaciones)) throw new Error('El repo debe ser usuario/nombre')
       if (!['auto', 'siempre_cabeza', 'sin_claude'].includes(nuevo.modo)) throw new Error('modo inválido')
       if (!['claude', 'openrouter', 'deepseek'].includes(nuevo.cabeza.proveedor)) throw new Error('proveedor de cabeza inválido')
-      if (!['openrouter', 'deepseek', 'claude'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
+      if (!['openrouter', 'deepseek', 'claude', 'codex'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
+      if (!['exec', 'exec-json'].includes(nuevo.codex.modo)) throw new Error('modo de Codex inválido')
+      nuevo.codex.comando = String(nuevo.codex.comando || '').trim()
+      if (!nuevo.codex.comando || /[\r\n\0]/.test(nuevo.codex.comando)) throw new Error('Comando de Codex inválido')
       if (!['openrouter', 'claude'].includes(nuevo.lector.proveedor)) throw new Error('El lector de imágenes debe ser por OpenRouter o Claude directo (DeepSeek no ve imágenes)')
       nuevo.tope_claude_mes_usd = Math.max(0, Number(nuevo.tope_claude_mes_usd) || 0)
       nuevo.modo_prueba = !!nuevo.modo_prueba
+      nuevo.solo_consulta = nuevo.solo_consulta !== false
       nuevo.ahorro = nuevo.ahorro !== false
       nuevo.respuestas_guardadas = !!nuevo.respuestas_guardadas
       escribir('general', JSON.stringify(nuevo))
