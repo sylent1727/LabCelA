@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { HERRAMIENTAS, esRutaDeCodigo } from '../src/herramientas.js'
+import { HERRAMIENTAS, esRutaDeCodigo as esRutaServidor } from '../src/herramientas.js'
 
 test('pc_comando clasifica como peligroso cualquier salto de línea', async () => {
   const comando = HERRAMIENTAS.find((h) => h.nombre === 'pc_comando')
@@ -32,8 +32,16 @@ test('pc_comando pide aprobación ante sintaxis ejecutable o caracteres fuera de
 
 test('los nombres de acciones de mensajería piden aprobación al hacer clic', async () => {
   const clic = HERRAMIENTAS.find((h) => h.nombre === 'navegador_clic')
-  for (const nombre of ['Mandar mensaje', 'Enviar mensaje', 'Send message', 'Message', 'EnviarMensaje', 'DeleteAccount', 'MandarMensaje', 'PÁGÁR', 'ActualizarCuenta']) {
+  for (const nombre of [
+    'Mandar mensaje', 'Enviar mensaje', 'Send message', 'Message', 'EnviarMensaje', 'DeleteAccount', 'MandarMensaje', 'PÁGÁR', 'ActualizarCuenta',
+    'Publicar', 'Confirmar', 'Submit', 'Enviar', 'Aceptar', 'Accept', 'Aprobar', 'Approve', 'OK-enviar',
+    'Pu\u200Bblicar', 'Con\u200Cfirmar', 'Sub\u200Dmit', 'En\u2060viar', 'Publicar\uFEFF',
+    'publіcar', 'Сonfirmar', 'Submіt', 'Enviаr',
+  ]) {
     assert.match(await clic.peligro({ ref: 'e1' }, { navegador: { nombreDe: async () => nombre } }), /Clic en/)
+  }
+  for (const nombre of ['Información', 'Opciones de búsqueda']) {
+    assert.equal(await clic.peligro({ ref: 'e1' }, { navegador: { nombreDe: async () => nombre } }), null)
   }
 })
 
@@ -45,10 +53,10 @@ test('esRutaDeCodigo resuelve rutas relativas, symlinks y remotos GitHub', () =>
   fs.mkdirSync(path.join(base, 'espacio'))
   const relativa = path.relative(process.cwd(), path.join(base, 'espacio', '..', 'repo', 'archivo.txt'))
   assert.equal(path.isAbsolute(relativa), false)
-  assert.equal(esRutaDeCodigo(relativa, { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaServidor(relativa, { raizHarness: path.join(base, 'harness') }), true)
   fs.symlinkSync(repo, path.join(base, 'espacio', 'enlace'))
-  assert.equal(esRutaDeCodigo(path.join(base, 'espacio', 'enlace', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
-  assert.equal(esRutaDeCodigo(path.join(base, 'espacio', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), false)
+  assert.equal(esRutaServidor(path.join(base, 'espacio', 'enlace', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaServidor(path.join(base, 'espacio', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), false)
 })
 
 test('esRutaDeCodigo sigue worktrees y configuraciones include e includeIf', () => {
@@ -63,16 +71,16 @@ test('esRutaDeCodigo sigue worktrees y configuraciones include e includeIf', () 
   fs.writeFileSync(path.join(gitdir, 'commondir'), path.relative(gitdir, comun))
   fs.writeFileSync(path.join(comun, 'config'), '[include]\n\tPATH = config.d/remotos\n')
   fs.writeFileSync(path.join(comun, 'config.d', 'remotos'), '[remote "origin"]\n\turl = git@github.com:equipo/worktree.git\n')
-  assert.equal(esRutaDeCodigo(path.join(repo, 'nuevo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaServidor(path.join(repo, 'nuevo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 
   const repoIf = path.join(base, 'repo-if')
   fs.mkdirSync(path.join(repoIf, '.git'), { recursive: true })
   fs.writeFileSync(path.join(repoIf, '.git', 'config'), `[includeIf "gitdir:${repoIf}/**"]\n\tpath = ../../remoto-if\n`)
   fs.writeFileSync(path.join(base, 'remoto-if'), '[remote "origin"]\n\turl = https://github.com/equipo/include-if.git\n')
-  assert.equal(esRutaDeCodigo(path.join(repoIf, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaServidor(path.join(repoIf, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 })
 
-test('los includes de GitHub aceptan ~ y respetan profundidad máxima de cinco', () => {
+test('los includes de GitHub aceptan ~, permiten diez niveles y bloquean ciclos o límites', () => {
   const require = createRequire(import.meta.url)
   const { esRutaDeCodigo } = require('../agente-pc/agente-pc.js')
   const anterior = process.env.HOME
@@ -110,8 +118,25 @@ test('los includes de GitHub aceptan ~ y respetan profundidad máxima de cinco',
       fs.writeFileSync(config, `[include]\n\tpath = ${incluido}\n`)
     }
     fs.writeFileSync(path.join(base, 'nivel-6'), '[remote "origin"]\n\turl = https://github.com/equipo/profundo.git\n')
-    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), false)
-    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt')), false)
+    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaDeCodigo(path.join(profundo, 'archivo.txt')), true)
+    assert.equal(esRutaServidor(path.join(profundo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+
+    const alLimiteDiez = path.join(base, 'al-limite-diez')
+    fs.mkdirSync(path.join(alLimiteDiez, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(alLimiteDiez, '.git', 'config'), '[include]\n\tpath = ../../capa-1\n')
+    for (let i = 1; i <= 10; i++) fs.writeFileSync(path.join(base, `capa-${i}`), `[include]\n\tpath = capa-${i + 1}\n`)
+    assert.equal(esRutaDeCodigo(path.join(alLimiteDiez, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaServidor(path.join(alLimiteDiez, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+
+    const ciclo = path.join(base, 'ciclo')
+    fs.mkdirSync(path.join(ciclo, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(ciclo, '.git', 'config'), '[include]\n\tpath = ../../ciclo-a\n')
+    fs.writeFileSync(path.join(base, 'ciclo-a'), '[include]\n\tpath = ciclo-b\n')
+    fs.writeFileSync(path.join(base, 'ciclo-b'), '[include]\n\tpath = ciclo-a\n')
+    assert.equal(esRutaDeCodigo(path.join(ciclo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+    assert.equal(esRutaDeCodigo(path.join(ciclo, 'archivo.txt')), true)
+    assert.equal(esRutaServidor(path.join(ciclo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
   } finally {
     if (anterior === undefined) delete process.env.HOME
     else process.env.HOME = anterior
@@ -125,6 +150,11 @@ test('agente de PC bloquea una copia del harness LabCelA sin remoto', () => {
   fs.mkdirSync(path.join(base, 'copia'), { recursive: true })
   fs.writeFileSync(path.join(base, 'copia', 'package.json'), JSON.stringify({ name: 'labcel-ia' }))
   assert.equal(esRutaDeCodigo(path.join(base, 'copia', 'src', 'archivo.js')), true)
+
+  const server = path.join(base, 'copia-servidor')
+  fs.mkdirSync(path.join(server, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(server, 'package.json'), JSON.stringify({ name: 'labcel-ia' }))
+  assert.equal(esRutaServidor(path.join(server, 'src', 'archivo.js'), { raizHarness: path.join(base, 'harness-ausente') }), true)
 
   const repo = path.join(base, 'worktree')
   const comun = path.join(base, 'comun')

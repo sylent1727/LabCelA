@@ -21,12 +21,14 @@ export function recortar(texto, max = MAX_RESULTADO) {
   return `${t.slice(0, cabeza)}\n…[recortado ${t.length - max} caracteres]…\n${t.slice(-(max - cabeza))}`
 }
 
-const RAICES_PELIGRO = ['envi', 'mand', 'send', 'message', 'mensaje', 'borr', 'elimin', 'delet', 'remov', 'pag', 'pay', 'compr', 'buy', 'transfer', 'guard', 'save', 'instal', 'config', 'cre', 'upd', 'actual']
+const RAICES_PELIGRO = ['envi', 'mand', 'send', 'message', 'mensaje', 'borr', 'elimin', 'delet', 'remov', 'pag', 'pay', 'compr', 'buy', 'transfer', 'guard', 'save', 'instal', 'config', 'cre', 'upd', 'actual', 'publi', 'confirm', 'submit', 'acept', 'accept', 'aprob', 'approv', 'ok-enviar']
 function esTextoPeligroso(texto) {
-  const normalizado = String(texto ?? '')
+  const original = String(texto ?? '')
+  const normalizado = original
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  return RAICES_PELIGRO.some((raiz) => normalizado.includes(raiz))
+    .normalize('NFKD').replace(/[\p{Cf}\p{M}]/gu, '').toLowerCase()
+  // Una letra de otro alfabeto puede parecer ASCII (homoglifo); pedir aprobación es seguro.
+  return /[^\x00-\x7f]/.test(normalizado) || RAICES_PELIGRO.some((raiz) => normalizado.includes(raiz))
 }
 // Solo permite nombres y argumentos simples de consulta. Sin comillas, comodines,
 // expansiones ni operadores de PowerShell/shell que puedan ejecutar una segunda expresión.
@@ -71,20 +73,20 @@ function configPermitido(ruta) {
   return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
 }
 
-function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
-  const encontrados = []
-  if (profundidad > 5) return encontrados
+function rutasIncluidas(configPath, activos = new Set(), profundidad = 0) {
+  if (profundidad >= 10) return true
   let real
   try {
     real = fs.realpathSync(configPath)
-    if (!configPermitido(real) || vistos.has(real)) return encontrados
-    vistos.add(real)
+    if (!configPermitido(real)) return false
+    if (activos.has(real)) return true
+    activos.add(real)
   } catch {
-    return encontrados
+    return false
   }
   let contenido
-  try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
-  if (profundidad >= 5) return encontrados
+  try { contenido = fs.readFileSync(real, 'utf8') } catch { activos.delete(real); return false }
+  if (remotoGithub(contenido)) { activos.delete(real); return true }
   let seccion = ''
   for (const linea of contenido.split(/\r?\n/)) {
     const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
@@ -100,9 +102,17 @@ function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
     if (!configPermitido(incluido)) continue
-    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos, profundidad + 1))
+    if (rutasIncluidas(incluido, activos, profundidad + 1)) { activos.delete(real); return true }
   }
-  return encontrados
+  activos.delete(real)
+  return false
+}
+
+function esHarness(actual) {
+  try {
+    const paquete = JSON.parse(fs.readFileSync(path.join(actual, 'package.json'), 'utf8'))
+    return paquete.name === 'labcel-ia' || paquete.labcelHarness === true
+  } catch { return false }
 }
 
 function directoriosGit(raiz) {
@@ -131,12 +141,10 @@ export function esRutaDeCodigo(ruta, ctx = {}) {
 
   let actual = destino
   while (true) {
+    if (esHarness(actual)) return true
     for (const gitdir of directoriosGit(actual)) {
       for (const config of [path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree')]) {
-        for (const candidato of [config, ...rutasIncluidas(config)]) {
-          if (!configPermitido(candidato)) continue
-          try { if (fs.statSync(candidato).isFile() && remotoGithub(fs.readFileSync(candidato, 'utf8'))) return true } catch {}
-        }
+        try { if (configPermitido(config) && fs.statSync(config).isFile() && (remotoGithub(fs.readFileSync(config, 'utf8')) || rutasIncluidas(config))) return true } catch {}
       }
     }
     const padre = path.dirname(actual)

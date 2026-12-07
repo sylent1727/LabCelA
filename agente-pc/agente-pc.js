@@ -65,23 +65,25 @@ function esRutaDeCodigo(ruta) {
   }
   let actual = resuelta
   while (true) {
-    try {
-      const paquete = JSON.parse(fs.readFileSync(path.join(actual, 'package.json'), 'utf8'))
-      if (paquete.name === 'labcel-ia' || paquete.labcelHarness === true) return true
-    } catch {}
+    if (esHarness(actual)) return true
     for (const gitdir of directoriosGit(actual)) {
       for (const config of [path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree')]) {
-        for (const candidato of [config, ...rutasIncluidas(config)]) {
-          try {
-            if (fs.statSync(candidato).isFile() && remotoGithub(fs.readFileSync(candidato, 'utf8'))) return true
-          } catch {}
-        }
+        try {
+          if (configPermitido(config) && fs.statSync(config).isFile() && (remotoGithub(fs.readFileSync(config, 'utf8')) || rutasIncluidas(config))) return true
+        } catch {}
       }
     }
     const padre = path.dirname(actual)
     if (padre === actual) return false
     actual = padre
   }
+}
+
+function esHarness(actual) {
+  try {
+    const paquete = JSON.parse(fs.readFileSync(path.join(actual, 'package.json'), 'utf8'))
+    return paquete.name === 'labcel-ia' || paquete.labcelHarness === true
+  } catch { return false }
 }
 
 const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion|auth)($|[\\/])/i
@@ -94,20 +96,20 @@ function remotoGithub(config) {
   return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
 }
 
-function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
-  const encontrados = []
-  if (profundidad > 5) return encontrados
+function rutasIncluidas(configPath, activos = new Set(), profundidad = 0) {
+  if (profundidad >= 10) return true
   let real
   try {
     real = fs.realpathSync(configPath)
-    if (!configPermitido(real) || vistos.has(real)) return encontrados
-    vistos.add(real)
+    if (!configPermitido(real)) return false
+    if (activos.has(real)) return true
+    activos.add(real)
   } catch {
-    return encontrados
+    return false
   }
   let contenido
-  try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
-  if (profundidad >= 5) return encontrados
+  try { contenido = fs.readFileSync(real, 'utf8') } catch { activos.delete(real); return false }
+  if (remotoGithub(contenido)) { activos.delete(real); return true }
   let seccion = ''
   for (const linea of contenido.split(/\r?\n/)) {
     const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
@@ -123,9 +125,10 @@ function rutasIncluidas(configPath, vistos = new Set(), profundidad = 0) {
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
     if (!configPermitido(incluido)) continue
-    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos, profundidad + 1))
+    if (rutasIncluidas(incluido, activos, profundidad + 1)) { activos.delete(real); return true }
   }
-  return encontrados
+  activos.delete(real)
+  return false
 }
 
 function directoriosGit(raiz) {
