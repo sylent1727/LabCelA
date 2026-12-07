@@ -52,6 +52,15 @@ export function respuestaTrivial(texto, nombre = '') {
   return null
 }
 
+// Fecha y hora del servidor, para preguntas como «¿quién trabaja hoy?» o «el horario de la otra semana».
+// Va en el mensaje (no en el system) para no romper la caché de los prompts.
+export function fechaHora(d = new Date()) {
+  const dia = d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const hora = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return `FECHA: hoy es ${dia} (${iso}), son las ${hora}.`
+}
+
 const ESQUEMA_PLAN = {
   type: 'object',
   additionalProperties: false,
@@ -214,7 +223,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) system += `\n\nPuestos con WhatsApp de esta persona: ${puestosWa(usuario).map((p) => p.nombre).join(', ')}`
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
-    const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
+    const conFecha = tarea.objetivo.includes('FECHA: hoy es') ? '' : `\n\n${fechaHora()}`
+    const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}${conFecha}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
     const ctx = { db, usuario, navegador, puente, espacio: espacioDe(usuario), carpetasSkills, whatsapp, conectores, lector }
     let gasto = 0
 
@@ -326,7 +336,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     guardarPregunta()
     const listaSkills = skillsDe(db, usuario, obtenerSkills())
     const nota = voz ? NOTA_VOZ : ahorro ? `\n\n(${NOTA_BREVE})` : ''
-    const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}PETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos, ahorro ? AHORRO.maxAdjuntos : MAX_ADJUNTOS)}${nota}`
+    const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}${fechaHora()}\n\nPETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos, ahorro ? AHORRO.maxAdjuntos : MAX_ADJUNTOS)}${nota}`
     let gasto = 0
     let final = ''
 

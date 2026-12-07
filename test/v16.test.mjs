@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { abrirBase } from '../src/db.js'
 import { crearUsuario } from '../src/auth.js'
-import { crearOrquestador } from '../src/orquestador.js'
+import { crearOrquestador, fechaHora } from '../src/orquestador.js'
 import { proveedorFalso } from '../src/llm.js'
 import { crearPuente } from '../src/puente.js'
 import { armar } from '../src/iniciar.js'
@@ -160,6 +160,20 @@ test('chat: si solo se parece, la IA la recibe como respuesta oficial', async ()
   const entrada = obrero.llamadas[0].mensajes[0].texto
   assert.match(entrada, /Respuestas OFICIALES guardadas/)
   assert.match(entrada, /90 días de garantía/)
+})
+
+test('fecha: la IA sabe qué día y hora es (para horarios), en el mensaje y no en el system', async () => {
+  assert.equal(fechaHora(new Date(2026, 11, 6, 20, 5)), 'FECHA: hoy es domingo, 6 de diciembre de 2026 (2026-12-06), son las 20:05.')
+  const { db, luis } = base()
+  const { orq, obrero } = orquestador(db, { guardadas: false })
+  const conv = Number(db.prepare('INSERT INTO conversaciones (usuario_id) VALUES (?)').run(luis.id).lastInsertRowid)
+  await orq.preguntar({ usuario: luis, conversacionId: conv, texto: '¿quién abre Centro mañana?' })
+  const hoy = new Date()
+  const iso = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`
+  for (const l of obrero.llamadas) {
+    assert.match(l.mensajes[0].texto, new RegExp(`FECHA: hoy es .*\\(${iso}\\)`))
+    assert.doesNotMatch(l.system, /FECHA/, 'el system no cambia (caché)')
+  }
 })
 
 test('API: solo administradores; guardar, probar y borrar', async () => {

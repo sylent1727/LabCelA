@@ -12,7 +12,7 @@ export function proveedorPrueba(papel) {
       const ultimo = [...mensajes].reverse().find((m) => m.rol === 'user')?.texto || ''
       const uso = { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
       if (system.startsWith('Clasifica')) return { texto: '{"ruta":"directa","grupos":[],"skills":[]}', llamadas: [], uso, modelo: 'prueba', fin: 'end_turn' }
-      const contexto = /Fragmentos relevantes del conocimiento compartido:\n([\s\S]*?)(\n\nPETICIÓN|$)/.exec(ultimo)?.[1] || ''
+      const contexto = /Fragmentos relevantes del conocimiento compartido:\n([\s\S]*?)(\n\nFECHA:|\n\nPETICIÓN|$)/.exec(ultimo)?.[1] || ''
       const texto =
         `[Modo prueba: no se gastó nada] Recibí tu mensaje (${papel}).\n\n` +
         (contexto ? `Fragmentos que encontré en el conocimiento:\n${contexto.slice(0, 600)}` : 'No encontré fragmentos relacionados en el conocimiento que tienes asignado.')
