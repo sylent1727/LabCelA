@@ -89,6 +89,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       pc_info: puente.info(u.id),
       cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo() },
       modo_prueba: ajustes.general().modo_prueba,
+      ahorro: ajustes.general().ahorro !== false,
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       version: VERSION,
@@ -144,7 +145,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         emitir({ tipo: 'aprobacion', id, descripcion })
       })
     try {
-      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, emitir, pedirAprobacion })
+      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, emitir, pedirAprobacion })
     } catch (e) {
       emitir({ tipo: 'error', texto: e.message })
     } finally {

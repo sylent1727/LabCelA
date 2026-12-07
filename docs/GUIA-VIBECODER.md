@@ -48,6 +48,7 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 |---|---|
 | Lo que se ve: pantallas, botones, textos | `public/index.html` (estructura), `public/app.js` (lo que hacen los botones), `public/estilo.css` (colores y tamaños) |
 | Cómo piensa el asistente (instrucciones de la cabeza y los obreros) | `src/orquestador.js` (busca `systemCabeza` y `SYSTEM_OBRERO`) |
+| Modo ahorro (qué tan cortas las respuestas, cuánto historial, saludos sin IA) | `src/orquestador.js` (busca `AHORRO`, `NOTA_BREVE` y `respuestaTrivial`) |
 | Lo que el asistente puede **hacer** (herramientas) | `src/herramientas.js` |
 | Las direcciones de la API (lo que llaman las pantallas) | `src/servidor.js` (cada `ruta('GET', '/api/...')`) |
 | La base de datos (tablas) | `src/db.js` |

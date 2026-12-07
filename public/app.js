@@ -85,6 +85,7 @@ async function refrescarYo() {
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-wa').hidden = !yo.whatsapp
+  $('#a-fondo').hidden = !yo.ahorro
   $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: DeepSeek (${yo.cabeza.respaldo})` : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
@@ -282,13 +283,32 @@ $('#form-chat').addEventListener('submit', async (e) => {
   $('#entrada').value = ''
   adjuntos = []
   pintarAdjuntos()
-  const respuesta = await enviarPregunta(texto, listos)
+  const fondo = aFondo
+  ponerAFondo(false)
+  const respuesta = await enviarPregunta(texto, listos, { fondo })
   if (respuesta && leerSiempre()) vozAlta.hablar(respuesta)
+})
+
+// «A fondo» (solo con modo ahorro): la siguiente pregunta va a Claude con respuesta completa. Se apaga al enviar.
+let aFondo = false
+function ponerAFondo(si) {
+  aFondo = si
+  const b = $('#a-fondo')
+  b.classList.toggle('activo', si)
+  b.setAttribute('aria-pressed', String(si))
+  $('#entrada').placeholder = si
+    ? 'A fondo: Claude pensará esta pregunta con calma (cuesta más)…'
+    : 'Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)'
+}
+$('#a-fondo').addEventListener('click', () => {
+  ponerAFondo(!aFondo)
+  $('#entrada').focus()
 })
 
 // Manda una pregunta (con sus archivos) y muestra el avance en vivo. Devuelve el texto de la respuesta ('' si falló).
 // voz = true: la persona habló por el micrófono (la respuesta viene corta, para leerse en voz alta).
-async function enviarPregunta(texto, listos = [], { voz = false } = {}) {
+// fondo = true: sin modo ahorro para esta pregunta (decide Claude).
+async function enviarPregunta(texto, listos = [], { voz = false, fondo = false } = {}) {
   if (ocupado) return ''
   if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
@@ -309,7 +329,7 @@ async function enviarPregunta(texto, listos = [], { voz = false } = {}) {
     const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mesa': '1' },
-      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id), voz }),
+      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id), voz, fondo }),
     })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`)
     const lector = r.body.getReader()
@@ -338,7 +358,12 @@ async function enviarPregunta(texto, listos = [], { voz = false } = {}) {
   return respuesta
 }
 
-const NOMBRES_RUTA = { directa: 'Respuesta directa del obrero', herramientas: 'Obrero con herramientas', cabeza: 'La cabeza reparte el trabajo' }
+const NOMBRES_RUTA = {
+  directa: 'Respuesta directa del obrero',
+  herramientas: 'Obrero con herramientas',
+  cabeza: 'La cabeza reparte el trabajo',
+  sin_modelo: 'Respuesta rápida (sin IA, no gasta)',
+}
 function manejarEvento(ev, linea, alResponder = () => {}) {
   if (ev.tipo === 'estado') linea(ev.texto)
   else if (ev.tipo === 'ruta') linea(`Ruta: ${NOMBRES_RUTA[ev.ruta] || ev.ruta}`, 'ruta')
@@ -968,6 +993,7 @@ async function abrirDev() {
         <p class="tenue">Aquí van TUS llaves y modelos. Se guardan cifradas en este servidor y nunca se muestran completas. El equipo solo usa la app.</p>
         ${a.respaldo ? `<p class="aviso">Ahora mismo decide DeepSeek en lugar de Claude: ${esc(a.respaldo)}.</p>` : ''}
         <label class="fila"><input type="checkbox" id="d-prueba" ${a.modo_prueba ? 'checked' : ''}> <strong>Modo prueba</strong> — respuestas de ejemplo, no gasta nada (para probar pantallas, permisos e importaciones)</label>
+        <label class="fila"><input type="checkbox" id="d-ahorro" ${a.ahorro !== false ? 'checked' : ''}> <strong>Modo ahorro</strong> — respuestas cortas, una sola llamada para lo simple, saludos sin IA, menos historial y Claude solo cuando alguien pulsa 🧠 «A fondo». Gasta ≈ 40–60% menos.</label>
       </div>
       <div class="tarjeta"><h3>Llaves</h3>
         ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
@@ -1023,7 +1049,8 @@ async function abrirDev() {
       await api('PUT', '/api/dev/ajustes', {
         llaves,
         modo_prueba: $('#d-prueba', c).checked,
-        modo: $('#d-modo', c).value,
+        ahorro: $('#d-ahorro', c).checked,
+        modo:$('#d-modo', c).value,
         tope_claude_mes_usd: Number($('#d-tope', c).value),
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
         cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
@@ -1055,6 +1082,7 @@ async function abrirDev() {
       }
     })
     $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
+    $('#d-ahorro', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     const probar = (papel) => async () => {
       $('#d-res', c).textContent = 'Probando…'
       const r = await api('POST', '/api/dev/probar', { papel }).catch((e) => ({ ok: false, error: e.message }))

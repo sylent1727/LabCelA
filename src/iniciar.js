@@ -60,7 +60,12 @@ export function armar(config, sobrescribir = {}) {
     whatsapp,
     conectores,
     lector,
-    config: { ...config, obtenerModo: () => (sobrescribir.cabeza ? config.modo || 'auto' : proveedores.modo()) },
+    config: {
+      ...config,
+      obtenerModo: () => (sobrescribir.cabeza ? config.modo || 'auto' : proveedores.modo()),
+      // Modo ahorro (ajuste de Modo dev, encendido por defecto). Con modelos falsos inyectados, solo si config.ahorro.
+      obtenerAhorro: () => (sobrescribir.cabeza ? !!config.ahorro : ajustes.general().ahorro !== false),
+    },
   })
   // Código de un solo uso para crear la primera cuenta (dev). La app de escritorio lo pasa sola.
   const sinUsuarios = db.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n === 0

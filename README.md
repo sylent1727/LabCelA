@@ -140,6 +140,19 @@ Persona ──► Triaje (DeepSeek, JSON corto)
 
 Costo aproximado: ruta directa ≈ 0.001 USD; ruta con Claude ≈ 0.001 (Haiku) a 0.03 USD (Opus), más lo de los obreros. El gasto real está en Modo dev y en Administración → Consumo.
 
+### Modo ahorro (encendido por defecto)
+
+Gasta ≈ 40–60% menos. Se apaga en **Modo dev → Modo ahorro**.
+
+- **Saludos, «gracias» y «ok»** se contestan sin IA: 0 USD.
+- **Lo simple en una sola llamada**: el mismo paso que clasifica contesta (en vez de clasificar y luego contestar, mandando dos veces todo el contexto).
+- **Respuestas cortas**: lo esencial; la persona pide más si lo necesita.
+- **Menos contexto**: últimos 4 mensajes, ≤ 3,000 caracteres de conocimiento y ≤ 8,000 de archivos adjuntos.
+- **Claude solo con 🧠 «A fondo»**: el botón junto a **Enviar** manda la siguiente pregunta a Claude, con el contexto completo y sin recortes (se apaga solo después). Sin él, lo difícil lo resuelve DeepSeek con herramientas.
+- **Máximo 6 pasos** por tarea con herramientas (en vez de 12).
+
+Para que nunca se dispare, pon un **tope diario por persona** bajo en Administración → Usuarios (por ejemplo 0.10 USD: 10 personas × 30 días = máximo 30 USD al mes). Y para gastar aún menos, en Modo dev pon los obreros con **DeepSeek directo** (llave de platform.deepseek.com): cobra menos que por OpenRouter y el texto repetido sale 10 veces más barato.
+
 ## Navegador de la IA
 
 Cada persona tiene un navegador propio (usa el Edge o Chrome ya instalado en el servidor). En la pestaña **Navegador** ve lo que hace la IA y puede tomar el control para **iniciar sesión ella misma**: la IA nunca ve contraseñas. Ejemplo: «manda un correo a Ana con el resumen de hoy» → abre Gmail, redacta y, antes de dar clic en «Enviar», **pide el sí a la persona**. Igual con pagar, borrar, confirmar o comprar.
