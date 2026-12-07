@@ -43,9 +43,17 @@ test('esRutaDeCodigo resuelve rutas relativas, symlinks y remotos GitHub', () =>
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
   fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:equipo/proyecto.git\n')
   fs.mkdirSync(path.join(base, 'espacio'))
-  const relativa = path.relative(process.cwd(), path.join(base, 'espacio', '..', 'repo', 'archivo.txt'))
-  assert.equal(path.isAbsolute(relativa), false)
-  assert.equal(esRutaDeCodigo(relativa, { raizHarness: path.join(base, 'harness') }), true)
+  // Ruta relativa desde dentro de la carpeta temporal: en GitHub (Windows) el repo está en D: y la temporal en C:,
+  // y entre unidades distintas no existe ruta relativa.
+  const antes = process.cwd()
+  process.chdir(path.join(base, 'espacio'))
+  try {
+    const relativa = path.join('..', 'repo', 'archivo.txt')
+    assert.equal(path.isAbsolute(relativa), false)
+    assert.equal(esRutaDeCodigo(relativa, { raizHarness: path.join(base, 'harness') }), true)
+  } finally {
+    process.chdir(antes)
+  }
   fs.symlinkSync(repo, path.join(base, 'espacio', 'enlace'))
   assert.equal(esRutaDeCodigo(path.join(base, 'espacio', 'enlace', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
   assert.equal(esRutaDeCodigo(path.join(base, 'espacio', 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), false)
