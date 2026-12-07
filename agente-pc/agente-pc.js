@@ -86,37 +86,68 @@ function esHarness(actual) {
   } catch { return false }
 }
 
-const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion|auth)($|[\\/])/i
+function gitConfigEntradas(configuraciones) {
+  const remotos = []
+  const reescrituras = []
+  for (const contenido of configuraciones) {
+    let seccion = ''
+    for (const linea of contenido.split(/\r?\n/)) {
+      const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
+      if (cabecera) { seccion = cabecera[1].trim(); continue }
+      const asignacion = /^\s*([\w.-]+)\s*=\s*(.*?)\s*(?:[#;].*)?$/.exec(linea)
+      if (!asignacion) continue
+      const clave = asignacion[1].toLowerCase()
+      const remoto = /^remote\s+"((?:\\.|[^"])*)"$/i.exec(seccion)
+      const url = /^url\s+"((?:\\.|[^"])*)"$/i.exec(seccion)
+      if (remoto && clave === 'url') remotos.push(asignacion[2].trim())
+      if (url && (clave === 'insteadof' || clave === 'pushinsteadof')) {
+        const base = url[1].replace(/\\([\\"])/g, '$1')
+        for (const prefijo of asignacion[2].split(/\s+/).filter(Boolean)) reescrituras.push({ base, prefijo })
+      }
+    }
+  }
+  return { remotos, reescrituras }
+}
+
+function remotoGithub(configuraciones) {
+  const { remotos, reescrituras } = gitConfigEntradas(Array.isArray(configuraciones) ? configuraciones : [configuraciones])
+  return remotos.some((remoto) => {
+    let url = remoto
+    // Git aplica la regla cuyo prefijo sea más largo; solo se necesita comprobar el destino,
+    // nunca registrar ni devolver el URL, que puede contener credenciales.
+    const regla = reescrituras.filter((r) => url.startsWith(r.prefijo)).sort((a, b) => b.prefijo.length - a.prefijo.length)[0]
+    if (regla) url = regla.base + url.slice(regla.prefijo.length)
+    return /(?:^|[@/:])github\.com(?:[/:]|$)/i.test(url)
+  })
+}
+
+const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion)($|[\\/])/i
 
 function configPermitido(ruta) {
   return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
 }
 
-function remotoGithub(config) {
-  return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
+function rutasIncluidas(configPath) {
+  const resultado = leerConfiguracionIncluida(configPath)
+  return resultado.forzada || remotoGithub(resultado.configuraciones)
 }
 
-function rutasIncluidas(configPath, activos = new Set(), profundidad = 0) {
-  if (profundidad >= 10) return true
+function leerConfiguracionIncluida(configPath, activos = new Set(), profundidad = 0) {
+  if (profundidad >= 10) return { configuraciones: [], forzada: true }
   let real
   try {
     real = fs.realpathSync(configPath)
-    if (!configPermitido(real)) return false
-    if (activos.has(real)) return true
+    if (!configPermitido(real)) return { configuraciones: [], forzada: false }
+    if (activos.has(real)) return { configuraciones: [], forzada: true }
     activos.add(real)
-  } catch {
-    return false
-  }
+  } catch { return { configuraciones: [], forzada: false } }
   let contenido
-  try { contenido = fs.readFileSync(real, 'utf8') } catch { activos.delete(real); return false }
-  if (remotoGithub(contenido)) { activos.delete(real); return true }
+  try { contenido = fs.readFileSync(real, 'utf8') } catch { activos.delete(real); return { configuraciones: [], forzada: false } }
+  const configuraciones = [contenido]
   let seccion = ''
   for (const linea of contenido.split(/\r?\n/)) {
     const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
-    if (cabecera) {
-      seccion = cabecera[1].trim().toLowerCase()
-      continue
-    }
+    if (cabecera) { seccion = cabecera[1].trim().toLowerCase(); continue }
     if (!/^include(?:if\s+"[^"]*")?\s*$/i.test(seccion)) continue
     const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/i.exec(linea)
     if (!asignacion) continue
@@ -125,10 +156,12 @@ function rutasIncluidas(configPath, activos = new Set(), profundidad = 0) {
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
     if (!configPermitido(incluido)) continue
-    if (rutasIncluidas(incluido, activos, profundidad + 1)) { activos.delete(real); return true }
+    const resultado = leerConfiguracionIncluida(incluido, activos, profundidad + 1)
+    configuraciones.push(...resultado.configuraciones)
+    if (resultado.forzada) { activos.delete(real); return { configuraciones, forzada: true } }
   }
   activos.delete(real)
-  return false
+  return { configuraciones, forzada: false }
 }
 
 function directoriosGit(raiz) {

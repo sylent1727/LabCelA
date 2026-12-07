@@ -45,6 +45,13 @@ test('los nombres de acciones de mensajería piden aprobación al hacer clic', a
   }
 })
 
+test('cada raíz de publicación, respuesta, comentario, compra y confirmación pide aprobación', async () => {
+  const clic = HERRAMIENTAS.find((h) => h.nombre === 'navegador_clic')
+  for (const nombre of ['Post', 'Reply', 'Tweet', 'Share', 'Comment', 'Comentar', 'Responder', 'Compartir', 'Publicar', 'Send', 'Submit', 'Delete', 'Remove', 'Pay', 'Buy', 'Order', 'Book', 'Confirm']) {
+    assert.match(await clic.peligro({ ref: 'e1' }, { navegador: { nombreDe: async () => nombre } }), /Clic en/, nombre)
+  }
+})
+
 test('esRutaDeCodigo resuelve rutas relativas, symlinks y remotos GitHub', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'herramientas-'))
   const repo = path.join(base, 'repo')
@@ -94,6 +101,7 @@ test('los includes de GitHub aceptan ~, permiten diez niveles y bloquean ciclos 
     fs.writeFileSync(path.join(base, 'config', 'remoto'), '[remote "origin"]\n\turl = https://github.com/equipo/tilde.git\n')
     assert.equal(esRutaDeCodigo(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
     assert.equal(esRutaDeCodigo(path.join(repo, 'archivo.txt')), true)
+    assert.equal(esRutaServidor(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 
     const repoIf = path.join(base, 'repo-if')
     fs.mkdirSync(path.join(repoIf, '.git'), { recursive: true })
@@ -141,6 +149,37 @@ test('los includes de GitHub aceptan ~, permiten diez niveles y bloquean ciclos 
     if (anterior === undefined) delete process.env.HOME
     else process.env.HOME = anterior
   }
+})
+
+test('ambos detectores resuelven insteadOf y pushInsteadOf desde includes', () => {
+  const require = createRequire(import.meta.url)
+  const { esRutaDeCodigo: esRutaPc } = require('../agente-pc/agente-pc.js')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rewrites-git-'))
+  const repo = path.join(base, 'repo')
+  const config = path.join(repo, '.git', 'config')
+  fs.mkdirSync(path.dirname(config), { recursive: true })
+  fs.mkdirSync(path.join(repo, '.git', 'config.d'), { recursive: true })
+  fs.writeFileSync(config, '[remote "origin"]\n\turl = corp:equipo/proyecto.git\n[include]\n\tpath = config.d/rewrites\n')
+  fs.writeFileSync(path.join(repo, '.git', 'config.d', 'rewrites'), '[url "https://github.com/"]\n\tinsteadOf = corp:\n')
+  assert.equal(esRutaServidor(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaPc(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+
+  const repoPush = path.join(base, 'repo-push')
+  fs.mkdirSync(path.join(repoPush, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(repoPush, '.git', 'config'), '[remote "origin"]\n\turl = corp:equipo/proyecto.git\n[url "https://github.com/"]\n\tpushInsteadOf = corp:\n')
+  assert.equal(esRutaServidor(path.join(repoPush, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaPc(path.join(repoPush, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+})
+
+test('ambos detectores leen la configuración dentro de un ancestro llamado auth', () => {
+  const require = createRequire(import.meta.url)
+  const { esRutaDeCodigo: esRutaPc } = require('../agente-pc/agente-pc.js')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-path-git-'))
+  const repo = path.join(base, 'auth', 'repo')
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+  fs.writeFileSync(path.join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/equipo/proyecto.git\n')
+  assert.equal(esRutaServidor(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
+  assert.equal(esRutaPc(path.join(repo, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 })
 
 test('agente de PC bloquea una copia del harness LabCelA sin remoto', () => {
