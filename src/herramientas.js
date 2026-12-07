@@ -20,7 +20,7 @@ export function recortar(texto, max = MAX_RESULTADO) {
 }
 
 const RX_PELIGRO = /\b(enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign|guardar|save|actualizar|update|crear|create|instalar|install|configurar|configure)\b/i
-const RX_COMANDO_SEGURO = /^\s*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[^;&|><`$\r\n\u2028\u2029\0]*$/i
+const RX_COMANDO_SEGURO = /^[ \t]*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[^;&|><`$\r\n\u2028\u2029\0]*$/i
 
 function dentroDe(base, ruta) {
   const r = path.resolve(base, ruta || '.')
