@@ -42,6 +42,7 @@ async function api(metodo, ruta, cuerpo) {
 let yo = null
 let convActual = null
 let ocupado = false
+let relojAprobaciones = null
 
 // ---------- sesión ----------
 function mostrarLogin() {
@@ -114,7 +115,29 @@ async function arrancar() {
   $('#vista-login').hidden = true
   $('#vista-app').hidden = false
   await cargarConversaciones()
+  actualizarAprobaciones()
+  clearInterval(relojAprobaciones)
+  relojAprobaciones = setInterval(actualizarAprobaciones, 10000)
   mostrarResumenWa() // no bloquea: aparece cuando esté listo
+}
+
+async function actualizarAprobaciones() {
+  const caja = $('#aprobaciones-pendientes')
+  if (!caja || !yo) return
+  try {
+    const lista = await api('GET', '/api/aprobaciones')
+    const puedeAutorizar = yo.usuario.puede_autorizar || esAdminRol(yo.usuario.rol)
+    caja.hidden = !lista.length
+    caja.innerHTML = lista.map((a) => `<div class="aprobar"><strong>Autorización pendiente · ${esc(a.solicitante)}</strong>
+      <div>${esc(a.detalle)}<br><small class="tenue">Obrero: ${esc(a.obrero)} · conversación ${a.conversacion_id} · vence ${esc(a.vence)}</small></div>
+      ${puedeAutorizar ? `<div class="fila"><button class="primario" data-aprobacion="${a.id}" data-si="1">Aprobar</button><button data-aprobacion="${a.id}" data-si="0">Rechazar</button></div>` : '<small class="tenue">Esperando a una persona autorizada.</small>'}</div>`).join('')
+    $$('[data-aprobacion]', caja).forEach((b) => b.addEventListener('click', async () => {
+      try {
+        await api('POST', `/api/aprobaciones/${b.dataset.aprobacion}`, { si: b.dataset.si === '1' })
+        await actualizarAprobaciones()
+      } catch (e) { alert(e.message) }
+    }))
+  } catch {}
 }
 
 // ---------- pestañas ----------
@@ -472,6 +495,12 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
 function pedirSi(ev) {
   const d = document.createElement('div')
   d.className = 'aprobar'
+  if (!ev.puedeAutorizar) {
+    d.innerHTML = `<strong>Autorización solicitada</strong><div>${esc(ev.descripcion)}</div><small class="tenue">Esperando a una persona autorizada.</small>`
+    $('#mensajes').append(d)
+    d.scrollIntoView({ block: 'end' })
+    return
+  }
   d.innerHTML = `<strong>¿Lo permites?</strong><div>${esc(ev.descripcion)}</div>
     <div class="fila"><button class="primario" data-si="1">Sí, hazlo</button><button data-si="0">No</button></div>`
   d.querySelectorAll('button').forEach((b) =>
@@ -769,10 +798,18 @@ async function abrirAdmin(sub) {
   c.innerHTML = '<p class="tenue">Cargando…</p>'
   $('#admin-contenido').replaceChildren(c)
   try {
-    await ({ usuarios: adminUsuarios, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
+    await ({ usuarios: adminUsuarios, autorizaciones: adminAutorizaciones, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
+}
+
+async function adminAutorizaciones(c) {
+  const filas = await api('GET', '/api/admin/autorizaciones')
+  c.innerHTML = `<div class="tarjeta"><h3>Registro de autorizaciones</h3>
+    <div class="lista-alta"><table><thead><tr><th>Resultado</th><th>Solicitó</th><th>Conversación</th><th>Obrero</th><th>Detalle</th><th>Solicitada</th><th>Contestada</th><th>Vence</th><th>Autorizó</th><th>Aviso WhatsApp preparado</th></tr></thead><tbody>
+    ${filas.map((a) => `<tr><td>${esc(a.resultado)}</td><td>${esc(a.solicitante)}</td><td>${a.conversacion_id}</td><td>${esc(a.obrero)}</td><td>${esc(a.detalle)}</td><td>${esc(a.solicitada)}</td><td>${esc(a.contestada || '')}</td><td>${esc(a.vence)}</td><td>${esc(a.autorizador || '')}</td><td>${esc(a.aviso_whatsapp || 'Sin destino configurado')}</td></tr>`).join('') || '<tr><td colspan="10" class="tenue">Aún no hay autorizaciones.</td></tr>'}
+    </tbody></table></div></div>`
 }
 
 async function adminUsuarios(c) {
@@ -786,6 +823,7 @@ async function adminUsuarios(c) {
         <select name="rol"><option value="miembro">miembro</option><option value="admin">admin</option>${yo.usuario.rol === 'dev' ? '<option value="dev">dev</option>' : ''}</select>
         <input name="tope" type="number" step="0.5" value="2" style="width:6rem" title="Tope diario USD">
         <label><input type="checkbox" name="pc"> PC</label>
+        <label><input type="checkbox" name="puede_autorizar"> puede autorizar</label>
         <button class="primario">Crear</button>
       </form></div>
     <div class="tarjeta"><h3>Usuarios</h3><p class="tenue">Clic en un paquete o skill para darlo/quitarlo.</p>
@@ -797,7 +835,8 @@ async function adminUsuarios(c) {
           <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
           <td>${u.gasto_hoy}</td>
           <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
-              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC ${u.pc_conectada ? '✔' : ''}</label></td>
+              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC ${u.pc_conectada ? '✔' : ''}</label><br>
+              <label><input type="checkbox" data-autorizar ${u.puede_autorizar ? 'checked' : ''}> puede autorizar</label></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todos</span>' : paquetes.map((p) => `<span class="chip ${u.paquetes.includes(p.id) ? 'si' : ''}" data-paq="${p.id}">${esc(p.nombre)}</span>`).join('')}</div></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todas</span>' : [`<span class="chip ${u.skills.includes('*') ? 'si' : ''}" data-skill="*">todas</span>`, ...skills.map((s) => `<span class="chip ${u.skills.includes(s.nombre) ? 'si' : ''}" data-skill="${esc(s.nombre)}">${esc(s.nombre)}</span>`)].join('')}</div></td>
         </tr>`,
@@ -807,7 +846,7 @@ async function adminUsuarios(c) {
     e.preventDefault()
     const f = new FormData(e.target)
     try {
-      await api('POST', '/api/admin/usuarios', { usuario: f.get('usuario'), nombre: f.get('nombre'), clave: f.get('clave'), rol: f.get('rol'), tope: f.get('tope'), pc: !!f.get('pc') })
+      await api('POST', '/api/admin/usuarios', { usuario: f.get('usuario'), nombre: f.get('nombre'), clave: f.get('clave'), rol: f.get('rol'), tope: f.get('tope'), pc: !!f.get('pc'), puede_autorizar: !!f.get('puede_autorizar') })
       abrirAdmin('usuarios')
     } catch (err) {
       alert(err.message)
@@ -818,6 +857,7 @@ async function adminUsuarios(c) {
     $('[data-tope]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { tope: e.target.value }))
     $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))
     $('[data-pc]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { pc: e.target.checked }))
+    $('[data-autorizar]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { autorizar: e.target.checked }))
     $('[data-borrar]', tr).addEventListener('click', async () => {
       if (confirm('¿Borrar este usuario y sus conversaciones? No se puede deshacer.')) {
         await api('DELETE', `/api/admin/usuarios/${id}`).catch((e) => alert(e.message))
@@ -1181,6 +1221,8 @@ async function abrirDev() {
         <label class="fila"><input type="checkbox" id="d-prueba" ${a.modo_prueba ? 'checked' : ''}> <strong>Modo prueba</strong> — respuestas de ejemplo, no gasta nada (para probar pantallas, permisos e importaciones)</label>
         <label class="fila"><input type="checkbox" id="d-ahorro" ${a.ahorro !== false ? 'checked' : ''}> <strong>Modo ahorro</strong> — respuestas cortas, una sola llamada para lo simple, saludos sin IA, menos historial y Claude solo cuando alguien pulsa 🧠 «A fondo». Gasta ≈ 40–60% menos.</label>
         <label class="fila"><input type="checkbox" id="d-guardadas" ${a.respuestas_guardadas ? 'checked' : ''}> <strong>Respuestas guardadas</strong> — respuestas oficiales que escribe un administrador (Administración → Respuestas guardadas) y se contestan sin IA. Solo para lo que casi no cambia (garantías, políticas); lo que cambia seguido, como horarios o precios, mejor que lo conteste la IA.</label>
+        <label class="fila"><input type="checkbox" id="d-solo-consulta" ${a.solo_consulta !== false ? 'checked' : ''}> <strong>Solo consulta</strong> — bloquea cambios de archivos, comandos e instalaciones aunque alguien pueda autorizar.</label>
+        <label class="campo">Carpeta compartida de tickets (solo lectura) <input id="d-carpeta-tickets" value="${esc(a.carpeta_tickets || '')}" placeholder="~/tickets-equipo (ruta completa en el servidor)"></label>
       </div>
       <div class="tarjeta"><h3>Llaves</h3>
         ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
@@ -1190,8 +1232,10 @@ async function abrirDev() {
       </div>
       <div class="tarjeta"><h3>Modelos</h3>
         <div class="rejilla">
-          <label class="campo">Obreros: proveedor <select id="d-obrero-prov">${['openrouter', 'deepseek'].map((p) => `<option ${a.obrero.proveedor === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+          <label class="campo">Obreros: proveedor <select id="d-obrero-prov">${['openrouter', 'deepseek', 'codex'].map((p) => `<option ${a.obrero.proveedor === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
           <label class="campo">Obreros: modelo <input id="d-obrero-mod" value="${esc(a.obrero.modelo)}"></label>
+          <label class="campo">CLI de Codex: comando <input id="d-codex-comando" value="${esc(a.codex?.comando || 'codex')}"></label>
+          <label class="campo">CLI de Codex: modo <select id="d-codex-modo">${['exec', 'exec-json'].map((m) => `<option ${a.codex?.modo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
           <label class="campo">Cabeza: conexión <select id="d-cabeza-prov">
             <option value="openrouter" ${a.cabeza.proveedor === 'openrouter' ? 'selected' : ''}>Claude por OpenRouter (misma llave que DeepSeek)</option>
             <option value="claude" ${a.cabeza.proveedor === 'claude' ? 'selected' : ''}>Claude directo (llave de Anthropic)</option>
@@ -1238,9 +1282,12 @@ async function abrirDev() {
         modo_prueba: $('#d-prueba', c).checked,
         ahorro: $('#d-ahorro', c).checked,
         respuestas_guardadas: $('#d-guardadas', c).checked,
+        solo_consulta: $('#d-solo-consulta', c).checked,
+        carpeta_tickets: $('#d-carpeta-tickets', c).value.trim(),
         modo:$('#d-modo', c).value,
         tope_claude_mes_usd: Number($('#d-tope', c).value),
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
+        codex: { comando: $('#d-codex-comando', c).value.trim(), modo: $('#d-codex-modo', c).value },
         cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
         lector: { proveedor: $('#d-lector-prov', c).value, modelo: $('#d-lector-mod', c).value.trim() },
         voz: { modelo: $('#d-voz-mod', c).value.trim(), idioma: $('#d-voz-idioma', c).value.trim() },
@@ -1272,6 +1319,7 @@ async function abrirDev() {
     $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-ahorro', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-guardadas', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
+    $('#d-solo-consulta', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     const probar = (papel) => async () => {
       $('#d-res', c).textContent = 'Probando…'
       const r = await api('POST', '/api/dev/probar', { papel }).catch((e) => ({ ok: false, error: e.message }))
@@ -1711,6 +1759,9 @@ async function adminPuestos(c) {
         <label><input type="checkbox" data-wa ${p.whatsapp ? 'checked' : ''}> WhatsApp</label>
         ${p.whatsapp ? '<button class="enlace" data-desv>cerrar sesión de WhatsApp (empezar de cero)</button>' : ''}
         <button class="enlace" data-borrar>borrar</button></div>
+      <div class="fila"><label class="campo">Grupo de WhatsApp para avisos de autorización (deja el aviso preparado; no envía)
+        <input data-chat-autorizaciones value="${esc(p.chat_autorizaciones || '')}" placeholder="Nombre exacto del grupo"></label>
+        <button data-guardar-chat>Guardar destino</button></div>
       ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, u.nombre]), p.miembros, 'Sin usuarios')}
       ${grupo('Conocimiento', 'paquete', d.paquetes.map((x) => [x.id, x.nombre]), p.paquetes, 'Sin paquetes')}
       ${grupo('Skills', 'skill', d.skills.map((s) => [s, s]), p.skills, 'Sin skills')}
@@ -1732,11 +1783,17 @@ async function adminPuestos(c) {
   $$('[data-puesto]', c).forEach((t) => {
     const p = d.puestos.find((x) => String(x.id) === t.dataset.puesto)
     $('[data-wa]', t).addEventListener('change', (e) =>
-      api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: e.target.checked })
+      api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: e.target.checked, chat_autorizaciones: p.chat_autorizaciones })
         .then(refrescarYo)
         .then(() => abrirAdmin('puestos'))
         .catch((err) => alert(err.message)),
     )
+    $('[data-guardar-chat]', t).addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: !!p.whatsapp, chat_autorizaciones: $('[data-chat-autorizaciones]', t).value.trim() })
+        abrirAdmin('puestos')
+      } catch (err) { alert(err.message) }
+    })
     $('[data-desv]', t)?.addEventListener('click', async () => {
       if (!confirm(`¿Cerrar la sesión de WhatsApp de «${p.nombre}»? Se borra la sesión guardada en el servidor y habrá que escanear el QR otra vez. (Quítalo también en el teléfono: Dispositivos vinculados.)`)) return
       await api('POST', `/api/whatsapp/${p.id}/desvincular`, {}).catch((e) => alert(e.message))

@@ -21,16 +21,16 @@ export function verificarClave(clave, guardado) {
 export const sha256 = (t) => crypto.createHash('sha256').update(t).digest('hex')
 export const tokenNuevo = () => crypto.randomBytes(32).toString('base64url')
 
-export function crearUsuario(db, { usuario, nombre, clave, rol = 'miembro', tope = 2, pc = false, navegador = true }) {
+export function crearUsuario(db, { usuario, nombre, clave, rol = 'miembro', tope = 2, pc = false, navegador = true, puedeAutorizar = false }) {
   if (!/^[a-z0-9._-]{3,32}$/i.test(usuario || '')) throw new Error('usuario inválido (3-32 letras, números, . _ -)')
   if (!clave || clave.length < 8) throw new Error('la contraseña debe tener al menos 8 caracteres')
   if (!['dev', 'admin', 'miembro'].includes(rol)) throw new Error('rol inválido')
   const r = db
     .prepare(
-      `INSERT INTO usuarios (usuario, nombre, clave_hash, rol, tope_diario_usd, puede_pc, puede_navegador)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO usuarios (usuario, nombre, clave_hash, rol, tope_diario_usd, puede_pc, puede_navegador, puede_autorizar)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(usuario.toLowerCase(), nombre || usuario, hashClave(clave), rol, Number(tope), pc ? 1 : 0, navegador ? 1 : 0)
+    .run(usuario.toLowerCase(), nombre || usuario, hashClave(clave), rol, Number(tope), pc ? 1 : 0, navegador ? 1 : 0, puedeAutorizar ? 1 : 0)
   registrar(db, null, 'usuario_creado', usuario)
   return Number(r.lastInsertRowid)
 }
@@ -85,5 +85,6 @@ export function publico(u) {
     tope_diario_usd: u.tope_diario_usd,
     puede_pc: !!u.puede_pc,
     puede_navegador: !!u.puede_navegador,
+    puede_autorizar: !!u.puede_autorizar,
   }
 }

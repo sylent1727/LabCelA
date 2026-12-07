@@ -4,10 +4,13 @@
 // Acciones peligrosas (mandar, pagar, borrar, comandos en la PC, escribir archivos en la PC) piden el «sí»
 // de la persona en pantalla antes de hacerse. Sin sí, no se hacen.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { buscar } from './conocimiento.js'
 import { tipoDe } from './archivos.js'
 import { leerChatImagenes } from './whatsapp.js'
+import { listarTickets, leerTicket } from './tickets.js'
 
 export const MAX_RESULTADO = 4000
 
@@ -18,14 +21,130 @@ export function recortar(texto, max = MAX_RESULTADO) {
   return `${t.slice(0, cabeza)}\n…[recortado ${t.length - max} caracteres]…\n${t.slice(-(max - cabeza))}`
 }
 
-const RX_PELIGRO = /\b(enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign)\b/i
-const RX_COMANDO_SEGURO = /^\s*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[^;&|><`$]*$/i
+const RX_PELIGRO = /\b(mandar|mensaje|message|enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign|guardar|save|actualizar|update|crear|create|instalar|install|configurar|configure)\b/i
+// Solo permite nombres y argumentos simples de consulta. Sin comillas, comodines,
+// expansiones ni operadores de PowerShell/shell que puedan ejecutar una segunda expresión.
+const RX_COMANDO_SEGURO = /^[ \t]*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[A-Za-z0-9_./:\\ \t-]*$/i
 
 function dentroDe(base, ruta) {
   const r = path.resolve(base, ruta || '.')
   const b = path.resolve(base)
   if (r !== b && !r.startsWith(b + path.sep)) throw new Error('Ruta fuera de tu espacio de trabajo.')
   return r
+}
+
+const RAIZ_HARNESS = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'))
+
+function rutaRealConAncestroExistente(ruta) {
+  let resuelta = path.resolve(ruta)
+  const sufijos = []
+  while (!fs.existsSync(resuelta)) {
+    const padre = path.dirname(resuelta)
+    if (padre === resuelta) return null
+    sufijos.unshift(path.basename(resuelta))
+    resuelta = padre
+  }
+  try {
+    return path.resolve(fs.realpathSync(resuelta), ...sufijos)
+  } catch {
+    return null
+  }
+}
+
+function esSubruta(base, ruta) {
+  return ruta === base || ruta.startsWith(base + path.sep)
+}
+
+function remotoGithub(config) {
+  return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
+}
+
+const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion|auth)($|[\\/])/i
+
+function configPermitido(ruta) {
+  return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
+}
+
+function rutasIncluidas(configPath, vistos = new Set()) {
+  const encontrados = []
+  let real
+  try {
+    real = fs.realpathSync(configPath)
+    if (!configPermitido(real) || vistos.has(real)) return encontrados
+    vistos.add(real)
+  } catch {
+    return encontrados
+  }
+  let contenido
+  try { contenido = fs.readFileSync(real, 'utf8') } catch { return encontrados }
+  let seccion = ''
+  for (const linea of contenido.split(/\r?\n/)) {
+    const cabecera = /^\s*\[([^\]]+)\]/.exec(linea)
+    if (cabecera) {
+      seccion = cabecera[1].trim().toLowerCase()
+      continue
+    }
+    if (!/^include(?:if\s+"[^"]*")?\s*$/i.test(seccion)) continue
+    const asignacion = /^\s*path\s*=\s*(.*?)\s*(?:[#;].*)?$/.exec(linea)
+    if (!asignacion) continue
+    let valor = asignacion[1].trim()
+    if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1).replace(/\\(["\\])/g, '$1')
+    if (!valor) continue
+    const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
+    if (!configPermitido(incluido)) continue
+    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos))
+  }
+  return encontrados
+}
+
+function directoriosGit(raiz) {
+  const git = path.join(raiz, '.git')
+  try {
+    if (fs.statSync(git).isDirectory()) return [fs.realpathSync(git)]
+    if (!fs.statSync(git).isFile()) return []
+    const linea = fs.readFileSync(git, 'utf8').trim()
+    const m = /^gitdir:\s*(.+)$/i.exec(linea)
+    if (!m) return []
+    const gitdir = path.resolve(raiz, m[1])
+    let comun = gitdir
+    try { comun = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()) } catch {}
+    return [...new Set([gitdir, comun])]
+  } catch {
+    return []
+  }
+}
+
+// Revisa la configuración Git de los ancestros y sus includes; nunca ejecuta comandos ni expone su contenido.
+export function esRutaDeCodigo(ruta, ctx = {}) {
+  const destino = rutaRealConAncestroExistente(ruta)
+  if (!destino) return false
+  const raiz = rutaRealConAncestroExistente(ctx.raizHarness || RAIZ_HARNESS)
+  if (raiz && esSubruta(raiz, destino)) return true
+
+  let actual = destino
+  while (true) {
+    for (const gitdir of directoriosGit(actual)) {
+      for (const config of [path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree')]) {
+        for (const candidato of [config, ...rutasIncluidas(config)]) {
+          if (!configPermitido(candidato)) continue
+          try { if (fs.statSync(candidato).isFile() && remotoGithub(fs.readFileSync(candidato, 'utf8'))) return true } catch {}
+        }
+      }
+    }
+    const padre = path.dirname(actual)
+    if (padre === actual) return false
+    actual = padre
+  }
+}
+
+async function esRutaDeCodigoPc(ruta, ctx) {
+  try {
+    const resultado = await ctx.puente.enviar(ctx.usuario.id, { tipo: 'comprobar_codigo', ruta })
+    return resultado?.salida === 'true'
+  } catch {
+    // Si el puente no puede revisar la PC, no bloqueamos la escritura por modo solo consulta.
+    return false
+  }
 }
 
 const obj = (props, req = Object.keys(props)) => ({ type: 'object', properties: props, required: req, additionalProperties: false })
@@ -79,14 +198,33 @@ export const HERRAMIENTAS = [
   {
     nombre: 'archivo_escribir',
     grupo: 'archivos',
+    construye: ({ ruta }, ctx) => esRutaDeCodigo(path.resolve(ctx.espacio, ruta), ctx),
+    detalleAutorizacion: ({ ruta }) => `archivo: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo en tu espacio de trabajo.',
     parametros: obj({ ruta: s('ruta relativa'), contenido: s('texto completo') }),
+    peligro: async ({ ruta }) => `Crear o cambiar el archivo ${ruta}`,
     ejecutar: async ({ ruta, contenido }, ctx) => {
       const archivo = dentroDe(ctx.espacio, ruta)
       fs.mkdirSync(path.dirname(archivo), { recursive: true })
       fs.writeFileSync(archivo, contenido)
       return `Guardado ${ruta} (${contenido.length} caracteres).`
     },
+  },
+
+  // ---------- tickets locales: lectura dentro de la carpeta configurada ----------
+  {
+    nombre: 'tickets_listar',
+    grupo: 'tickets',
+    descripcion: 'Lista tickets de la carpeta compartida de tickets del servidor. Solo lectura; ruta relativa opcional.',
+    parametros: obj({ carpeta: s('subcarpeta relativa, opcional; usa . para la raíz') }, []),
+    ejecutar: async ({ carpeta }, ctx) => listarTickets(ctx.carpetaTickets, carpeta || '.').join('\n') || '(no hay tickets en esa carpeta)',
+  },
+  {
+    nombre: 'ticket_leer',
+    grupo: 'tickets',
+    descripcion: 'Lee un ticket de la carpeta compartida del servidor. Solo lectura.',
+    parametros: obj({ ruta: s('ruta relativa del ticket, obtenida con tickets_listar') }),
+    ejecutar: async ({ ruta }, ctx) => recortar(await leerTicket(ctx.carpetaTickets, ruta, ctx.lector, ctx.usuario), 8000),
   },
 
   // ---------- navegador ----------
@@ -136,6 +274,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_comando',
     grupo: 'pc',
+    detalleAutorizacion: ({ comando }) => `comando: ${comando}`,
     descripcion: 'Ejecuta un comando en la PC de la persona (PowerShell en Windows, bash en Mac/Linux). Devuelve salida.',
     parametros: obj({ comando: s('comando completo') }),
     peligro: async ({ comando }) => (RX_COMANDO_SEGURO.test(comando) ? null : `Ejecutar en tu PC: ${comando}`),
@@ -158,6 +297,8 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_escribir',
     grupo: 'pc',
+    construye: ({ ruta }, ctx) => esRutaDeCodigoPc(ruta, ctx),
+    detalleAutorizacion: ({ ruta }) => `archivo PC: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo de texto en la PC de la persona.',
     parametros: obj({ ruta: s('ruta absoluta'), contenido: s('texto completo') }),
     peligro: async ({ ruta }) => `Escribir el archivo ${ruta} en tu PC`,
@@ -202,6 +343,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
+    detalleAutorizacion: ({ puesto, chat }) => `destinatario WhatsApp: ${puesto} / ${chat}`,
     descripcion: 'Envía un mensaje por el WhatsApp del puesto a un chat. Siempre pide el sí de la persona antes.',
     parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat'), texto: s('mensaje completo') }),
     peligro: async ({ chat, texto }) => `Enviar por WhatsApp a «${chat}»:\n${String(texto).slice(0, 500)}`,
@@ -215,6 +357,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'api_consultar',
     grupo: 'apis',
+    construye: ({ metodo }, ctx) => ctx.conectores.esEscritura(metodo),
     descripcion: 'Consulta una app de la empresa por su API (ver la documentación de cada app en tus instrucciones). GET para leer; otros métodos solo si la app lo permite (piden el sí).',
     parametros: obj(
       {
@@ -245,7 +388,7 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'navegador', 'pc', 'whatsapp', 'apis']
+export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis']
 
 // extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar }
 export function herramientasPara(usuario, grupos, extras = {}) {
@@ -254,5 +397,6 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!usuario.puede_pc) permitidos.delete('pc')
   if (!extras.whatsapp) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
+  if (!extras.tickets) permitidos.delete('tickets')
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

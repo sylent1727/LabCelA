@@ -2,7 +2,7 @@
 //
 // «Nunca se queda sin contestar»: la cabeza es Claude solo si hay llave y no se pasó el tope mensual.
 // Si no hay llave, se llegó al tope, o Claude falla (crédito, saturación, caída), decide DeepSeek (el obrero).
-import { proveedorClaude, proveedorCompatibleOpenAI, transcriptorOpenRouter } from './llm.js'
+import { proveedorClaude, proveedorCompatibleOpenAI, proveedorCodex, transcriptorOpenRouter } from './llm.js'
 
 export function proveedorPrueba(papel) {
   return {
@@ -44,6 +44,10 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz }) {
     const g = ajustes.general()
     if (g.modo_prueba) return proveedorPrueba(papel)
     if (fabrica) return fabrica(p, papel)
+    if (p.proveedor === 'codex') {
+      const c = ajustes.general().codex || {}
+      return proveedorCodex({ comando: c.comando || 'codex', modo: c.modo || 'exec' })
+    }
     if (p.proveedor === 'claude') {
       return proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
     }
