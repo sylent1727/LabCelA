@@ -185,14 +185,43 @@ async function descargarDmg(base, nombre) {
   return destino
 }
 
+// Respaldo si el servidor del equipo no puede (viejo, apagado o sin acceso a GitHub): las ligas públicas de descarga
+// del último Release (sin la API de GitHub, que tiene límite por hora).
+const REPO_PUBLICO = 'sylent1727/LabCelA'
+async function infoDirecta() {
+  const base = `https://github.com/${REPO_PUBLICO}/releases/latest/download`
+  const leer = async (n) => {
+    const r = await fetch(`${base}/${n}`, { signal: AbortSignal.timeout(15000) })
+    return r.ok ? r.text() : ''
+  }
+  const [win, mac] = await Promise.all([leer('latest.yml'), leer('latest-mac.yml')])
+  const version = /^version:\s*(\S+)/m.exec(win || mac)?.[1]
+  if (!version) throw new Error('GitHub no respondió con la versión más nueva')
+  const archivos = [...`${win}\n${mac}`.matchAll(/url:\s*([\w.-]+)/g)].map((m) => m[1])
+  return { base, info: { version, archivos } }
+}
+async function infoActualizacion() {
+  const base = `${origenPermitido}/api/actualizaciones`
+  let motivo
+  try {
+    const r = await fetch(`${base}/info`, { signal: AbortSignal.timeout(15000) })
+    if (r.ok) return { base, info: await r.json() }
+    motivo = (await r.json().catch(() => ({}))).error || `El servidor respondió ${r.status}`
+  } catch (e) {
+    motivo = e.message
+  }
+  try {
+    return await infoDirecta()
+  } catch {
+    throw new Error(motivo)
+  }
+}
+
 async function buscarActualizacion(manual = false) {
   if (!origenPermitido) return
-  const base = `${origenPermitido}/api/actualizaciones`
   try {
     if (!app.isPackaged) throw new Error('Las actualizaciones solo funcionan en la app instalada.')
-    const r = await fetch(`${base}/info`, { signal: AbortSignal.timeout(15000) })
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `El servidor respondió ${r.status}`)
-    const info = await r.json()
+    const { base, info } = await infoActualizacion()
     if (!masNueva(info.version, app.getVersion())) {
       if (manual) dialog.showMessageBox(ventana, { message: `Tienes la versión más nueva (${app.getVersion()}).` })
       return
@@ -210,11 +239,12 @@ async function buscarActualizacion(manual = false) {
             buttons: ['Reiniciar y actualizar', 'Después'],
             cancelId: 1,
             message: `LabCel IA ${i.version} está lista`,
-            detail: 'Se instala al reiniciar la app (o la próxima vez que la cierres).',
+            detail: 'La app se cierra, se actualiza sola (sin ventanas de instalación) y se vuelve a abrir en unos segundos. Tu sesión se queda.',
           })
           if (d.response === 0) {
             saliendo = true
-            actualizador.quitAndInstall()
+            // En silencio (sin el asistente de instalación) y vuelve a abrir la app al terminar.
+            actualizador.quitAndInstall(true, true)
           }
         })
         actualizador.on('error', (e) => manual && dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message }))
