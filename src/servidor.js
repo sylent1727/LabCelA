@@ -3,7 +3,6 @@ import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import crypto from 'node:crypto'
 import { RAIZ } from './config.js'
 import { registrar } from './db.js'
 import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
@@ -25,6 +24,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const publicoDir = path.join(RAIZ, 'public')
   const carpetaSkillsPropias = config.carpetasSkills[0]
   const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
+  const puedeAutorizar = (u) => esAdmin(u) || !!u.puede_autorizar
 
   const rutas = []
   const ruta = (metodo, patron, fn, opciones = {}) => {
@@ -145,13 +145,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const latido = setInterval(() => abierto && res.write(': latido\n\n'), 15000)
     const pedirAprobacion = (descripcion, meta = {}) =>
       new Promise((resolve) => {
-        const id = crypto.randomUUID()
         const vence = new Date(Date.now() + 5 * 60000).toISOString().replace('T', ' ').slice(0, 19)
         const detalle = String(meta.detalle || descripcion).slice(0, 2000)
         const autorizacionId = Number(db.prepare(
           `INSERT INTO autorizaciones (solicitante_id, conversacion_id, obrero, detalle, vence)
            VALUES (?, ?, ?, ?, ?)`
         ).run(u.id, Number(p.id), String(meta.obrero || 'obrero'), detalle, vence).lastInsertRowid)
+        if (meta.soloConsulta) {
+          db.prepare("UPDATE autorizaciones SET resultado = 'solo consulta', contestada = datetime('now') WHERE id = ?").run(autorizacionId)
+          resolve(false)
+          return
+        }
         // Prepara avisos en la bandeja local. No abre WhatsApp ni llama a enviar().
         const aviso = `Solicitud de autorización en LabCelA\nSolicita: ${u.nombre}\n${detalle}\nVence: ${vence}`.slice(0, 1200)
         for (const destino of db.prepare("SELECT id, chat_autorizaciones FROM puestos WHERE whatsapp = 1 AND trim(chat_autorizaciones) <> ''").all()) {
@@ -159,13 +163,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
             .run(autorizacionId, destino.id, destino.chat_autorizaciones, aviso)
         }
         const timer = setTimeout(() => {
-          aprobaciones.delete(id)
+          aprobaciones.delete(autorizacionId)
           db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(autorizacionId)
           db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE autorizacion_id = ? AND estado = 'preparado'").run(autorizacionId)
           resolve(false)
         }, 5 * 60000)
-        aprobaciones.set(id, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion })
-        emitir({ tipo: 'aprobacion', id, descripcion, puedeAutorizar: !!u.puede_autorizar })
+        aprobaciones.set(autorizacionId, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion })
+        emitir({ tipo: 'aprobacion', id: autorizacionId, descripcion, puedeAutorizar: puedeAutorizar(u) })
       })
     try {
       await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, sinGuardadas: !!cuerpo.sin_guardadas, emitir, pedirAprobacion })
@@ -213,10 +217,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { max: 18 * 1024 * 1024 })
 
   ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
-    const a = aprobaciones.get(p.id)
-    if (!a || (a.usuarioId !== u.id && !u.puede_autorizar)) throw error(404, 'Aprobación no encontrada, vencida o sin permiso para autorizar')
+    const a = aprobaciones.get(Number(p.id))
+    if (!a) throw error(404, 'Aprobación no encontrada o vencida')
+    if (!puedeAutorizar(u)) throw error(403, 'No tienes permiso para autorizar')
     clearTimeout(a.timer)
-    aprobaciones.delete(p.id)
+    aprobaciones.delete(Number(p.id))
     const actualizada = db.prepare("UPDATE autorizaciones SET resultado = ?, contestada = datetime('now'), autorizador_id = ? WHERE id = ? AND resultado = 'pendiente' AND vence > datetime('now')").run(cuerpo.si ? 'aprobó' : 'rechazó', u.id, a.id).changes
     if (!actualizada) {
       db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(a.id)
@@ -229,7 +234,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { ok: true })
   })
   ruta('GET', '/api/aprobaciones', async (req, res, { u }) => {
-    const ids = [...aprobaciones.values()].filter((a) => u.puede_autorizar || a.usuarioId === u.id).map((a) => a.id)
+    const ids = [...aprobaciones.values()].filter((a) => puedeAutorizar(u) || a.usuarioId === u.id).map((a) => a.id)
     if (!ids.length) return json(res, 200, [])
     const signos = ids.map(() => '?').join(',')
     json(res, 200, db.prepare(

@@ -58,11 +58,14 @@ test('tickets: lista y lee solo dentro de la carpeta configurada', async () => {
   fs.writeFileSync(path.join(sub, 'folio-1.txt'), 'Pantalla no enciende')
   const fuera = fs.mkdtempSync(path.join(os.tmpdir(), 'tickets-fuera-'))
   fs.writeFileSync(path.join(fuera, 'privado.txt'), 'Fuera')
+  fs.symlinkSync(path.join(fuera, 'privado.txt'), path.join(sub, 'enlace.txt'))
   try {
     assert.deepEqual(listarTickets(base), ['2026/folio-1.txt'])
     assert.equal(await leerTicket(base, '2026/folio-1.txt'), 'Pantalla no enciende')
     assert.throws(() => listarTickets(base, '../tickets-fuera'), /fuera/i)
     await assert.rejects(leerTicket(base, path.join(fuera, 'privado.txt')), /fuera/i)
+    assert.deepEqual(listarTickets(base), ['2026/folio-1.txt'], 'la lista omite symlinks que salen de la carpeta')
+    await assert.rejects(leerTicket(base, '2026/enlace.txt'), /fuera/i, 'la lectura rechaza el symlink hacia fuera')
     assert.equal(fs.readFileSync(path.join(sub, 'folio-1.txt'), 'utf8'), 'Pantalla no enciende', 'la lectura no modifica el ticket')
   } finally {
     fs.rmSync(base, { recursive: true, force: true })

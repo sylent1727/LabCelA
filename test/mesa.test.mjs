@@ -115,6 +115,7 @@ function orquestadorDe(ctx, { triaje, cabeza, obrero, config = {} }) {
     navegador: null,
     puente: crearPuente(),
     espacioDe: () => dir,
+    whatsapp: ctx.whatsapp || null,
     config,
   })
   return { orq, cabezaF, obreroF, dir }
@@ -174,7 +175,7 @@ test('orquestador: acción peligrosa pide el sí; si dicen que no, no se hace', 
 
 test('modo solo consulta bloquea cambios aunque el obrero los pida', async () => {
   const ctx = base()
-  let pidioAprobacion = false
+  const solicitudesSoloConsulta = []
   const { orq, dir } = orquestadorDe(ctx, {
     triaje: { ruta: 'herramientas', grupos: ['archivos'], skills: [] },
     config: { solo_consulta: true },
@@ -188,10 +189,49 @@ test('modo solo consulta bloquea cambios aunque el obrero los pida', async () =>
     usuario: ctx.vic,
     conversacionId: nuevaConv(ctx.db, ctx.vic),
     texto: 'guarda una nota',
-    pedirAprobacion: async () => (pidioAprobacion = true),
+    pedirAprobacion: async (_descripcion, meta) => (solicitudesSoloConsulta.push(meta), false),
   })
   assert.equal(fs.existsSync(path.join(dir, 'nota.txt')), false)
-  assert.equal(pidioAprobacion, false, 'solo consulta bloquea antes de pedir autorización')
+  assert.equal(solicitudesSoloConsulta.length, 1, 'la construcción queda registrada sin esperar aprobación')
+  assert.equal(solicitudesSoloConsulta[0].soloConsulta, true)
+})
+
+test('solo consulta no solicita ni ejecuta PC/WhatsApp peligrosos y registra las construcciones', async () => {
+  const ctx = base()
+  let ejecucionesPc = 0
+  let enviosWa = 0
+  ctx.whatsapp = {
+    puestosDe: () => [{ id: 1, nombre: 'Caja', whatsapp: true }],
+    permitido: () => ({ id: 1 }),
+    enviar: async () => { enviosWa++; return 'enviado' },
+  }
+  const dir = tmp()
+  const puente = { enviar: async () => { ejecucionesPc++; return { ok: true } } }
+  let llamadasModelo = 0
+  const obrero = proveedorFalso('obrero', async (p) => {
+    if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["pc","whatsapp","archivos"],"skills":[]}' }
+    if (!llamadasModelo++) return { llamadas: [
+      { id: 'p1', nombre: 'pc_abrir', args: { objetivo: 'calculadora' } },
+      { id: 'w1', nombre: 'whatsapp_enviar', args: { puesto: 'Caja', chat: 'Ana', texto: 'hola' } },
+      { id: 'f1', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'borrador' } },
+    ] }
+    return { texto: 'No ejecuté acciones en solo consulta.' }
+  })
+  const orq = crearOrquestador({
+    db: ctx.db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, obtenerSkills: () => new Map(), carpetasSkills: [],
+    navegador: null, puente, espacioDe: () => dir, whatsapp: ctx.whatsapp, config: { solo_consulta: true },
+  })
+  const registros = []
+  const r = await orq.preguntar({
+    usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'abre la calculadora y manda hola',
+    pedirAprobacion: async (_d, meta) => (registros.push(meta), false),
+  })
+  assert.match(r.texto, /No ejecuté acciones/)
+  assert.equal(ejecucionesPc, 0)
+  assert.equal(enviosWa, 0)
+  assert.equal(registros.length, 1)
+  assert.equal(registros[0].soloConsulta, true)
+  assert.equal(fs.existsSync(path.join(dir, 'nota.txt')), false)
 })
 
 test('orquestador: tope diario frena sin llamar a ningún modelo', async () => {
@@ -291,6 +331,65 @@ test('HTTP: login, CSRF, permisos de admin y pregunta en vivo (SSE)', async () =
     servidor.close()
   }
 })
+
+test('autorizaciones HTTP: el solicitante no puede aprobar y otra persona aprueba el ID de la lista', async () => {
+  const datos = tmp()
+  const config = {
+    puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [path.join(datos, 'skills')],
+    navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '', solo_consulta: false,
+  }
+  const db = abrirBase(':memory:')
+  crearUsuario(db, { usuario: 'luz', nombre: 'Luz', clave: 'clave-luz-123' })
+  crearUsuario(db, { usuario: 'omar', nombre: 'Omar', clave: 'clave-omar-123', puedeAutorizar: true })
+  let llamadas = 0
+  const obrero = proveedorFalso('obrero', (p) => {
+    if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["archivos"],"skills":[]}' }
+    return llamadas++ === 0
+      ? { llamadas: [{ id: 'w1', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'hola' } }] }
+      : { texto: 'Listo.' }
+  })
+  const { servidor } = armar(config, { db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, navegador: {} })
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${servidor.address().port}`
+  const entrar = async (usuario, clave) => {
+    const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mesa': '1' }, body: JSON.stringify({ usuario, clave }) })
+    return r.headers.get('set-cookie').split(';')[0]
+  }
+  const luz = await entrar('luz', 'clave-luz-123')
+  const omar = await entrar('omar', 'clave-omar-123')
+  const pedir = (metodo, ruta, cuerpo, cookie) => fetch(url + ruta, {
+    method: metodo, headers: { 'content-type': 'application/json', 'x-mesa': '1', cookie }, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+  })
+  let pregunta
+  try {
+    const conv = await (await pedir('POST', '/api/conversaciones', {}, luz)).json()
+    pregunta = await pedir('POST', `/api/conversaciones/${conv.id}/preguntar`, { texto: 'guarda nota' }, luz)
+    let visibles
+    for (let i = 0; i < 100; i++) {
+      visibles = await (await pedir('GET', '/api/aprobaciones', undefined, omar)).json()
+      if (visibles.length) break
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    const propias = await (await pedir('GET', '/api/aprobaciones', undefined, luz)).json()
+    assert.ok(visibles.length, 'la solicitud aparece en la lista de quien puede autorizar')
+    assert.equal(propriasId(propias), visibles[0].id, 'ambas listas y la ruta usan el mismo ID')
+    assert.equal((await pedir('POST', `/api/aprobaciones/${propias[0].id}`, { si: true }, luz)).status, 403)
+    assert.equal((await pedir('POST', `/api/aprobaciones/${visibles[0].id}`, { si: true }, omar)).status, 200)
+    const sse = await pregunta.text()
+    assert.match(sse, /"puedeAutorizar":false/, 'el solicitante sin permiso no recibe acción de aprobar')
+    assert.equal(db.prepare('SELECT resultado FROM autorizaciones WHERE id = ?').get(visibles[0].id).resultado, 'aprobó')
+    const app = await (await fetch(url + '/app.js')).text()
+    assert.match(app, /if \(!ev\.puedeAutorizar\)/)
+    assert.match(app, /puedeAutorizar \? `<div class="fila">/)
+  } finally {
+    const pendientes = await pedir('GET', '/api/aprobaciones', undefined, omar).then((r) => r.json()).catch(() => [])
+    for (const a of pendientes) await pedir('POST', `/api/aprobaciones/${a.id}`, { si: false }, omar).catch(() => {})
+    servidor.closeAllConnections()
+    servidor.close()
+  }
+})
+
+const propriasId = (lista) => lista[0]?.id
 
 // Navegador real (Edge/Chrome instalado). Solo corre con MESA_PRUEBA_NAVEGADOR=1.
 test('navegador real: foto de texto, escribir y clic peligroso detectado', { skip: process.env.MESA_PRUEBA_NAVEGADOR !== '1' }, async () => {

@@ -126,10 +126,11 @@ async function actualizarAprobaciones() {
   if (!caja || !yo) return
   try {
     const lista = await api('GET', '/api/aprobaciones')
+    const puedeAutorizar = yo.usuario.puede_autorizar || esAdminRol(yo.usuario.rol)
     caja.hidden = !lista.length
     caja.innerHTML = lista.map((a) => `<div class="aprobar"><strong>Autorización pendiente · ${esc(a.solicitante)}</strong>
       <div>${esc(a.detalle)}<br><small class="tenue">Obrero: ${esc(a.obrero)} · conversación ${a.conversacion_id} · vence ${esc(a.vence)}</small></div>
-      <div class="fila"><button class="primario" data-aprobacion="${a.id}" data-si="1">Aprobar</button><button data-aprobacion="${a.id}" data-si="0">Rechazar</button></div></div>`).join('')
+      ${puedeAutorizar ? `<div class="fila"><button class="primario" data-aprobacion="${a.id}" data-si="1">Aprobar</button><button data-aprobacion="${a.id}" data-si="0">Rechazar</button></div>` : '<small class="tenue">Esperando a una persona autorizada.</small>'}</div>`).join('')
     $$('[data-aprobacion]', caja).forEach((b) => b.addEventListener('click', async () => {
       try {
         await api('POST', `/api/aprobaciones/${b.dataset.aprobacion}`, { si: b.dataset.si === '1' })
@@ -494,6 +495,12 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
 function pedirSi(ev) {
   const d = document.createElement('div')
   d.className = 'aprobar'
+  if (!ev.puedeAutorizar) {
+    d.innerHTML = `<strong>Autorización solicitada</strong><div>${esc(ev.descripcion)}</div><small class="tenue">Esperando a una persona autorizada.</small>`
+    $('#mensajes').append(d)
+    d.scrollIntoView({ block: 'end' })
+    return
+  }
   d.innerHTML = `<strong>¿Lo permites?</strong><div>${esc(ev.descripcion)}</div>
     <div class="fila"><button class="primario" data-si="1">Sí, hazlo</button><button data-si="0">No</button></div>`
   d.querySelectorAll('button').forEach((b) =>
