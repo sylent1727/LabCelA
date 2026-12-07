@@ -183,6 +183,21 @@ function agregarMensaje(rol, texto) {
     b.addEventListener('click', () => vozAlta.hablar(texto))
     d.append(b)
   }
+  // Administradores: guardar esta respuesta (con la pregunta de arriba) como respuesta oficial.
+  if (rol === 'assistant' && esAdminRol(yo?.usuario?.rol)) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'enlace leer'
+    b.title = 'Guardar como respuesta oficial: la próxima vez que pregunten lo mismo se contesta sin IA'
+    b.textContent = '📌'
+    b.addEventListener('click', () => {
+      let previo = d.previousElementSibling
+      while (previo && !previo.matches('.msj.user')) previo = previo.previousElementSibling
+      const pregunta = (previo?.textContent || '').split('📎')[0].trim().slice(0, 300)
+      guardarComoRespuesta(pregunta, texto)
+    })
+    d.append(b)
+  }
   $('#mensajes').append(d)
   d.scrollIntoView({ block: 'end' })
   return d
@@ -308,7 +323,8 @@ $('#a-fondo').addEventListener('click', () => {
 // Manda una pregunta (con sus archivos) y muestra el avance en vivo. Devuelve el texto de la respuesta ('' si falló).
 // voz = true: la persona habló por el micrófono (la respuesta viene corta, para leerse en voz alta).
 // fondo = true: sin modo ahorro para esta pregunta (decide Claude).
-async function enviarPregunta(texto, listos = [], { voz = false, fondo = false } = {}) {
+// sinGuardadas = true: no contestar con una respuesta guardada (la persona dijo «no es lo que buscaba»).
+async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, sinGuardadas = false } = {}) {
   if (ocupado) return ''
   if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
@@ -329,7 +345,7 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false }
     const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mesa': '1' },
-      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id), voz, fondo }),
+      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id), voz, fondo, sin_guardadas: sinGuardadas }),
     })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`)
     const lector = r.body.getReader()
@@ -344,7 +360,11 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false }
         const bloque = buf.slice(0, i)
         buf = buf.slice(i + 2)
         const dato = bloque.split('\n').find((l) => l.startsWith('data: '))
-        if (dato) manejarEvento(JSON.parse(dato.slice(6)), linea, (t) => (respuesta = t))
+        if (dato)
+          manejarEvento(JSON.parse(dato.slice(6)), linea, (t, ev, msj) => {
+            respuesta = t
+            if (ev.guardada) botonOtraVez(msj, texto)
+          })
       }
     }
   } catch (err) {
@@ -358,7 +378,22 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false }
   return respuesta
 }
 
+// Bajo una respuesta guardada: si no era eso, se vuelve a preguntar a la IA.
+function botonOtraVez(msj, texto) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = 'enlace otra-vez'
+  b.textContent = '🤖 No es lo que buscaba: preguntar a la IA'
+  b.addEventListener('click', async () => {
+    b.remove()
+    const respuesta = await enviarPregunta(texto, [], { sinGuardadas: true })
+    if (respuesta && leerSiempre()) vozAlta.hablar(respuesta)
+  })
+  msj.append(b)
+}
+
 const NOMBRES_RUTA = {
+  guardada: 'Respuesta guardada por la empresa (sin IA, no gasta)',
   directa: 'Respuesta directa del obrero',
   herramientas: 'Obrero con herramientas',
   cabeza: 'La cabeza reparte el trabajo',
@@ -373,8 +408,8 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
   } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
   else if (ev.tipo === 'respuesta') {
-    agregarMensaje('assistant', ev.texto)
-    alResponder(ev.texto)
+    const msj = agregarMensaje('assistant', ev.texto)
+    alResponder(ev.texto, ev, msj)
   }
   else if (ev.tipo === 'uso') {
     const d = document.createElement('div')
@@ -666,10 +701,13 @@ $('#form-clave').addEventListener('submit', async (e) => {
 $$('.sub-pestanas button').forEach((b) => b.addEventListener('click', () => abrirAdmin(b.dataset.sub)))
 async function abrirAdmin(sub) {
   $$('.sub-pestanas button').forEach((x) => x.classList.toggle('activa', x.dataset.sub === sub))
-  const c = $('#admin-contenido')
+  // Cada apertura pinta en su propia caja: si se abre otra sub-pestaña antes de que termine de cargar,
+  // la vieja queda fuera de la página y no pisa a la nueva.
+  const c = document.createElement('div')
   c.innerHTML = '<p class="tenue">Cargando…</p>'
+  $('#admin-contenido').replaceChildren(c)
   try {
-    await ({ usuarios: adminUsuarios, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
+    await ({ usuarios: adminUsuarios, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -1095,6 +1133,115 @@ async function abrirDev() {
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
+}
+
+// ---------- respuestas guardadas ----------
+// Borrador que llega del chat con «📌 Guardar como respuesta».
+let borradorRespuesta = null
+function guardarComoRespuesta(pregunta, respuesta) {
+  borradorRespuesta = { pregunta, respuesta }
+  $('#pestana-admin').click()
+  abrirAdmin('respuestas')
+}
+
+async function adminRespuestas(c) {
+  const { respuestas, puestos } = await api('GET', '/api/admin/respuestas')
+  const opcionesPuesto = (sel) =>
+    `<option value="">Todos</option>${puestos.map((p) => `<option value="${p.id}" ${Number(sel) === p.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}`
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Respuestas guardadas</h3>
+      <p class="tenue">La respuesta oficial a lo que siempre preguntan (precios, horarios, garantías, políticas). Si alguien pregunta lo mismo, se contesta <strong>sin IA</strong>: gratis, al instante y siempre igual. Si se parece pero no tanto, la IA la usa como respuesta oficial. En el chat, junto a cada respuesta, el botón 📌 la guarda aquí.</p>
+      <div class="fila"><input id="r-probar" placeholder="Prueba una pregunta como la escribiría alguien del equipo…" style="flex:1"><button id="r-probar-btn">Probar</button></div>
+      <div id="r-probar-res" class="tenue"></div>
+    </div>
+    <div class="tarjeta"><h3 id="r-titulo">Nueva respuesta</h3>
+      <form id="f-respuesta" class="columna">
+        <input type="hidden" name="rid">
+        <label class="campo">Pregunta <input name="pregunta" required maxlength="300" placeholder="¿Cuánto tarda una reparación de pantalla?"></label>
+        <label class="campo">Otras formas de preguntarlo <small class="tenue">(una por línea; ayudan a reconocerla)</small>
+          <textarea name="variantes" rows="3" placeholder="en cuánto tiempo me entregan la pantalla&#10;tiempo de entrega cambio de display"></textarea></label>
+        <label class="campo">Respuesta oficial <textarea name="respuesta" rows="5" required maxlength="4000"></textarea></label>
+        <div class="fila">
+          <label>Para: <select name="puesto_id">${opcionesPuesto('')}</select></label>
+          <label><input type="checkbox" name="activa" checked> Activa</label>
+          <button class="primario">Guardar</button>
+          <button type="button" id="r-cancelar" hidden>Cancelar edición</button>
+        </div>
+      </form>
+    </div>
+    <div class="tarjeta"><h3>Guardadas (${respuestas.length})</h3>
+      ${
+        respuestas.length
+          ? `<table><thead><tr><th>Pregunta</th><th>Para</th><th>Usos</th><th></th></tr></thead><tbody>
+        ${respuestas
+          .map(
+            (r) => `<tr data-id="${r.id}" class="${r.activa ? '' : 'tenue'}">
+          <td><strong>${esc(r.pregunta)}</strong>${r.variantes ? ` <small class="tenue">(+${r.variantes.split('\n').length} formas)</small>` : ''}${r.activa ? '' : ' <small>(inactiva)</small>'}
+            <div class="tenue">${esc(r.respuesta.slice(0, 140))}${r.respuesta.length > 140 ? '…' : ''}</div></td>
+          <td>${esc(r.puesto || 'Todos')}</td><td>${r.usos}</td>
+          <td class="fila"><button data-editar>Editar</button><button data-borrar>Borrar</button></td></tr>`,
+          )
+          .join('')}</tbody></table>`
+          : '<p class="tenue">Todavía no hay. Empieza por las 5 o 10 preguntas que más hacen en mostrador.</p>'
+      }
+    </div>`
+  const f = $('#f-respuesta', c)
+  const llenar = (r = {}) => {
+    f.rid.value = r.id || ''
+    f.pregunta.value = r.pregunta || ''
+    f.variantes.value = r.variantes || ''
+    f.respuesta.value = r.respuesta || ''
+    f.puesto_id.value = r.puesto_id || ''
+    f.activa.checked = r.activa !== false
+    $('#r-titulo', c).textContent = r.id ? 'Editar respuesta' : 'Nueva respuesta'
+    $('#r-cancelar', c).hidden = !r.id
+  }
+  if (borradorRespuesta) {
+    llenar(borradorRespuesta)
+    borradorRespuesta = null
+    f.pregunta.focus()
+  }
+  $('#r-cancelar', c).addEventListener('click', () => llenar())
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    try {
+      await api('POST', '/api/admin/respuestas', {
+        id: f.rid.value || undefined,
+        pregunta: f.pregunta.value,
+        variantes: f.variantes.value,
+        respuesta: f.respuesta.value,
+        puesto_id: f.puesto_id.value || null,
+        activa: f.activa.checked,
+      })
+      abrirAdmin('respuestas')
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $$('tr[data-id]', c).forEach((tr) => {
+    const r = respuestas.find((x) => x.id === Number(tr.dataset.id))
+    $('[data-editar]', tr).addEventListener('click', () => {
+      llenar(r)
+      f.scrollIntoView({ block: 'start' })
+    })
+    $('[data-borrar]', tr).addEventListener('click', async () => {
+      if (!confirm(`¿Borrar la respuesta guardada «${r.pregunta}»? No se puede deshacer (puedes desactivarla en vez de borrarla).`)) return
+      await api('DELETE', `/api/admin/respuestas/${r.id}`).catch((er) => alert(er.message))
+      abrirAdmin('respuestas')
+    })
+  })
+  const probar = async () => {
+    const texto = $('#r-probar', c).value.trim()
+    if (!texto) return
+    const r = await api('POST', '/api/admin/respuestas/probar', { texto })
+    $('#r-probar-res', c).innerHTML = r.directa
+      ? `✅ Contesta sin IA con: <strong>${esc(r.directa.pregunta)}</strong> (parecido ${Math.round(r.directa.puntaje * 100)}%)`
+      : r.parecidas.length
+        ? `🤖 Contesta la IA, usando como respuesta oficial: ${r.parecidas.map((p) => `<strong>${esc(p.pregunta)}</strong> (${Math.round(p.puntaje * 100)}%)`).join(', ')}. Para que conteste sin IA, agrega esa forma de preguntarlo a «Otras formas».`
+        : '🤖 Ninguna se parece: contesta la IA.'
+  }
+  $('#r-probar-btn', c).addEventListener('click', probar)
+  $('#r-probar', c).addEventListener('keydown', (e) => e.key === 'Enter' && probar())
 }
 
 async function adminConsumo(c) {

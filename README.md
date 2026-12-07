@@ -98,6 +98,16 @@ Botones junto a la caja del chat:
 - La primera vez, Windows o Mac preguntan si LabCel IA puede usar el micrófono y la cámara. Si se negó: Windows → Configuración → Privacidad → Micrófono / Cámara; Mac → Configuración del Sistema → Privacidad y seguridad → Micrófono / Cámara.
 - «En tiempo real» aquí es por turnos: escucha, contesta y vuelve a escuchar (como un walkie-talkie automático). No analiza video continuo: toma una foto en cada turno, que es lo que se puede pagar con centavos.
 
+## Respuestas guardadas
+
+La respuesta oficial a lo que siempre preguntan (precios, horarios, garantías, políticas). Se contesta **sin IA**: gratis, al instante y siempre igual para todos.
+
+- **Administración → Respuestas guardadas**: escribe la pregunta, otras formas de preguntarlo (una por línea) y la respuesta. Puede ser para todos o solo para un puesto. Se puede desactivar sin borrarla.
+- En el chat, cada respuesta tiene **📌** (solo administradores): la guarda con la pregunta de arriba para corregirla y dejarla oficial.
+- **Probar**: escribe una pregunta como la haría alguien del equipo y te dice si contestaría la guardada o la IA.
+- Si alguien pregunta lo mismo (o una de sus formas), contesta la guardada. Si se parece pero pide algo más, la IA la recibe como respuesta oficial y la usa. Debajo de una guardada sale **«No es lo que buscaba: preguntar a la IA»**.
+- La comparación es por palabras clave (sin acentos, sin palabras de relleno, plurales): no usa modelo. «Usos» dice cuántas veces contestó cada una.
+
 ## Skills
 
 Administración → **Skills** → «Subir carpeta de skills»: elige la carpeta que contiene las skills (mismo formato que Claude: una carpeta por skill con `SKILL.md`). También puedes crear una nueva o «basar una nueva» en otra existente, y darlas por persona o por puesto. La **descripción** es lo único que ve la cabeza: hazla clara y corta.

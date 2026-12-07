@@ -173,6 +173,20 @@ CREATE TABLE IF NOT EXISTS lecturas (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Respuestas guardadas: la respuesta oficial a las preguntas de siempre. Se contestan sin IA (src/respuestas.js).
+CREATE TABLE IF NOT EXISTS respuestas_guardadas (
+  id INTEGER PRIMARY KEY,
+  pregunta TEXT NOT NULL,
+  variantes TEXT NOT NULL DEFAULT '',             -- otras formas de preguntarlo, una por línea
+  respuesta TEXT NOT NULL,
+  puesto_id INTEGER REFERENCES puestos(id) ON DELETE CASCADE,  -- NULL = para todos
+  activa INTEGER NOT NULL DEFAULT 1,
+  usos INTEGER NOT NULL DEFAULT 0,
+  ultimo_uso TEXT,
+  creado_por INTEGER,
+  actualizado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,

@@ -15,6 +15,7 @@ import { buscar, paquetesDe } from './conocimiento.js'
 import { indiceSkills, skillsDe, textoSkill } from './skills.js'
 import { herramientasPara, recortar, GRUPOS } from './herramientas.js'
 import { costoUsd } from './llm.js'
+import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
@@ -273,7 +274,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   }
 
   // ---------- punto de entrada ----------
-  async function preguntar({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, emitir = () => {}, pedirAprobacion = async () => false }) {
+  // sinGuardadas = true: la persona dijo «no es lo que buscaba» a una respuesta guardada; esta vez contesta la IA.
+  async function preguntar({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, sinGuardadas = false, emitir = () => {}, pedirAprobacion = async () => false }) {
     const tope = usuario.tope_diario_usd
     if (tope > 0 && gastoHoy(usuario.id) >= tope) {
       const aviso = `Llegaste a tu tope de hoy (${tope} USD). Pídele al administrador que lo suba o espera a mañana.`
@@ -294,7 +296,20 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       }
     }
 
-    // 0) Saludos, gracias, «ok»: sin modelo, no gasta.
+    // 0) Respuesta guardada por la empresa (precios, horarios, políticas): sin modelo, no gasta, siempre igual.
+    const guardadas = fondo || sinGuardadas ? { directa: null, parecidas: [] } : buscarGuardadas(db, usuario, texto)
+    if (guardadas.directa && !adjuntos.length) {
+      const g = guardadas.directa
+      guardarPregunta()
+      db.prepare('INSERT INTO mensajes (conversacion_id, rol, texto) VALUES (?, ?, ?)').run(conv.id, 'assistant', g.respuesta)
+      anotarUso(db, g.id)
+      emitir({ tipo: 'ruta', ruta: 'guardada' })
+      emitir({ tipo: 'respuesta', texto: g.respuesta, guardada: { id: g.id, pregunta: g.pregunta } })
+      emitir({ tipo: 'uso', usd: 0, hoy: Number(gastoHoy(usuario.id).toFixed(4)), ruta: 'guardada' })
+      return { texto: g.respuesta, gasto: 0, ruta: 'guardada', guardada: g.id }
+    }
+
+    // Saludos, gracias, «ok»: sin modelo, no gasta.
     const trivial = ahorro && !adjuntos.length ? respuestaTrivial(texto, usuario.nombre) : null
     if (trivial) {
       guardarPregunta()
@@ -305,7 +320,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       return { texto: trivial, gasto: 0, ruta: 'sin_modelo' }
     }
 
-    const ctxTexto = contexto(usuario, conv, texto, ahorro)
+    const oficiales = bloqueGuardadas(guardadas.parecidas)
+    const ctxTexto = [oficiales, contexto(usuario, conv, texto, ahorro)].filter(Boolean).join('\n\n')
     guardarPregunta()
     const listaSkills = skillsDe(db, usuario, obtenerSkills())
     const nota = voz ? NOTA_VOZ : ahorro ? `\n\n(${NOTA_BREVE})` : ''

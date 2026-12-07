@@ -6,6 +6,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { RAIZ } from './config.js'
 import { registrar } from './db.js'
+import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
 import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, hashClave } from './auth.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude } from './conocimiento.js'
 import { leerChatImagenes } from './whatsapp.js'
@@ -145,7 +146,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         emitir({ tipo: 'aprobacion', id, descripcion })
       })
     try {
-      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, emitir, pedirAprobacion })
+      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, sinGuardadas: !!cuerpo.sin_guardadas, emitir, pedirAprobacion })
     } catch (e) {
       emitir({ tipo: 'error', texto: e.message })
     } finally {
@@ -613,6 +614,35 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (cuerpo.dar) db.prepare(`INSERT OR IGNORE INTO ${t[0]} (puesto_id, ${t[1]}) VALUES (?, ?)`).run(pid, valor)
     else db.prepare(`DELETE FROM ${t[0]} WHERE puesto_id = ? AND ${t[1]} = ?`).run(pid, valor)
     json(res, 200, { ok: true })
+  }, { admin: true })
+
+  // ---------- respuestas guardadas (admin) ----------
+  // La respuesta oficial a las preguntas de siempre; se contesta sin IA. Ver src/respuestas.js.
+  const con400 = (f) => {
+    try {
+      return f()
+    } catch (e) {
+      throw error(400, e.message)
+    }
+  }
+  ruta('GET', '/api/admin/respuestas', async (req, res) => {
+    json(res, 200, { respuestas: listarGuardadas(db), puestos: db.prepare('SELECT id, nombre FROM puestos ORDER BY nombre').all() })
+  }, { admin: true })
+  ruta('POST', '/api/admin/respuestas', async (req, res, { u, cuerpo }) => {
+    const id = con400(() => guardarRespuesta(db, cuerpo, u.id))
+    registrar(db, u.id, 'respuesta_guardada', String(cuerpo.pregunta || '').slice(0, 200))
+    json(res, 200, { id })
+  }, { admin: true })
+  ruta('DELETE', '/api/admin/respuestas/:id', async (req, res, { u, p }) => {
+    const r = db.prepare('SELECT pregunta FROM respuestas_guardadas WHERE id = ?').get(Number(p.id))
+    if (!r) throw error(404, 'No existe')
+    borrarRespuesta(db, p.id)
+    registrar(db, u.id, 'respuesta_borrada', r.pregunta)
+    json(res, 200, { ok: true })
+  }, { admin: true })
+  // Probar: qué contestaría la app a una pregunta (sin gastar), considerando todas las activas.
+  ruta('POST', '/api/admin/respuestas/probar', async (req, res, { cuerpo }) => {
+    json(res, 200, buscarGuardadas(db, null, String(cuerpo.texto || '').slice(0, 2000)))
   }, { admin: true })
 
   // ---------- WhatsApp por puesto ----------

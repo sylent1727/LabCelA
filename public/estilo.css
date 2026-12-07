@@ -67,6 +67,9 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 #dictar.grabando { background: var(--mal); color: #fff; border-color: var(--mal); font-size: .9rem; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 calc(var(--nivel, 0) * 6px) rgba(180, 35, 24, .35); }
 .msj .leer { float: right; margin: -.2rem -.3rem 0 .4rem; opacity: .55; font-size: .95rem; }
 .msj .leer:hover { opacity: 1; }
+.msj .otra-vez { display: block; margin-top: .5rem; font-size: .85rem; }
+.columna { display: grid; gap: .2rem; }
+.columna textarea { width: 100%; }
 .panel-camara { display: grid; gap: .5rem; padding: .7rem 1rem; border-top: 1px solid var(--borde); background: var(--panel); }
 .panel-camara video { max-height: 240px; max-width: 100%; border-radius: var(--radio); background: #000; justify-self: start; }
 .conversacion { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; padding: .6rem 1rem; border-top: 1px solid var(--borde); background: var(--acento-claro); }
