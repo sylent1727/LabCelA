@@ -84,6 +84,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
+  const guardadasActivas = () => (config.obtenerGuardadas ? !!config.obtenerGuardadas() : !!config.guardadas)
 
   function gastoHoy(usuarioId) {
     return db.prepare(`SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE usuario_id = ? AND date(creado) = date('now')`).get(usuarioId).t
@@ -297,7 +298,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
 
     // 0) Respuesta guardada por la empresa (precios, horarios, políticas): sin modelo, no gasta, siempre igual.
-    const guardadas = fondo || sinGuardadas ? { directa: null, parecidas: [] } : buscarGuardadas(db, usuario, texto)
+    const guardadas = fondo || sinGuardadas || !guardadasActivas() ? { directa: null, parecidas: [] } : buscarGuardadas(db, usuario, texto)
     if (guardadas.directa && !adjuntos.length) {
       const g = guardadas.directa
       guardarPregunta()

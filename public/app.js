@@ -86,6 +86,7 @@ async function refrescarYo() {
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
+  $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
   $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: DeepSeek (${yo.cabeza.respaldo})` : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
@@ -184,7 +185,7 @@ function agregarMensaje(rol, texto) {
     d.append(b)
   }
   // Administradores: guardar esta respuesta (con la pregunta de arriba) como respuesta oficial.
-  if (rol === 'assistant' && esAdminRol(yo?.usuario?.rol)) {
+  if (rol === 'assistant' && yo?.respuestas_guardadas && esAdminRol(yo?.usuario?.rol)) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'enlace leer'
@@ -1032,6 +1033,7 @@ async function abrirDev() {
         ${a.respaldo ? `<p class="aviso">Ahora mismo decide DeepSeek en lugar de Claude: ${esc(a.respaldo)}.</p>` : ''}
         <label class="fila"><input type="checkbox" id="d-prueba" ${a.modo_prueba ? 'checked' : ''}> <strong>Modo prueba</strong> — respuestas de ejemplo, no gasta nada (para probar pantallas, permisos e importaciones)</label>
         <label class="fila"><input type="checkbox" id="d-ahorro" ${a.ahorro !== false ? 'checked' : ''}> <strong>Modo ahorro</strong> — respuestas cortas, una sola llamada para lo simple, saludos sin IA, menos historial y Claude solo cuando alguien pulsa 🧠 «A fondo». Gasta ≈ 40–60% menos.</label>
+        <label class="fila"><input type="checkbox" id="d-guardadas" ${a.respuestas_guardadas ? 'checked' : ''}> <strong>Respuestas guardadas</strong> — respuestas oficiales que escribe un administrador (Administración → Respuestas guardadas) y se contestan sin IA. Solo para lo que casi no cambia (garantías, políticas); lo que cambia seguido, como horarios o precios, mejor que lo conteste la IA.</label>
       </div>
       <div class="tarjeta"><h3>Llaves</h3>
         ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
@@ -1088,6 +1090,7 @@ async function abrirDev() {
         llaves,
         modo_prueba: $('#d-prueba', c).checked,
         ahorro: $('#d-ahorro', c).checked,
+        respuestas_guardadas: $('#d-guardadas', c).checked,
         modo:$('#d-modo', c).value,
         tope_claude_mes_usd: Number($('#d-tope', c).value),
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
@@ -1121,6 +1124,7 @@ async function abrirDev() {
     })
     $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-ahorro', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
+    $('#d-guardadas', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     const probar = (papel) => async () => {
       $('#d-res', c).textContent = 'Probando…'
       const r = await api('POST', '/api/dev/probar', { papel }).catch((e) => ({ ok: false, error: e.message }))

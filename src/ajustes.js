@@ -25,6 +25,8 @@ export const AJUSTES_INICIALES = {
   modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
   // Modo ahorro: respuestas cortas, una sola llamada para lo simple, menos contexto y Claude solo con «A fondo».
   ahorro: true,
+  // Respuestas guardadas (Administración): apagadas por defecto; se prenden en Modo dev.
+  respuestas_guardadas: false,
   carpeta_respaldo: '', // carpeta extra para copiar cada respaldo (p. ej. una de OneDrive / Google Drive / disco externo)
   repo_actualizaciones: 'sylent1727/LabCelA', // repo de GitHub con los Releases de la app (para actualizar sola)
 }
@@ -85,7 +87,7 @@ export function crearAjustes(db, carpetaDatos) {
       if (nuevo.voz.idioma && !/^[a-z]{2}$/.test(nuevo.voz.idioma)) throw new Error('El idioma de la voz va en 2 letras (es, en…) o vacío para detectarlo')
       if (nuevo.voz.proveedor !== 'openrouter') throw new Error('La voz se transcribe por OpenRouter')
       if (!String(nuevo.voz.modelo || '').trim()) throw new Error('Falta el modelo de voz')
-      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'ahorro', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
+      for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'ahorro', 'respuestas_guardadas', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
       nuevo.carpeta_respaldo = String(nuevo.carpeta_respaldo || '').trim()
       if (nuevo.carpeta_respaldo && (!path.isAbsolute(nuevo.carpeta_respaldo) || !fs.existsSync(nuevo.carpeta_respaldo)))
         throw new Error('La carpeta de respaldo debe ser una ruta completa que ya exista en el servidor')
@@ -98,6 +100,7 @@ export function crearAjustes(db, carpetaDatos) {
       nuevo.tope_claude_mes_usd = Math.max(0, Number(nuevo.tope_claude_mes_usd) || 0)
       nuevo.modo_prueba = !!nuevo.modo_prueba
       nuevo.ahorro = nuevo.ahorro !== false
+      nuevo.respuestas_guardadas = !!nuevo.respuestas_guardadas
       escribir('general', JSON.stringify(nuevo))
       avisar()
       return nuevo

@@ -91,6 +91,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo() },
       modo_prueba: ajustes.general().modo_prueba,
       ahorro: ajustes.general().ahorro !== false,
+      respuestas_guardadas: !!ajustes.general().respuestas_guardadas,
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       version: VERSION,

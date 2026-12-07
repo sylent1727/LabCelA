@@ -100,7 +100,9 @@ Botones junto a la caja del chat:
 
 ## Respuestas guardadas
 
-La respuesta oficial a lo que siempre preguntan (precios, horarios, garantías, políticas). Se contesta **sin IA**: gratis, al instante y siempre igual para todos.
+La respuesta oficial a lo que casi nunca cambia (garantías, políticas, requisitos). Se contesta **sin IA**: gratis, al instante y siempre igual para todos.
+
+**Vienen apagadas.** Se prenden en **Modo dev → Respuestas guardadas**; apagadas no aparece la pestaña ni el 📌, y todo lo contesta la IA. Nada se guarda solo: solo contestan las que un administrador escribe, y una respuesta guardada no se actualiza sola. Lo que cambia seguido (horarios, precios, inventario) mejor que lo conteste la IA con el conocimiento o las apps conectadas.
 
 - **Administración → Respuestas guardadas**: escribe la pregunta, otras formas de preguntarlo (una por línea) y la respuesta. Puede ser para todos o solo para un puesto. Se puede desactivar sin borrarla.
 - En el chat, cada respuesta tiene **📌** (solo administradores): la guarda con la pregunta de arriba para corregirla y dejarla oficial.

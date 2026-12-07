@@ -65,6 +65,8 @@ export function armar(config, sobrescribir = {}) {
       obtenerModo: () => (sobrescribir.cabeza ? config.modo || 'auto' : proveedores.modo()),
       // Modo ahorro (ajuste de Modo dev, encendido por defecto). Con modelos falsos inyectados, solo si config.ahorro.
       obtenerAhorro: () => (sobrescribir.cabeza ? !!config.ahorro : ajustes.general().ahorro !== false),
+      // Respuestas guardadas: apagadas salvo que el dev las prenda (o config.guardadas con modelos falsos).
+      obtenerGuardadas: () => (sobrescribir.cabeza ? !!config.guardadas : !!ajustes.general().respuestas_guardadas),
     },
   })
   // Código de un solo uso para crear la primera cuenta (dev). La app de escritorio lo pasa sola.

@@ -11,6 +11,7 @@ import { crearOrquestador } from '../src/orquestador.js'
 import { proveedorFalso } from '../src/llm.js'
 import { crearPuente } from '../src/puente.js'
 import { armar } from '../src/iniciar.js'
+import { crearAjustes } from '../src/ajustes.js'
 import { claves, puntaje, buscarGuardadas, guardarRespuesta, listarGuardadas, borrarRespuesta } from '../src/respuestas.js'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-'))
@@ -91,7 +92,7 @@ test('guardar: valida, edita, lista y borra', () => {
   assert.throws(() => borrarRespuesta(db, id), /No existe/)
 })
 
-function orquestador(db) {
+function orquestador(db, { guardadas = true } = {}) {
   const obrero = proveedorFalso('obrero', async (p) =>
     p.system.startsWith('Clasifica') ? { texto: '{"ruta":"directa","grupos":[],"skills":[]}' } : { texto: 'contestó la IA' },
   )
@@ -105,10 +106,25 @@ function orquestador(db) {
     navegador: null,
     puente: crearPuente(),
     espacioDe: () => tmp(),
-    config: {},
+    config: { guardadas },
   })
   return { orq, obrero, cabeza }
 }
+
+test('apagadas (así vienen): aunque haya guardadas, contesta la IA y no se le pasan', async () => {
+  const { db, luis } = base()
+  guardarRespuesta(db, HORARIO)
+  const { orq, obrero } = orquestador(db, { guardadas: false })
+  const conv = Number(db.prepare('INSERT INTO conversaciones (usuario_id) VALUES (?)').run(luis.id).lastInsertRowid)
+  const r = await orq.preguntar({ usuario: luis, conversacionId: conv, texto: '¿Cuál es el horario de la sucursal Centro?' })
+  assert.equal(r.texto, 'contestó la IA')
+  assert.doesNotMatch(obrero.llamadas.at(-1).mensajes[0].texto, /OFICIALES/)
+  assert.equal(db.prepare('SELECT usos FROM respuestas_guardadas').get().usos, 0)
+
+  const ajustes = crearAjustes(abrirBase(':memory:'), null)
+  assert.equal(ajustes.general().respuestas_guardadas, false, 'apagadas por defecto')
+  assert.equal(ajustes.guardarGeneral({ respuestas_guardadas: true }).respuestas_guardadas, true)
+})
 
 test('chat: la guardada contesta sin modelo, cuenta el uso, y «no es lo que buscaba» pregunta a la IA', async () => {
   const { db, luis } = base()
@@ -149,7 +165,7 @@ test('chat: si solo se parece, la IA la recibe como respuesta oficial', async ()
 test('API: solo administradores; guardar, probar y borrar', async () => {
   const db = abrirBase(':memory:')
   const obrero = proveedorFalso('obrero', async (p) => (p.system.startsWith('Clasifica') ? { texto: '{"ruta":"directa"}' } : { texto: 'IA' }))
-  const config = { puerto: 0, host: '127.0.0.1', datos: tmp(), navegador: {}, precios: {}, instrucciones: '' }
+  const config = { puerto: 0, host: '127.0.0.1', datos: tmp(), navegador: {}, precios: {}, instrucciones: '', guardadas: true }
   const r = armar(config, { db, navegador: {}, whatsapp: null, obrero, cabeza: obrero })
   await new Promise((ok) => r.servidor.listen(0, '127.0.0.1', ok))
   const url = `http://127.0.0.1:${r.servidor.address().port}`
