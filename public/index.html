@@ -64,7 +64,10 @@
         <div id="mensajes" class="mensajes">
           <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
         </div>
+        <div id="adjuntos-chat" class="chips" hidden></div>
         <form id="form-chat" class="caja">
+          <button type="button" id="adjuntar" title="Adjuntar archivos o fotos: PDF, Word, Excel, PowerPoint, imágenes (también puedes arrastrarlos aquí o pegar una captura con Ctrl+V)">📎</button>
+          <input type="file" id="archivo-chat" multiple hidden>
           <textarea id="entrada" rows="2" placeholder="Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)"></textarea>
           <button class="primario" id="enviar">Enviar</button>
         </form>

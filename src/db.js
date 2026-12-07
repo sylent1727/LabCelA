@@ -153,6 +153,26 @@ CREATE TABLE IF NOT EXISTS wa_resumenes (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Archivos que la gente adjunta en el chat: el original queda en su espacio (adjuntos/) y aquí el texto extraído.
+CREATE TABLE IF NOT EXISTS adjuntos (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  conversacion_id INTEGER,
+  nombre TEXT NOT NULL,
+  tipo TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  ruta TEXT NOT NULL,                              -- relativa al espacio de la persona
+  texto TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Lo que ya leyó el modelo con visión (por huella del archivo): la misma imagen no se paga dos veces.
+CREATE TABLE IF NOT EXISTS lecturas (
+  huella TEXT PRIMARY KEY,
+  texto TEXT NOT NULL,
+  modelo TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,

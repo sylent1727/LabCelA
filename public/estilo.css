@@ -57,6 +57,16 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .uso { align-self: flex-start; font-size: .78em; color: var(--tenue); }
 .caja { display: flex; gap: .5rem; padding: .8rem 1rem; border-top: 1px solid var(--borde); background: var(--panel); }
 .caja textarea { flex: 1; }
+#adjuntar { font-size: 1.15rem; padding: .3rem .6rem; align-self: flex-end; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1rem 0; border-top: 1px solid var(--borde); background: var(--panel); }
+.chip { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--borde); border-radius: 999px; padding: .2rem .4rem .2rem .7rem; font-size: .85em; max-width: 24rem; }
+.chip small { color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.listo { border-color: var(--ok); }
+.chip.error { border-color: var(--mal); }
+.chip.error small { color: var(--mal); }
+.chip button { padding: 0 .25rem; color: var(--tenue); }
+#p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }
+.chips + .caja { border-top: 0; }
 
 .barra { display: flex; gap: .4rem; margin: .4rem 0; flex-wrap: wrap; }
 .barra input { flex: 1; min-width: 12rem; }

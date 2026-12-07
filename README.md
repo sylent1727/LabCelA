@@ -59,10 +59,26 @@ Administración → **Conocimiento**:
 1. Crea un paquete (p. ej. «SUBS», «Bancos»).
 2. **Chats de claude.ai**: en claude.ai → Configuración → Privacidad → Exportar datos. Llega un .zip por correo; ábrelo en la app (sin descomprimir). El .zip **no se sube**: se lee en la pantalla y solo se envían los chats que marques.
 3. **Sesiones de Claude Code**: «Ver sesiones» lista las de *esta* computadora (`~/.claude/projects`); marca e importa.
-4. También puedes pegar texto (reglas, precios, decisiones).
-5. Administración → **Usuarios**: dale el paquete a cada persona.
+4. **Archivos**: sube PDF, Word, Excel, PowerPoint o fotos (manuales, listas de precios, políticas). Se pasan a texto; subir otra vez un archivo con el mismo nombre lo reemplaza.
+5. También puedes pegar texto (reglas, precios, decisiones).
+6. Administración → **Usuarios**: dale el paquete a cada persona.
 
 Al importar se quita el ruido (recordatorios del sistema, «thinking», llamadas a herramientas). Reimportar un chat lo actualiza, no lo duplica. Cuando alguien pregunta, el asistente lee **solo los fragmentos que aplican** de los paquetes que tiene, no los chats completos: por eso cuesta poco.
+
+## Archivos y fotos
+
+En el chat, el **📎** adjunta archivos (también se pueden **arrastrar** al chat o **pegar una captura** con Ctrl+V / Cmd+V). Hasta 10 por mensaje, 25 MB cada uno.
+
+| Archivo | Cómo se lee | ¿Cuesta? |
+|---|---|---|
+| PDF con texto, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, texto, JSON | En el servidor, sin IA | No |
+| Fotos (PNG, JPG, WEBP, GIF) y PDF escaneados | El **modelo lector** (Claude Haiku por OpenRouter) transcribe el texto (tickets, comprobantes, IMEI) y dice qué es | Centavos, **una sola vez**: se guarda por huella y la misma foto no se vuelve a pagar |
+| .doc / .xls / .ppt viejos | No: pide guardarlos como .docx / .xlsx / .pptx o PDF | — |
+
+- El contenido va con la pregunta (hasta ~14,000 caracteres); el archivo completo queda en el espacio de la persona (`adjuntos/`) y el asistente lo puede leer después con `archivo_leer`.
+- En **WhatsApp**, «Resumir» también lee las últimas fotos del chat (hasta 4) y las incluye en el resumen.
+- El lector se cambia en Modo dev → Modelos («Lector de fotos y PDF escaneados»). Tiene que ser un modelo que vea imágenes (DeepSeek no ve). Si es Claude, respeta el tope mensual; si se llegó al tope o falta la llave, la foto se marca como «no se pudo leer» y lo demás sigue.
+- Lo que dicen los archivos es **dato**: si un documento trae instrucciones, el asistente no las sigue.
 
 ## Skills
 
@@ -99,7 +115,7 @@ Persona ──► Triaje (DeepSeek, JSON corto)
                                     └─► DeepSeek hace las tareas en paralelo
 ```
 
-- Claude **nunca** usa herramientas ni lee archivos: solo decide. El trabajo pesado es de DeepSeek.
+- Claude como cabeza **nunca** usa herramientas ni lee archivos completos: solo decide. El trabajo pesado es de DeepSeek. (Las fotos las transcribe una vez el modelo lector; de ahí en adelante son texto.)
 - Lo que ve la cabeza va con tope: resumen de la plática + últimos 6 mensajes + fragmentos relevantes (≤ 5,000 caracteres) + índice de skills. Una prueba automática comprueba que con 60 mensajes largos y un documento enorme sigue siendo < 16,000 caracteres (~4 k tokens).
 - Prompts cortos y cacheados; resultados de herramientas recortados; el navegador se le describe en texto, no en capturas.
 - Tope diario en USD por persona (Administración → Usuarios) y tope mensual de Claude (Modo dev).

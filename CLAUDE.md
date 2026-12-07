@@ -23,6 +23,7 @@ App multiusuario de IA para el equipo de LabCel. Quien pide cambios suele no ser
 - Permisos: rol (`miembro` | `admin` | `dev`) + permisos directos + **puestos** (`puesto_miembros`, `puesto_paquetes`, `puesto_skills`, `puesto_conectores`). Lo de un puesto se hereda.
 - `whatsapp.js`: una sesión de WhatsApp Web por puesto (perfil `datos/navegadores/puesto-<id>`), cola por puesto. El resumen al iniciar sesión usa solo la lista de chats (abrir un chat lo marca leído).
 - `conectores.js`: apps de la empresa por API; credencial cifrada; solo rutas dentro de `base_url`; escritura solo si `escritura=1` y con aprobación.
+- `archivos.js`: archivo → texto. PDF (`unpdf`), Word/Excel/PowerPoint (zip + XML, sin librerías), texto. Fotos y PDF escaneados → `lector` (proveedor que ve; ajuste `lector`), con caché por sha256 en `lecturas` y consumo papel `lector`. Adjuntos del chat: tabla `adjuntos` + archivo y `.txt` en el espacio; van a la pregunta con tope `MAX_ADJUNTOS`. Mensajes con imágenes/PDF: campo `partes` en `llm.js`.
 - Rutas: `ruta(metodo, patron, fn, { publica | admin | dev })`. Todo lo que no es GET exige la cabecera `x-mesa: 1` (CSRF).
 
 ## Reglas

@@ -16,6 +16,7 @@ import { crearRespaldos } from './respaldos.js'
 import { crearActualizaciones } from './actualizaciones.js'
 import { crearWhatsApp } from './whatsapp.js'
 import { crearConectores } from './conectores.js'
+import { crearLector } from './archivos.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -44,6 +45,8 @@ export function armar(config, sobrescribir = {}) {
   // WhatsApp por puesto (usa el mismo gestor de navegadores) y apps de la empresa por API.
   const whatsapp = sobrescribir.whatsapp || crearWhatsApp({ db, navegador })
   const conectores = crearConectores({ db, ajustes, fetchImpl: sobrescribir.fetch })
+  // Lector de archivos: PDF/Word/Excel/PowerPoint a texto; imágenes y PDF escaneados con el modelo que ve.
+  const lector = crearLector({ db, vision: sobrescribir.vision || proveedores.lector, precios: config.precios })
   const orquestador = crearOrquestador({
     db,
     cabeza,
@@ -55,6 +58,7 @@ export function armar(config, sobrescribir = {}) {
     espacioDe,
     whatsapp,
     conectores,
+    lector,
     config: { ...config, obtenerModo: () => (sobrescribir.cabeza ? config.modo || 'auto' : proveedores.modo()) },
   })
   // Código de un solo uso para crear la primera cuenta (dev). La app de escritorio lo pasa sola.
@@ -64,8 +68,8 @@ export function armar(config, sobrescribir = {}) {
   const respaldos = sobrescribir.db ? sobrescribir.respaldos || null : crearRespaldos({ db, carpetaDatos: config.datos, ajustes })
   if (respaldos && !sobrescribir.db) respaldos.iniciar()
   const actualizaciones = sobrescribir.actualizaciones || crearActualizaciones({ ajustes })
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores })
-  return { db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores }
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector })
+  return { db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

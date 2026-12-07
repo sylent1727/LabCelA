@@ -21,8 +21,27 @@ export const SELECTORES = {
   tituloChatAbierto: '#main header span[title], #main header span[dir="auto"]',
   mensaje: '#main [data-pre-plain-text]',
   cajaEscribir: '#main footer [contenteditable="true"]',
+  imagen: '#main img[src^="blob:"]',
   // Aviso «WhatsApp está abierto en otra ventana» (queda tras reiniciar el servidor): es el mismo perfil del puesto.
   usarAqui: /^(usar aquí|use here)$/i,
+}
+
+// Lee un chat con sus últimas fotos y las pasa a texto con el lector (con caché). Si no hay lector o falla,
+// el resumen sigue solo con el texto. Devuelve { mensajes, imagenes: ['Foto 1 (pista): texto', ...] }.
+export async function leerChatImagenes({ whatsapp, lector, usuario, puestoId, chat, max = 40, maxImagenes = 4 }) {
+  if (!lector || !whatsapp.leerConImagenes) return { mensajes: await whatsapp.leer(puestoId, chat, max), imagenes: [] }
+  const r = await whatsapp.leerConImagenes(puestoId, chat, max, maxImagenes)
+  const imagenes = []
+  for (const [i, img] of (r.imagenes || []).entries()) {
+    const etiqueta = `Foto ${i + 1}${img.pista ? ` (${img.pista.replace(/\s+/g, ' ').slice(0, 120)})` : ''}`
+    try {
+      const texto = await lector.verImagen(usuario, `foto-${i + 1}`, Buffer.from(img.datos, 'base64'), img.media, 'Foto de un chat de WhatsApp de trabajo.')
+      imagenes.push(`${etiqueta}: ${texto.replace(/\n{2,}/g, '\n').slice(0, 1500)}`)
+    } catch (e) {
+      imagenes.push(`${etiqueta}: [no se pudo leer: ${e.message}]`)
+    }
+  }
+  return { mensajes: r.mensajes, imagenes }
 }
 
 const URL_WA = 'https://web.whatsapp.com/'
@@ -123,6 +142,39 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     )
   }
 
+  // Fotos ya cargadas en el chat abierto (las últimas `max`), como base64. Ignora íconos y fotos de perfil chicas.
+  async function leerImagenes(p, max = 4) {
+    return p.evaluate(
+      async ({ sel, max }) => {
+        // Las fotos aparecen y cargan después del texto: espera a que aparezcan (máx. 1.5 s) y a que terminen (máx. 3 s).
+        const esperar = () => new Promise((r) => setTimeout(r, 150))
+        const hasta = Date.now() + 1500
+        while (Date.now() < hasta && !document.querySelector(sel)) await esperar()
+        const fin = Date.now() + 3000
+        while (Date.now() < fin && [...document.querySelectorAll(sel)].some((i) => !i.complete || !i.naturalWidth)) await esperar()
+        const imgs = [...document.querySelectorAll(sel)].filter((i) => i.naturalWidth >= 120 && i.naturalHeight >= 120 && !i.closest('header'))
+        const salida = []
+        for (const img of imgs.slice(-max)) {
+          try {
+            const blob = await (await fetch(img.src)).blob()
+            if (blob.size > 8 * 1024 * 1024) continue
+            const datos = await new Promise((ok, mal) => {
+              const r = new FileReader()
+              r.onload = () => ok(String(r.result).split(',')[1] || '')
+              r.onerror = mal
+              r.readAsDataURL(blob)
+            })
+            const fila = img.closest('[data-pre-plain-text]') || img.closest('[role="row"]')
+            const pista = (fila?.getAttribute?.('data-pre-plain-text') || fila?.innerText || '').trim().slice(0, 200)
+            salida.push({ media: blob.type || 'image/jpeg', datos, pista })
+          } catch {}
+        }
+        return salida
+      },
+      { sel: SELECTORES.imagen, max },
+    )
+  }
+
   const puesto = (id) => {
     const p = db.prepare('SELECT * FROM puestos WHERE id = ?').get(Number(id))
     if (!p) throw new Error('Ese puesto no existe')
@@ -165,6 +217,14 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         await asegurarVinculado(p)
         await abrirChat(p, chat)
         return leerMensajes(p, max)
+      }),
+    // Igual que leer, más las últimas fotos del chat (para que el modelo lector las describa).
+    leerConImagenes: (id, chat, max, maxImagenes = 4) =>
+      enFila(id, async () => {
+        const p = await pagina(puesto(id).id)
+        await asegurarVinculado(p)
+        await abrirChat(p, chat)
+        return { mensajes: await leerMensajes(p, max), imagenes: await leerImagenes(p, maxImagenes) }
       }),
     enviar: (id, chat, texto) =>
       enFila(id, async () => {

@@ -177,6 +177,85 @@ function agregarMensaje(rol, texto) {
   return d
 }
 
+// ---------- archivos adjuntos (clip, arrastrar o pegar una captura) ----------
+const ACEPTA = '.pdf,.docx,.xlsx,.xlsm,.pptx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.csv,.tsv,.json,.xml,.html,.log'
+const MAX_MB_ARCHIVO = 25
+const aBase64 = (archivo) =>
+  new Promise((ok, mal) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result).split(',')[1] || '')
+    r.onerror = () => mal(new Error('No pude abrir el archivo'))
+    r.readAsDataURL(archivo)
+  })
+let adjuntos = [] // { clave, nombre, estado: 'subiendo' | 'listo' | 'error', id, caracteres, error }
+let claveAdjunto = 0
+const subiendoAdjuntos = () => adjuntos.some((a) => a.estado === 'subiendo')
+function pintarAdjuntos() {
+  const caja = $('#adjuntos-chat')
+  caja.hidden = !adjuntos.length
+  caja.innerHTML = adjuntos
+    .map((a) => {
+      const icono = { subiendo: '⏳', listo: '📎', error: '⚠' }[a.estado]
+      const detalle = a.estado === 'subiendo' ? 'leyendo…' : a.estado === 'error' ? a.error : `${a.caracteres.toLocaleString()} caracteres`
+      return `<span class="chip ${a.estado}" title="${esc(a.muestra || a.error || '')}">${icono} ${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
+    })
+    .join('')
+  $$('[data-quitar]', caja).forEach((b) =>
+    b.addEventListener('click', () => {
+      adjuntos = adjuntos.filter((x) => x.clave !== Number(b.dataset.quitar))
+      pintarAdjuntos()
+    }),
+  )
+  $('#enviar').disabled = ocupado || subiendoAdjuntos()
+}
+async function adjuntar(archivos, deCaptura = false) {
+  for (const archivo of archivos) {
+    if (adjuntos.length >= 10) {
+      alert('Máximo 10 archivos por mensaje.')
+      break
+    }
+    const hora = new Date().toTimeString().slice(0, 8).replace(/:/g, '')
+    const nombre = deCaptura ? `captura-${hora}.${(archivo.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}` : archivo.name
+    const a = { clave: ++claveAdjunto, nombre, estado: 'subiendo' }
+    adjuntos.push(a)
+    pintarAdjuntos()
+    try {
+      if (archivo.size > MAX_MB_ARCHIVO * 1024 * 1024) throw new Error(`pesa más de ${MAX_MB_ARCHIVO} MB`)
+      const r = await api('POST', '/api/adjuntos', { nombre, datos: await aBase64(archivo) })
+      Object.assign(a, { estado: 'listo', id: r.id, caracteres: r.caracteres, muestra: r.muestra })
+    } catch (err) {
+      Object.assign(a, { estado: 'error', error: err.message })
+    }
+    pintarAdjuntos()
+  }
+}
+$('#archivo-chat').accept = ACEPTA
+$('#adjuntar').addEventListener('click', () => $('#archivo-chat').click())
+$('#archivo-chat').addEventListener('change', (e) => {
+  adjuntar([...e.target.files])
+  e.target.value = ''
+})
+$('#entrada').addEventListener('paste', (e) => {
+  const archivos = [...(e.clipboardData?.files || [])]
+  if (!archivos.length) return
+  e.preventDefault()
+  adjuntar(archivos, archivos.every((a) => a.type.startsWith('image/') && /^image\.\w+$/i.test(a.name)))
+})
+$('#p-chat').addEventListener('dragover', (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes('Files')) return
+  e.preventDefault()
+  $('#p-chat').classList.add('soltando')
+})
+$('#p-chat').addEventListener('dragleave', (e) => {
+  if (e.target === $('#p-chat') || !$('#p-chat').contains(e.relatedTarget)) $('#p-chat').classList.remove('soltando')
+})
+$('#p-chat').addEventListener('drop', (e) => {
+  $('#p-chat').classList.remove('soltando')
+  if (!e.dataTransfer?.files?.length) return
+  e.preventDefault()
+  adjuntar([...e.dataTransfer.files])
+})
+
 // ---------- preguntar (respuesta en vivo) ----------
 $('#entrada').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -187,10 +266,14 @@ $('#entrada').addEventListener('keydown', (e) => {
 $('#form-chat').addEventListener('submit', async (e) => {
   e.preventDefault()
   const texto = $('#entrada').value.trim()
-  if (!texto || ocupado) return
+  const listos = adjuntos.filter((a) => a.estado === 'listo')
+  if ((!texto && !listos.length) || ocupado) return
+  if (subiendoAdjuntos()) return alert('Espera a que terminen de leerse los archivos.')
   if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
   $('#entrada').value = ''
-  agregarMensaje('user', texto)
+  adjuntos = []
+  pintarAdjuntos()
+  agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
   ocupado = true
   $('#enviar').disabled = true
   const prog = document.createElement('div')
@@ -207,7 +290,7 @@ $('#form-chat').addEventListener('submit', async (e) => {
     const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mesa': '1' },
-      body: JSON.stringify({ texto }),
+      body: JSON.stringify({ texto, adjuntos: listos.map((a) => a.id) }),
     })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`)
     const lector = r.body.getReader()
@@ -229,7 +312,7 @@ $('#form-chat').addEventListener('submit', async (e) => {
     linea(`Error: ${err.message}`, 'error')
   } finally {
     ocupado = false
-    $('#enviar').disabled = false
+    $('#enviar').disabled = subiendoAdjuntos()
     refrescarYo()
     cargarConversaciones()
   }
@@ -425,6 +508,11 @@ async function adminConocimiento(c) {
     <div class="tarjeta"><h3>Agregar a un paquete</h3>
       <div class="fila">Paquete destino: <select id="destino">${paquetes.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></div>
 
+      <h4>Archivos (PDF, Word, Excel, PowerPoint, fotos)</h4>
+      <p class="tenue">Manuales, listas de precios, políticas, fotos de documentos… Se pasan a texto y el asistente los consulta. Las fotos y PDF escaneados los lee el modelo lector (cuesta centavos, una sola vez). Si subes otra vez un archivo con el mismo nombre, se reemplaza.</p>
+      <input type="file" id="archivos-paq" multiple accept="${ACEPTA}">
+      <div id="estado-archivos" class="tenue"></div>
+
       <h4>Chats de Claude (claude.ai)</h4>
       <ol class="tenue">
         <li>En Claude: <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener">Configuración → Privacidad → Exportar datos</a>. Llega un correo con un .zip.</li>
@@ -549,6 +637,31 @@ async function adminConocimiento(c) {
     else importar({ rutas }).then(() => setTimeout(() => abrirAdmin('conocimiento'), 1200))
   })
   $('#importar-txt', c).addEventListener('click', () => importar({ titulo: $('#titulo-txt', c).value, texto: $('#texto-txt', c).value }))
+
+  // --- archivos: uno por uno, con su estado ---
+  $('#archivos-paq', c).addEventListener('change', async (e) => {
+    const archivos = [...e.target.files]
+    if (!archivos.length) return
+    if (!destino()) return alert('Primero crea un paquete.')
+    const caja = $('#estado-archivos', c)
+    caja.innerHTML = archivos.map((a, i) => `<div data-arch="${i}">⏳ ${esc(a.name)}</div>`).join('')
+    let bien = 0
+    for (const [i, archivo] of archivos.entries()) {
+      const fila = $(`[data-arch="${i}"]`, caja)
+      fila.textContent = `📖 Leyendo ${archivo.name}…`
+      try {
+        if (archivo.size > MAX_MB_ARCHIVO * 1024 * 1024) throw new Error(`pesa más de ${MAX_MB_ARCHIVO} MB`)
+        const r = await api('POST', `/api/admin/paquetes/${destino()}/archivo`, { nombre: archivo.name, datos: await aBase64(archivo) })
+        fila.textContent = `✔ ${archivo.name} · ${r.tipo} · ${r.caracteres.toLocaleString()} caracteres, ${r.trozos} ${r.trozos === 1 ? 'trozo' : 'trozos'}`
+        bien++
+      } catch (err) {
+        fila.innerHTML = `<span class="error">✕ ${esc(archivo.name)}: ${esc(err.message)}</span>`
+      }
+    }
+    e.target.value = ''
+    if (bien) caja.insertAdjacentHTML('beforeend', `<p><button id="recargar-paq">Ver paquetes actualizados</button></p>`)
+    $('#recargar-paq', caja)?.addEventListener('click', () => abrirAdmin('conocimiento'))
+  })
 }
 
 async function adminSkills(c) {
@@ -660,6 +773,13 @@ async function abrirDev() {
             <option value="sin_claude" ${a.modo === 'sin_claude' ? 'selected' : ''}>sin Claude: todo con DeepSeek (lo más barato)</option>
             <option value="siempre_cabeza" ${a.modo === 'siempre_cabeza' ? 'selected' : ''}>siempre cabeza: todo pasa por Claude (lo más caro)</option>
           </select></label>
+          <label class="campo">Lector de fotos y PDF escaneados: conexión <select id="d-lector-prov">
+            <option value="openrouter" ${a.lector?.proveedor === 'openrouter' ? 'selected' : ''}>Por OpenRouter</option>
+            <option value="claude" ${a.lector?.proveedor === 'claude' ? 'selected' : ''}>Claude directo (llave de Anthropic)</option>
+          </select></label>
+          <label class="campo">Lector: modelo <input id="d-lector-mod" list="modelos-lector" value="${esc(a.lector?.modelo || '')}">
+            <datalist id="modelos-lector"><option value="anthropic/claude-haiku-5.5"><option value="anthropic/claude-sonnet-5.5"><option value="claude-haiku-5-5"></datalist>
+            <small class="tenue">Tiene que «ver» imágenes (DeepSeek no ve). Cada foto se lee una sola vez y se guarda. PDF, Word, Excel y PowerPoint con texto no usan modelo: no cuestan.</small></label>
         </div>
         <div class="fila"><button id="d-guardar" class="primario">Guardar</button><button id="d-probar-obrero">Probar obreros</button><button id="d-probar-cabeza">Probar cabeza</button><span id="d-res" class="tenue"></span></div>
       </div>
@@ -681,6 +801,7 @@ async function abrirDev() {
         tope_claude_mes_usd: Number($('#d-tope', c).value),
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
         cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
+        lector: { proveedor: $('#d-lector-prov', c).value, modelo: $('#d-lector-mod', c).value.trim() },
       })
     }
     // Sugerencias de modelo según la conexión de la cabeza.
@@ -988,7 +1109,10 @@ $('#wa-leer').addEventListener('click', (e) =>
 $('#wa-resumir').addEventListener('click', (e) =>
   ocupadoWa(e.target, 'Resumiendo…', async () => {
     const r = await api('POST', `/api/whatsapp/${waId()}/resumir`, { chat: waChat })
-    $('#wa-resumen').innerHTML = `<div class="aviso">${md(r.resumen)}</div>`
+    const fotos = r.imagenes?.length
+      ? `<details><summary class="tenue">${r.imagenes.length} foto(s) del chat leídas</summary>${r.imagenes.map((t) => `<pre>${esc(t)}</pre>`).join('')}</details>`
+      : ''
+    $('#wa-resumen').innerHTML = `<div class="aviso">${md(r.resumen)}${fotos}</div>`
     pintarMensajesWa(r.mensajes)
   }),
 )

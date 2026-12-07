@@ -2,6 +2,8 @@
 //   chat({ system, mensajes, herramientas, maxTokens, esquemaJson }) ->
 //     { texto, llamadas: [{id, nombre, args}], uso: {entrada, salida, cache_lectura, cache_escritura}, modelo, fin }
 // Mensajes neutrales: {rol:'user'|'assistant', texto, llamadas?} y {rol:'tool', id, texto, error?}
+// Un mensaje de usuario puede llevar `partes`: [{tipo:'imagen', media:'image/png', datos:<base64>}, {tipo:'pdf', nombre, datos}]
+// (solo para modelos que ven imágenes/PDF, p. ej. Claude; DeepSeek no).
 //
 // - Claude (cabeza): SDK oficial de Anthropic, con caché del system prompt.
 // - DeepSeek / OpenRouter (obreros): API compatible con OpenAI (/chat/completions).
@@ -26,6 +28,13 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
         }
       } else if (m.rol === 'assistant' && m.bloques) {
         salida.push({ role: 'assistant', content: m.bloques }) // contenido original (incluye thinking) sin tocar
+      } else if (m.partes?.length) {
+        const bloques = m.partes.map((pa) =>
+          pa.tipo === 'pdf'
+            ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pa.datos } }
+            : { type: 'image', source: { type: 'base64', media_type: pa.media, data: pa.datos } },
+        )
+        salida.push({ role: m.rol, content: [...bloques, { type: 'text', text: m.texto }] })
       } else {
         salida.push({ role: m.rol, content: m.texto })
       }
@@ -95,6 +104,13 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
           content: m.texto || '',
           tool_calls: m.llamadas.map((c) => ({ id: c.id, type: 'function', function: { name: c.nombre, arguments: JSON.stringify(c.args ?? {}) } })),
         })
+      } else if (m.partes?.length) {
+        const bloques = m.partes.map((pa) =>
+          pa.tipo === 'pdf'
+            ? { type: 'file', file: { filename: pa.nombre || 'documento.pdf', file_data: `data:application/pdf;base64,${pa.datos}` } }
+            : { type: 'image_url', image_url: { url: `data:${pa.media};base64,${pa.datos}` } },
+        )
+        salida.push({ role: m.rol, content: [{ type: 'text', text: m.texto }, ...bloques] })
       } else salida.push({ role: m.rol, content: m.texto })
     }
     return salida

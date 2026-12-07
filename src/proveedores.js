@@ -51,7 +51,7 @@ export function crearProveedores({ ajustes, db, fabrica }) {
   function armar() {
     if (!cache) {
       const g = ajustes.general()
-      cache = { obrero: construir(g.obrero, 'obrero'), cabeza: construir(g.cabeza, 'cabeza'), g }
+      cache = { obrero: construir(g.obrero, 'obrero'), cabeza: construir(g.cabeza, 'cabeza'), lector: construir(g.lector, 'lector'), g }
     }
     return cache
   }
@@ -100,5 +100,23 @@ export function crearProveedores({ ajustes, db, fabrica }) {
     },
   }
 
-  return { obrero, cabeza, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
+  // Lector de imágenes/PDF escaneados. Si es Claude, respeta el tope mensual (no hay respaldo: DeepSeek no ve imágenes).
+  const lector = {
+    get modelo() {
+      return armar().lector.modelo
+    },
+    // Por qué no se puede leer una imagen ahora (o null si sí se puede).
+    motivoNo() {
+      const { g } = armar()
+      if (g.modo_prueba) return null
+      const llave = g.lector.proveedor === 'claude' ? 'anthropic' : 'openrouter'
+      if (!ajustes.llave(llave)) return `falta la llave de ${llave === 'anthropic' ? 'Claude' : 'OpenRouter'} para leer imágenes`
+      if (/claude/.test(g.lector.modelo) && g.tope_claude_mes_usd > 0 && gastoClaudeMes() >= g.tope_claude_mes_usd)
+        return `se llegó al tope de Claude del mes (${g.tope_claude_mes_usd} USD); súbelo en Modo dev para leer imágenes`
+      return null
+    },
+    chat: (p) => armar().lector.chat(p),
+  }
+
+  return { obrero, cabeza, lector, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
 }

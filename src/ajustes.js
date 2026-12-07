@@ -14,6 +14,9 @@ export const AJUSTES_INICIALES = {
   // de API de Anthropic). Con llave propia de Anthropic: proveedor 'claude', modelo 'claude-opus-5-5'.
   // Si no hay llave o se llega al tope, decide DeepSeek.
   cabeza: { proveedor: 'openrouter', modelo: 'anthropic/claude-sonnet-5.5', esfuerzo: 'low' },
+  // Lector: el modelo que VE imágenes y PDF escaneados (DeepSeek no puede). Lee cada archivo una vez y lo pasa a
+  // texto para los obreros. Haiku por OpenRouter es lo más barato. Con llave de Anthropic: proveedor 'claude', 'claude-haiku-5-5'.
+  lector: { proveedor: 'openrouter', modelo: 'anthropic/claude-haiku-5.5' },
   tope_claude_mes_usd: 5,
   modo: 'auto', // 'auto' | 'siempre_cabeza' | 'sin_claude'
   modo_prueba: false, // true = modelos falsos, no gasta nada (para probar pantallas y flujos)
@@ -71,6 +74,7 @@ export function crearAjustes(db, carpetaDatos) {
       const nuevo = { ...actual }
       if (cambios.cabeza) nuevo.cabeza = { ...actual.cabeza, ...cambios.cabeza }
       if (cambios.obrero) nuevo.obrero = { ...actual.obrero, ...cambios.obrero }
+      if (cambios.lector) nuevo.lector = { ...actual.lector, ...cambios.lector }
       for (const k of ['tope_claude_mes_usd', 'modo', 'modo_prueba', 'carpeta_respaldo', 'repo_actualizaciones']) if (cambios[k] !== undefined) nuevo[k] = cambios[k]
       nuevo.carpeta_respaldo = String(nuevo.carpeta_respaldo || '').trim()
       if (nuevo.carpeta_respaldo && (!path.isAbsolute(nuevo.carpeta_respaldo) || !fs.existsSync(nuevo.carpeta_respaldo)))
@@ -80,6 +84,7 @@ export function crearAjustes(db, carpetaDatos) {
       if (!['auto', 'siempre_cabeza', 'sin_claude'].includes(nuevo.modo)) throw new Error('modo inválido')
       if (!['claude', 'openrouter', 'deepseek'].includes(nuevo.cabeza.proveedor)) throw new Error('proveedor de cabeza inválido')
       if (!['openrouter', 'deepseek', 'claude'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
+      if (!['openrouter', 'claude'].includes(nuevo.lector.proveedor)) throw new Error('El lector de imágenes debe ser por OpenRouter o Claude directo (DeepSeek no ve imágenes)')
       nuevo.tope_claude_mes_usd = Math.max(0, Number(nuevo.tope_claude_mes_usd) || 0)
       nuevo.modo_prueba = !!nuevo.modo_prueba
       escribir('general', JSON.stringify(nuevo))

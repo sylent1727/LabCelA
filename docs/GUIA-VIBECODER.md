@@ -53,6 +53,7 @@ Tus datos de prueba quedan en la carpeta `datos/` (no se suben a GitHub). Si qui
 | La base de datos (tablas) | `src/db.js` |
 | WhatsApp por puesto | `src/whatsapp.js` (si WhatsApp cambia su página, se ajusta `SELECTORES`) |
 | Apps de la empresa por API | `src/conectores.js` |
+| Leer archivos y fotos (PDF, Word, Excel, PowerPoint, imágenes) | `src/archivos.js` (formatos que acepta: `ACEPTA`; instrucciones del lector: `SYSTEM_LECTOR`) |
 | Navegador de la IA | `src/navegador.js` |
 | Conocimiento (chats de Claude, documentos, búsqueda) | `src/conocimiento.js` |
 | Skills | `src/skills.js` |
@@ -71,6 +72,8 @@ Palabras que vas a ver en el código:
 - **puesto**: un rol con su WhatsApp, conocimiento, skills y apps (p. ej. «Supervisor de sucursales»).
 - **paquete**: un grupo de conocimiento (chats y documentos).
 - **conector**: una app de la empresa conectada por API.
+- **lector**: el modelo que «ve» (Claude Haiku por OpenRouter); pasa fotos y PDF escaneados a texto una sola vez.
+- **adjunto**: un archivo que alguien subió en el chat; se guarda en su espacio (`adjuntos/`) con su versión en texto (`.txt`).
 - **bitácora**: registro de acciones importantes (quién envió qué, quién vio qué).
 
 ## 4. Cómo pedir cambios a la IA (ejemplos que funcionan)
@@ -124,7 +127,11 @@ Las tablas **nuevas** sí van en el `ESQUEMA` con `CREATE TABLE IF NOT EXISTS`.
 
 ### Si WhatsApp deja de leer los chats
 
-WhatsApp a veces cambia su página. Pídele a la IA: «abre `src/whatsapp.js`, revisa `SELECTORES` contra la página actual de WhatsApp Web y ajústalos; luego corre la prueba `MESA_PRUEBA_NAVEGADOR=1`». La prueba con una página simulada está en `test/v12.test.mjs`.
+WhatsApp a veces cambia su página. Pídele a la IA: «abre `src/whatsapp.js`, revisa `SELECTORES` contra la página actual de WhatsApp Web y ajústalos; luego corre la prueba `MESA_PRUEBA_NAVEGADOR=1`». La prueba con una página simulada está en `test/v12.test.mjs` (y la de las fotos del chat, en `test/v13.test.mjs`; el selector de fotos es `SELECTORES.imagen`).
+
+### Aceptar otro tipo de archivo
+
+Pídele a la IA: «en `src/archivos.js` agrega soporte para `.odt` (o el que sea): un caso en `tipoDe`, una función que lo pase a texto en `extraerSinIA`, súmalo a `ACEPTA` (y al `ACEPTA` de `public/app.js`), y una prueba en `test/v13.test.mjs` con un archivo de ejemplo hecho en `test/ayuda-archivos.mjs`».
 
 ## 6. Probar
 

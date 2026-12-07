@@ -2,6 +2,7 @@
 // Se abre con cualquier descompresor (Windows, Mac) y con leerZipStore() para restaurar.
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 
 const TABLA = new Uint32Array(256).map((_, n) => {
   let c = n
@@ -113,4 +114,43 @@ export function extraerZipStore(archivo, carpeta) {
     nombres.push(nombre)
   }
   return nombres
+}
+
+// Lee un .zip cualquiera en memoria (sin compresión o «deflate», como los .docx/.xlsx/.pptx).
+// Devuelve { nombres, leer(nombre) -> Buffer | null }. Tope por archivo para no reventar con zips bomba.
+export function leerZip(buf, maxPorArchivo = 60 * 1024 * 1024) {
+  let fin = -1
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      fin = i
+      break
+    }
+  }
+  if (fin < 0) throw new Error('El archivo no es un .zip válido (¿está dañado?)')
+  const total = buf.readUInt16LE(fin + 10)
+  let p = buf.readUInt32LE(fin + 16)
+  const entradas = new Map()
+  for (let n = 0; n < total && p + 46 <= buf.length; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break
+    const metodo = buf.readUInt16LE(p + 10)
+    const comprimido = buf.readUInt32LE(p + 20)
+    const ln = buf.readUInt16LE(p + 28)
+    const lx = buf.readUInt16LE(p + 30)
+    const lc = buf.readUInt16LE(p + 32)
+    const local = buf.readUInt32LE(p + 42)
+    entradas.set(buf.subarray(p + 46, p + 46 + ln).toString('utf8'), { metodo, comprimido, local })
+    p += 46 + ln + lx + lc
+  }
+  return {
+    nombres: [...entradas.keys()],
+    leer(nombre) {
+      const e = entradas.get(nombre)
+      if (!e) return null
+      const ini = e.local + 30 + buf.readUInt16LE(e.local + 26) + buf.readUInt16LE(e.local + 28)
+      const datos = buf.subarray(ini, ini + e.comprimido)
+      if (e.metodo === 0) return datos
+      if (e.metodo === 8) return zlib.inflateRawSync(datos, { maxOutputLength: maxPorArchivo })
+      throw new Error(`Compresión no soportada en ${nombre}`)
+    },
+  }
 }

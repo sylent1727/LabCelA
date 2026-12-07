@@ -6,6 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { buscar } from './conocimiento.js'
+import { tipoDe } from './archivos.js'
+import { leerChatImagenes } from './whatsapp.js'
 
 export const MAX_RESULTADO = 4000
 
@@ -57,12 +59,20 @@ export const HERRAMIENTAS = [
   {
     nombre: 'archivo_leer',
     grupo: 'archivos',
-    descripcion: 'Lee un archivo de tu espacio de trabajo, o un archivo de apoyo de una skill (ruta absoluta que te dieron).',
+    descripcion:
+      'Lee un archivo de tu espacio de trabajo (texto, PDF, Word, Excel, PowerPoint o imagen: se convierte a texto), o un archivo de apoyo de una skill (ruta absoluta que te dieron).',
     parametros: obj({ ruta: s('ruta relativa al espacio, o ruta de apoyo de skill') }),
     ejecutar: async ({ ruta }, ctx) => {
       let archivo
       const enSkill = path.isAbsolute(ruta) && ctx.carpetasSkills.some((c) => path.resolve(ruta).startsWith(path.resolve(c) + path.sep))
       archivo = enSkill ? path.resolve(ruta) : dentroDe(ctx.espacio, ruta)
+      if (ctx.lector && !['texto', 'otro'].includes(tipoDe(archivo))) {
+        // Si ya existe su versión en texto (los adjuntos la tienen), se usa esa: no se vuelve a leer ni a pagar.
+        const ya = `${archivo}.txt`
+        if (fs.existsSync(ya) && fs.statSync(ya).mtimeMs >= fs.statSync(archivo).mtimeMs) return recortar(fs.readFileSync(ya, 'utf8'), 8000)
+        const r = await ctx.lector.leer(ctx.usuario, path.basename(archivo), fs.readFileSync(archivo))
+        return recortar(r.texto, 8000)
+      }
       return recortar(fs.readFileSync(archivo, 'utf8'), 8000)
     },
   },
@@ -177,11 +187,16 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_leer',
     grupo: 'whatsapp',
-    descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Ojo: lo marca como leído en el teléfono.',
-    parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat o grupo') }),
-    ejecutar: async ({ puesto, chat }, ctx) => {
+    descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Con imagenes=true también lee las últimas fotos del chat (tickets, comprobantes, equipos). Ojo: lo marca como leído en el teléfono.',
+    parametros: obj(
+      { puesto: s('nombre del puesto'), chat: s('nombre exacto del chat o grupo'), imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
+      ['puesto', 'chat'],
+    ),
+    ejecutar: async ({ puesto, chat, imagenes }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
-      return (await ctx.whatsapp.leer(p.id, chat, 40)).join('\n') || 'Sin mensajes.'
+      if (!imagenes) return (await ctx.whatsapp.leer(p.id, chat, 40)).join('\n') || 'Sin mensajes.'
+      const r = await leerChatImagenes({ whatsapp: ctx.whatsapp, lector: ctx.lector, usuario: ctx.usuario, puestoId: p.id, chat })
+      return `${r.mensajes.join('\n') || 'Sin mensajes.'}\n\n${r.imagenes.length ? `Fotos del chat:\n${r.imagenes.join('\n')}` : '(sin fotos)'}`
     },
   },
   {
