@@ -127,7 +127,6 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_clic',
     grupo: 'navegador',
-    construye: async ({ ref }, ctx) => RX_PELIGRO.test(await ctx.navegador.nombreDe(ctx.usuario, ref)),
     descripcion: 'Da clic en un elemento por su referencia [eN] de la última foto.',
     parametros: obj({ ref: s('p. ej. e12') }),
     peligro: async ({ ref }, ctx) => {
@@ -139,7 +138,6 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_escribir',
     grupo: 'navegador',
-    construye: ({ enter }) => !!enter,
     descripcion: 'Escribe texto en un campo [eN]. enter=true presiona Enter al final. Nunca escribas contraseñas.',
     parametros: obj({ ref: s('p. ej. e3'), texto: s('lo que se escribe'), enter: { type: 'boolean' } }),
     peligro: async ({ enter }) => (enter ? 'Escribir y presionar Enter en el navegador (puede enviar un formulario)' : null),
@@ -148,7 +146,6 @@ export const HERRAMIENTAS = [
   {
     nombre: 'navegador_tecla',
     grupo: 'navegador',
-    construye: ({ tecla }) => /enter/i.test(tecla),
     descripcion: 'Presiona una tecla (Enter, Tab, Escape, PageDown…).',
     parametros: obj({ tecla: s('nombre de la tecla') }),
     peligro: async ({ tecla }) => (/enter/i.test(tecla) ? 'Presionar Enter en el navegador (puede enviar un formulario)' : null),
@@ -159,7 +156,6 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_comando',
     grupo: 'pc',
-    construye: ({ comando }) => !RX_COMANDO_SEGURO.test(comando),
     detalleAutorizacion: ({ comando }) => `comando: ${comando}`,
     descripcion: 'Ejecuta un comando en la PC de la persona (PowerShell en Windows, bash en Mac/Linux). Devuelve salida.',
     parametros: obj({ comando: s('comando completo') }),
@@ -183,7 +179,6 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_escribir',
     grupo: 'pc',
-    construye: true,
     detalleAutorizacion: ({ ruta }) => `archivo PC: ${ruta}`,
     descripcion: 'Crea o reemplaza un archivo de texto en la PC de la persona.',
     parametros: obj({ ruta: s('ruta absoluta'), contenido: s('texto completo') }),

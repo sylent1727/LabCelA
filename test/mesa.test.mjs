@@ -99,7 +99,7 @@ test('skills: formato de Claude, índice compacto y skill nueva basada en texto'
   assert.throws(() => guardarSkill(dir, { nombre: 'Mal Nombre', descripcion: '', cuerpo: '' }))
 })
 
-function orquestadorDe(ctx, { triaje, cabeza, obrero, config = {} }) {
+function orquestadorDe(ctx, { triaje, cabeza, obrero, config = {}, conectores = null }) {
   const dir = tmp()
   const obreroF = proveedorFalso('obrero', async (p, n) => {
     if (p.system.startsWith('Clasifica')) return { texto: JSON.stringify(triaje) }
@@ -116,6 +116,7 @@ function orquestadorDe(ctx, { triaje, cabeza, obrero, config = {} }) {
     puente: crearPuente(),
     espacioDe: () => dir,
     whatsapp: ctx.whatsapp || null,
+    conectores,
     config,
   })
   return { orq, cabezaF, obreroF, dir }
@@ -196,9 +197,9 @@ test('modo solo consulta bloquea cambios aunque el obrero los pida', async () =>
   assert.equal(solicitudesSoloConsulta[0].soloConsulta, true)
 })
 
-test('solo consulta no solicita ni ejecuta PC/WhatsApp peligrosos y registra las construcciones', async () => {
+test('solo consulta pide aprobación normal para PC/WhatsApp y ejecuta si se aprueba', async () => {
   const ctx = base()
-  let ejecucionesPc = 0
+  const accionesPc = []
   let enviosWa = 0
   ctx.whatsapp = {
     puestosDe: () => [{ id: 1, nombre: 'Caja', whatsapp: true }],
@@ -206,32 +207,68 @@ test('solo consulta no solicita ni ejecuta PC/WhatsApp peligrosos y registra las
     enviar: async () => { enviosWa++; return 'enviado' },
   }
   const dir = tmp()
-  const puente = { enviar: async () => { ejecucionesPc++; return { ok: true } } }
+  const puente = { enviar: async (_id, accion) => { accionesPc.push(accion); return { ok: true, salida: 'hecho' } } }
   let llamadasModelo = 0
   const obrero = proveedorFalso('obrero', async (p) => {
     if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["pc","whatsapp","archivos"],"skills":[]}' }
     if (!llamadasModelo++) return { llamadas: [
-      { id: 'p1', nombre: 'pc_abrir', args: { objetivo: 'calculadora' } },
+      { id: 'p1', nombre: 'pc_comando', args: { comando: 'echo hola' } },
+      { id: 'p2', nombre: 'pc_escribir', args: { ruta: '/tmp/nota.txt', contenido: 'hola' } },
       { id: 'w1', nombre: 'whatsapp_enviar', args: { puesto: 'Caja', chat: 'Ana', texto: 'hola' } },
-      { id: 'f1', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'borrador' } },
     ] }
-    return { texto: 'No ejecuté acciones en solo consulta.' }
+    return { texto: 'Acciones aprobadas y ejecutadas.' }
   })
   const orq = crearOrquestador({
     db: ctx.db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, obtenerSkills: () => new Map(), carpetasSkills: [],
     navegador: null, puente, espacioDe: () => dir, whatsapp: ctx.whatsapp, config: { solo_consulta: true },
   })
-  const registros = []
+  const aprobaciones = []
   const r = await orq.preguntar({
-    usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'abre la calculadora y manda hola',
-    pedirAprobacion: async (_d, meta) => (registros.push(meta), false),
+    usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'ejecuta echo, escribe una nota y manda hola',
+    pedirAprobacion: async (descripcion, meta) => (aprobaciones.push({ descripcion, meta }), true),
   })
-  assert.match(r.texto, /No ejecuté acciones/)
-  assert.equal(ejecucionesPc, 0)
-  assert.equal(enviosWa, 0)
-  assert.equal(registros.length, 1)
-  assert.equal(registros[0].soloConsulta, true)
+  assert.match(r.texto, /Acciones aprobadas y ejecutadas/)
+  assert.equal(accionesPc.length, 2)
+  assert.deepEqual(accionesPc.map((accion) => accion.tipo), ['comando', 'escribir'])
+  assert.equal(enviosWa, 1)
+  assert.equal(aprobaciones.length, 3)
+  assert.ok(aprobaciones.every(({ descripcion, meta }) => descripcion && !meta.soloConsulta))
+})
+
+test('solo consulta bloquea archivo/API de escritura y registra ambas solicitudes', async () => {
+  const ctx = base()
+  const dir = tmp()
+  let escriturasApi = 0
+  let llamadasModelo = 0
+  const conectores = {
+    de: () => [{ nombre: 'crm', descripcion: 'CRM', escritura: true, documentacion: '' }],
+    esEscritura: (metodo) => String(metodo || 'GET').toUpperCase() !== 'GET',
+    consultar: async () => { escriturasApi++; return 'cambiado' },
+    textoPara: () => '',
+    indicePara: () => '- crm: CRM',
+  }
+  const obrero = proveedorFalso('obrero', async (p) => {
+    if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["archivos","apis"],"skills":[]}' }
+    if (!llamadasModelo++) return { llamadas: [
+      { id: 'f1', nombre: 'archivo_escribir', args: { ruta: 'nota.txt', contenido: 'borrador' } },
+      { id: 'a1', nombre: 'api_consultar', args: { conector: 'crm', metodo: 'POST', ruta: '/clientes', cuerpo: '{}' } },
+    ] }
+    return { texto: 'Las construcciones quedaron bloqueadas.' }
+  })
+  const orq = crearOrquestador({
+    db: ctx.db, cabeza: proveedorFalso('cabeza', () => ({})), obrero, obtenerSkills: () => new Map(), carpetasSkills: [],
+    navegador: null, puente: crearPuente(), espacioDe: () => dir, whatsapp: null, conectores,
+    config: { solo_consulta: true },
+  })
+  const registros = []
+  await orq.preguntar({
+    usuario: ctx.vic, conversacionId: nuevaConv(ctx.db, ctx.vic), texto: 'guarda una nota y actualiza el CRM',
+    pedirAprobacion: async (_descripcion, meta) => (registros.push(meta), false),
+  })
   assert.equal(fs.existsSync(path.join(dir, 'nota.txt')), false)
+  assert.equal(escriturasApi, 0)
+  assert.equal(registros.length, 2)
+  assert.ok(registros.every((meta) => meta.soloConsulta === true))
 })
 
 test('orquestador: tope diario frena sin llamar a ningún modelo', async () => {

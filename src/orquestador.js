@@ -250,16 +250,14 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           emitir({ tipo: 'herramienta', tarea: etiqueta, nombre: c.nombre, args: recortar(JSON.stringify(c.args), 200) })
           const motivo = h.peligro ? await h.peligro(c.args, ctx) : null
           const construye = typeof h.construye === 'function' ? await h.construye(c.args, ctx) : h.construye
-          if (soloConsulta() && (motivo || construye)) {
-            if (construye) {
-              await pedirAprobacion(motivo || `Construir con ${c.nombre}`, {
-                conversacionId,
-                obrero: obrero.nombre || obrero.modelo || 'obrero',
-                detalle: h.detalleAutorizacion ? h.detalleAutorizacion(c.args) : motivo,
-                soloConsulta: true,
-              })
-            }
-            throw new Error('Modo solo consulta: no se ejecutan acciones peligrosas ni construcciones.')
+          if (soloConsulta() && construye) {
+            await pedirAprobacion(motivo || `Construir con ${c.nombre}`, {
+              conversacionId,
+              obrero: obrero.nombre || obrero.modelo || 'obrero',
+              detalle: h.detalleAutorizacion ? h.detalleAutorizacion(c.args) : motivo,
+              soloConsulta: true,
+            })
+            throw new Error('Modo solo consulta: no se permiten construcciones.')
           }
           const detalle = h.detalleAutorizacion ? h.detalleAutorizacion(c.args) : motivo
           if (motivo && !(await pedirAprobacion(motivo, { conversacionId, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle }))) {
