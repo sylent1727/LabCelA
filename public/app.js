@@ -743,6 +743,7 @@ function navAviso(texto, boton) {
 }
 // Manda una orden al navegador (en fila) y acelera la vista unos segundos para ver el efecto.
 function navOrden(ruta, datos) {
+  nav.lote = null // lo que se escriba después va en otro envío, detrás de esta orden
   nav.rapidoHasta = Date.now() + 3000
   nav.estadoEn = 0
   nav.cola = nav.cola
@@ -819,25 +820,44 @@ async function navTamano() {
   nav.ultimoTam = t
   await navOrden('/api/navegador/tamano', { ancho: v.clientWidth, alto: v.clientHeight })
 }
+// Tecleo: lo que se escribe mientras la fila está ocupada se junta en un solo envío (rápido aunque la red sea lenta),
+// siempre en orden con Enter, Tab y demás teclas.
+function navTexto(texto) {
+  if (nav.lote) return void (nav.lote.texto += texto)
+  const lote = (nav.lote = { texto })
+  nav.rapidoHasta = Date.now() + 3000
+  nav.cola = nav.cola
+    .then(() => {
+      if (nav.lote === lote) nav.lote = null
+      return api('POST', '/api/navegador/teclear', { texto: lote.texto })
+    })
+    .catch((e) => navAviso(e.message))
+}
 async function verNavegador() {
   const ciclo = ++nav.ciclo // si se vuelve a abrir, el ciclo viejo se detiene
   nav.ultimoTam = ''
   await navTamano()
+  // Vista en vivo: el servidor manda un cuadro cada vez que la página cambia (sin pedir capturas). Si no se puede
+  // (servidor viejo, red), se vuelve a las capturas una por una.
+  const img = $('#nav-img')
+  nav.enVivo = true
+  img.onload = null
+  img.onerror = () => (nav.enVivo = false)
+  img.src = `/api/navegador/video?t=${Date.now()}`
   while (ciclo === nav.ciclo && navVisible()) {
     try {
-      if (!document.hidden) {
-        if (Date.now() - nav.estadoEn > 1500) {
-          nav.estadoEn = Date.now()
-          navPintarEstado(await api('GET', '/api/navegador/estado'))
-        }
-        await navCuadro()
+      if (!document.hidden && Date.now() - nav.estadoEn > 1500) {
+        nav.estadoEn = Date.now()
+        navPintarEstado(await api('GET', '/api/navegador/estado'))
       }
+      if (!nav.enVivo && !document.hidden) await navCuadro()
     } catch (e) {
       navAviso(e.message)
       await esperar(2000)
     }
-    await esperar(document.hidden ? 1000 : Date.now() < nav.rapidoHasta ? 120 : 700)
+    await esperar(nav.enVivo ? 300 : document.hidden ? 1000 : Date.now() < nav.rapidoHasta ? 120 : 700)
   }
+  if (ciclo === nav.ciclo) img.removeAttribute('src') // al salir del panel se corta la transmisión
 }
 new ResizeObserver(() => {
   clearTimeout(nav.relojTam)
@@ -935,12 +955,12 @@ $('#nav-teclado').addEventListener('input', (e) => {
   const texto = e.target.value
   if (!texto || e.isComposing) return
   e.target.value = ''
-  navOrden('/api/navegador/teclear', { texto })
+  navTexto(texto)
 })
 $('#nav-teclado').addEventListener('compositionend', (e) => {
   const texto = e.target.value
   e.target.value = ''
-  if (texto) navOrden('/api/navegador/teclear', { texto })
+  if (texto) navTexto(texto)
 })
 
 // ---------- mi PC ----------

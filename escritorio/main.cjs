@@ -308,6 +308,34 @@ function crearVentana() {
   return ventana
 }
 
+// La pantalla y casi todas las funciones vienen del SERVIDOR del equipo, no de esta app: si el servidor va en una
+// versión anterior, actualizar la app no cambia nada. Se avisa una vez por sesión, con la versión de cada uno.
+let avisoServidorDado = false
+async function avisarSiServidorViejo(servidor) {
+  if (avisoServidorDado) return
+  let suya = ''
+  try {
+    const r = await fetch(new URL('/api/version', servidor), { signal: AbortSignal.timeout(5000) })
+    if (r.ok) suya = String((await r.json()).version || '')
+    else if (r.status !== 404) return // otro problema (red, caído): no es asunto de versiones
+  } catch {
+    return
+  }
+  const mia = app.getVersion()
+  // Sin /api/version (404) el servidor es anterior a la 1.11.0.
+  if (suya && !masNueva(mia.split('.').slice(0, 2).join('.'), suya.split('.').slice(0, 2).join('.'))) return
+  avisoServidorDado = true
+  if (!ventana) return
+  dialog.showMessageBox(ventana, {
+    type: 'info',
+    message: 'El servidor del equipo tiene una versión anterior',
+    detail:
+      `Tu app: ${mia}. Servidor del equipo: ${suya || 'anterior a 1.11'}.\n\n` +
+      'La pantalla y las funciones (navegador, uso de tu PC, respuestas) vienen del servidor, así que verás lo de antes hasta que se actualice. ' +
+      'Pídele a quien lo administra que actualice LabCel IA en la computadora del servidor (o, si es un VPS, que haga git pull y reinicie).',
+  }).catch(() => {})
+}
+
 function mostrarInicio(error = '') {
   origenPermitido = null
   ventana.loadFile(path.join(__dirname, 'inicio.html'), { query: { error, servidor: conf.servidor || '' } })
@@ -322,6 +350,7 @@ async function abrirSegunConf() {
     } else if (conf.modo === 'remoto' && conf.servidor) {
       origenPermitido = new URL(conf.servidor).origin
       await ventana.loadURL(conf.servidor)
+      avisarSiServidorViejo(conf.servidor)
     } else mostrarInicio()
   } catch (e) {
     mostrarInicio(e.message)

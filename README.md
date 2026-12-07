@@ -204,6 +204,8 @@ Restaurar: en la app, menú **LabCel IA → Restaurar respaldo…** (cuando esa 
 
 Cada app busca versiones nuevas al abrir y cada 6 horas, a través del servidor del equipo (que las baja de los Releases de GitHub; la app no lleva ningún token). En Windows se baja sola y pregunta «Reiniciar y actualizar» (o se instala al cerrar la app). En Mac el instalador se baja solo a **Descargas** (verificado contra el Release) y la app avisa «ya se descargó»: se abre y se arrastra a Aplicaciones (sin firma de Apple no se puede reemplazar sola). También en el menú **LabCel IA → Buscar actualizaciones…**.
 
+**Lo que ves viene del servidor del equipo, no de tu app.** La pantalla, el navegador, el uso de tu PC y las respuestas los da el servidor; actualizar tu app no los cambia. Si el servidor va en una versión anterior a la de tu app, la app lo avisa al abrir (con las dos versiones): quien lo administra debe actualizar LabCel IA en la computadora del servidor (o `git pull` y reiniciar en un VPS). Versión del servidor: `GET /api/version`.
+
 El repo es público, así que no hace falta token. (Si algún día vuelve a ser privado: **Modo dev → Actualizaciones**, token de GitHub de solo lectura, Fine-grained, solo este repo, «Contents: Read-only».)
 
 Publicar una versión nueva: sube `version` en `package.json`, haz commit y empuja una etiqueta `v<versión>` (`git tag v1.2.0 && git push origin v1.2.0`). GitHub construye los instaladores y crea el Release; las apps se actualizan solas.

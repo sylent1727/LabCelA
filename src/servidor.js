@@ -254,6 +254,35 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' })
     res.end(img)
   })
+  // Vista en vivo como «MJPEG» (un <img> la reproduce sola): un cuadro cada vez que la página cambia. Si la red va
+  // lenta, se manda solo el cuadro más reciente (nunca se acumula retraso).
+  ruta('GET', '/api/navegador/video', async (req, res, { u }) => {
+    const nav = conNavegador(u)
+    res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=cuadro', 'cache-control': 'no-store', connection: 'keep-alive' })
+    // Cada cuadro se cierra con la marca del siguiente: el navegador muestra un cuadro solo cuando ve esa marca, y
+    // como solo llegan cuadros cuando la página cambia, sin esto el último se quedaba sin mostrar.
+    res.write('--cuadro\r\n')
+    let pendiente = null
+    let ocupado = false
+    const mandar = (img) => {
+      if (res.destroyed) return
+      if (ocupado) return void (pendiente = img)
+      const ok = res.write(Buffer.concat([Buffer.from(`Content-Type: image/jpeg\r\nContent-Length: ${img.length}\r\n\r\n`), img, Buffer.from('\r\n--cuadro\r\n')]))
+      if (ok) return
+      ocupado = true
+      res.once('drain', () => {
+        ocupado = false
+        const siguiente = pendiente
+        pendiente = null
+        if (siguiente) mandar(siguiente)
+      })
+    }
+    let detener = null
+    let cerrado = false
+    res.on('close', () => ((cerrado = true), detener?.()))
+    detener = await nav.video(u, mandar)
+    if (cerrado) detener()
+  })
   ruta('POST', '/api/navegador/ir', async (req, res, { u, cuerpo }) => {
     await conNavegador(u).ir(u, String(cuerpo.url || ''))
     json(res, 200, { ok: true })
@@ -549,6 +578,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     registrar(db, u.id, 'skills_subidas', String(n))
     json(res, 200, { subidas: n, total: estado.skills.size })
   }, { admin: true, max: 30 * 1024 * 1024 })
+
+  // Versión del servidor (pública: la app de escritorio la compara con la suya y avisa si el servidor va atrás).
+  ruta('GET', '/api/version', async (req, res) => json(res, 200, { version: VERSION }), { publica: true })
 
   // ---------- primera instalación (sin terminal) ----------
   ruta('GET', '/api/instalacion', async (req, res) => {

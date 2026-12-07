@@ -180,6 +180,47 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       return foto(usuario)
     },
     // --- control manual desde el panel (la persona, no la IA) ---
+    // Vista en vivo: el navegador manda un cuadro (JPEG) cada vez que la página cambia (screencast de CDP), sin
+    // pedir capturas una por una. Sigue a la pestaña activa. Devuelve una función para detenerla.
+    async video(usuario, alCuadro) {
+      let activa = null
+      let cdp = null
+      let parado = false
+      let ocupado = false
+      const conectar = async () => {
+        const p = await pagina(usuario)
+        if (parado || p === activa) return
+        await cdp?.detach().catch(() => {})
+        activa = p
+        cdp = await p.context().newCDPSession(p)
+        cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+          cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
+          if (!parado) alCuadro(Buffer.from(data, 'base64'))
+        })
+        await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 70, everyNthFrame: 1 })
+        // El screencast solo manda cuadros cuando la página se vuelve a pintar: en una página quieta no llegaría
+        // ninguno. Se manda una captura normal al engancharse.
+        const primera = await p.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 }).catch(() => null)
+        if (primera && !parado && p === activa) alCuadro(primera)
+      }
+      await conectar()
+      // Cambió de pestaña, se cerró o se abrió en ventana real: se vuelve a enganchar.
+      const reloj = setInterval(() => {
+        const n = abiertos.get(usuario.id)
+        if (ocupado) return
+        if (!n || n.pagina !== activa || activa?.isClosed()) {
+          ocupado = true
+          conectar().catch(() => {}).finally(() => (ocupado = false))
+        }
+        else n.usado = Date.now()
+      }, 400)
+      return () => {
+        parado = true
+        clearInterval(reloj)
+        cdp?.send('Page.stopScreencast').catch(() => {})
+        cdp?.detach().catch(() => {})
+      }
+    },
     async captura(usuario) {
       return (await pagina(usuario)).screenshot({ type: 'jpeg', quality: 70, timeout: 10000 })
     },
@@ -207,10 +248,10 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       await p.mouse.wheel(entre(dx, -5000, 5000, 0), entre(dy, -5000, 5000, 0))
     },
     async teclear(usuario, texto) {
-      // Poco texto: tecla por tecla (los sitios ven cada tecla). Mucho (pegar): de una vez.
+      // Hasta 200 caracteres: tecla por tecla (los sitios ven cada tecla). Mucho (pegar): de una vez.
       const t = String(texto).slice(0, 5000)
       const p = await pagina(usuario)
-      if (t.length <= 40) await p.keyboard.type(t)
+      if (t.length <= 200) await p.keyboard.type(t)
       else await p.keyboard.insertText(t)
     },
     async teclaManual(usuario, tecla) {
