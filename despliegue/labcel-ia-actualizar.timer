@@ -1,0 +1,12 @@
+# De madrugada (hora de la Ciudad de México, aunque el VPS esté en otra zona): cada 20 minutos de 2:00 a 4:40.
+# Si no hay versión nueva no hace nada; si alguien está usando la IA, espera al siguiente turno.
+# Para otra zona horaria cambia «America/Mexico_City» (lista: timedatectl list-timezones).
+[Unit]
+Description=Buscar versión nueva de LabCel IA de madrugada
+
+[Timer]
+OnCalendar=*-*-* 02..04:00,20,40:00 America/Mexico_City
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

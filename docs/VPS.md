@@ -73,6 +73,11 @@ EOF
 # Que arranque solo y se reinicie si falla
 sudo cp despliegue/labcel-ia.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia
+
+# Que se actualice sola de madrugada (si hay versión nueva y nadie la está usando)
+sudo cp despliegue/labcel-ia-actualizar.service despliegue/labcel-ia-actualizar.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer
+systemctl list-timers labcel-ia-actualizar   # debe mostrar la próxima revisión (de 2:00 a 4:40, hora de México)
 ```
 
 ## 4. HTTPS (la dirección segura)
@@ -160,11 +165,25 @@ Las direcciones y llaves de las conexiones son privadas: quien las tenga puede l
 
 ## 8. Mantenimiento
 
-**Actualizar a una versión nueva** (cuando salga una):
+**Actualizaciones: son automáticas.** Cada madrugada (de 2:00 a 4:40, hora de México, cada 20 minutos) el VPS revisa si hay una versión publicada más nueva. Si la hay y nadie está usando la IA (sin preguntas en curso ni aprobaciones esperando):
 
-```bash
-cd /opt/labcel-ia && sudo -u labcel git pull && sudo -u labcel npm ci --omit=dev && sudo systemctl restart labcel-ia
-```
+1. para el servicio y guarda una copia de la base en `datos/antes-de-actualizar/` (las 3 más nuevas);
+2. cambia a la versión nueva e instala lo que necesite;
+3. la arranca y comprueba que responda con la versión nueva. **Si no arranca, regresa sola a la anterior.**
+
+Si alguien la está usando, espera 20 minutos; si sigue ocupada toda la madrugada, lo intenta la noche siguiente. El resultado se ve en **Modo dev → Actualizaciones** y con `journalctl -u labcel-ia-actualizar -n 30`.
+
+- **Activarlo en un VPS que ya tenías** (una sola vez; trae primero esta versión a mano):
+  ```bash
+  cd /opt/labcel-ia && sudo -u labcel git pull && sudo -u labcel npm ci --omit=dev && sudo systemctl restart labcel-ia
+  sudo cp despliegue/labcel-ia-actualizar.service despliegue/labcel-ia-actualizar.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer
+  ```
+- **Actualizar ya, sin esperar a la noche** (aunque alguien la esté usando): `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`
+- **Apagar las automáticas:** `sudo systemctl disable --now labcel-ia-actualizar.timer`
+- **Otra zona horaria:** cambia `America/Mexico_City` en `/etc/systemd/system/labcel-ia-actualizar.timer` y corre `sudo systemctl daemon-reload`.
+
+El VPS sigue la versión publicada (la etiqueta del Release), no `main`: así solo instala lo que ya pasó las pruebas de GitHub.
 
 **Ver qué pasa / errores:** `journalctl -u labcel-ia -n 50`
 

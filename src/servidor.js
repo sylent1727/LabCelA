@@ -19,6 +19,7 @@ const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
+  let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
   db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE resultado = 'pendiente'").run()
   db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
@@ -140,6 +141,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!texto && !adjuntos.length) throw error(400, 'Escribe algo')
     if (texto.length > 20000) throw error(400, 'Mensaje demasiado largo (máx. 20,000 caracteres)')
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' })
+    preguntasEnCurso++
     let abierto = true
     req.on('close', () => (abierto = false))
     const emitir = (ev) => abierto && res.write(`data: ${JSON.stringify(ev)}\n\n`)
@@ -178,6 +180,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       emitir({ tipo: 'error', texto: e.message })
     } finally {
       clearInterval(latido)
+      preguntasEnCurso--
       res.end()
     }
   })
@@ -293,7 +296,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { ok: true })
   })
   // ¿La petición viene de la misma computadora donde corre el servidor? Solo ahí sirve abrir una ventana real.
-  const esLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '')
+  // La escribe el actualizador automático (despliegue/actualizar.sh en el VPS, o la app en modo servidor).
+  const ultimaActualizacionServidor = () => {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(config.datos, 'actualizacion-servidor.json'), 'utf8'))
+      return { cuando: String(j.cuando || ''), resultado: String(j.resultado || ''), de: String(j.de || ''), a: String(j.a || ''), detalle: String(j.detalle || '').slice(0, 300) }
+    } catch {
+      return null
+    }
+  }
+  // Desde la misma computadora. Detrás de Caddy/nginx todo llega desde 127.0.0.1, pero con X-Forwarded-For: eso no cuenta.
+  const esLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'] && !req.headers.forwarded
   ruta('GET', '/api/navegador/estado', async (req, res, { u }) => {
     json(res, 200, { ...(await conNavegador(u).estado(u)), local: esLocal(req) })
   })
@@ -582,6 +595,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   // Versión del servidor (pública: la app de escritorio la compara con la suya y avisa si el servidor va atrás).
   ruta('GET', '/api/version', async (req, res) => json(res, 200, { version: VERSION }), { publica: true })
+  // ¿Alguien la está usando? Solo desde la misma computadora: lo pregunta el actualizador automático (VPS o app).
+  ruta('GET', '/api/servidor/ocupado', async (req, res) => {
+    if (!esLocal(req)) throw error(403, 'Solo desde el mismo servidor')
+    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size, preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size })
+  }, { publica: true })
 
   // ---------- primera instalación (sin terminal) ----------
   ruta('GET', '/api/instalacion', async (req, res) => {
@@ -640,9 +658,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     actualizaciones.olvidar()
     try {
       const r = await actualizaciones.ultimo()
-      json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre) })
+      json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre), servidor: ultimaActualizacionServidor() })
     } catch (e) {
-      json(res, 200, { error: e.message })
+      json(res, 200, { error: e.message, servidor: ultimaActualizacionServidor() })
     }
   }, { dev: true })
 

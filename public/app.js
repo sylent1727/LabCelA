@@ -1746,7 +1746,10 @@ async function tarjetasMantenimiento(c) {
         <label class="campo">Token de GitHub <small class="tenue">${a.llaves.github ? `guardado ···${esc(a.llaves.github.termina)}` : 'sin token'}</small>
           <input type="password" id="d-github" placeholder="${a.llaves.github ? 'Deja vacío para no cambiarlo' : 'github_pat_…'}" autocomplete="off"></label>
       </div>
-      <p>${act.error ? `<span class="error">${esc(act.error)}</span>` : `Última versión publicada: <strong>${esc(act.version)}</strong> (${fecha(act.publicada)}) · esta: ${esc(yo.version || '')}`}</p>
+      <p>${act.error ? `<span class="error">${esc(act.error)}</span>` : `Última versión publicada: <strong>${esc(act.version)}</strong>${act.publicada ? ` (${fecha(act.publicada)})` : ''} · esta: ${esc(yo.version || '')}`}</p>
+      <p class="tenue">${act.servidor
+        ? `Última actualización automática del servidor: <strong>${esc(act.servidor.resultado)}</strong> ${esc(act.servidor.de)} → ${esc(act.servidor.a)} (${fecha(act.servidor.cuando)})${act.servidor.detalle ? ` · ${esc(act.servidor.detalle)}` : ''}`
+        : 'El servidor aún no se ha actualizado solo. En un VPS se activa con el temporizador de docs/VPS.md; en la app que sirve al equipo, se instala sola de madrugada.'}</p>
       <div class="fila"><button id="d-guardar-act" class="primario">Guardar y comprobar</button></div>
     </div>`
   if (r.disponible) {

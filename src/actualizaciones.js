@@ -22,10 +22,12 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
     if (!tag) throw new Error(r.status === 404 ? `No encontré el repo ${repo} (¿es privado? guarda un token de GitHub en Modo dev)` : `No encontré Releases en ${repo}`)
     const base = `${WEB}/${repo}/releases/download/${tag}`
     const archivos = []
+    let publicada = null
     for (const yml of ['latest.yml', 'latest-mac.yml']) {
       const y = await fetch(`${base}/${yml}`, { headers: { 'user-agent': 'labcel-ia' }, signal: AbortSignal.timeout(15000) })
       if (!y.ok) continue
       const texto = await y.text()
+      publicada ??= /^releaseDate:\s*'?([^'\s]+)'?/m.exec(texto)?.[1] || null
       archivos.push({ nombre: yml, url: `${base}/${yml}`, tam: Buffer.byteLength(texto) })
       // Cada instalador: «- url: Nombre.exe» seguido de su «size: N».
       for (const m of texto.matchAll(/url:\s*([\w.-]+)\s*\n(?:\s+\w+:.*\n)*?\s+size:\s*(\d+)/g)) {
@@ -33,7 +35,7 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
       }
     }
     if (!archivos.length) throw new Error(`El Release ${tag} de ${repo} aún no tiene instaladores`)
-    return { version: decodeURIComponent(tag).replace(/^v/, ''), publicada: null, notas: '', archivos }
+    return { version: decodeURIComponent(tag).replace(/^v/, ''), publicada, notas: '', archivos }
   }
 
   async function ultimo() {

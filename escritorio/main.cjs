@@ -217,6 +217,44 @@ async function infoActualizacion() {
   }
 }
 
+// ---------- actualización nocturna (cuando esta computadora es el servidor del equipo) ----------
+// La versión nueva ya bajada se instala sola de madrugada (2:00 a 4:59) si nadie está usando la IA, para no cortar a
+// nadie, y la app se vuelve a abrir sola. El resultado se ve en Modo dev → Actualizaciones.
+let pendienteNoche = null
+const archivoEstadoServidor = () => (local ? path.join(local.datos, 'actualizacion-servidor.json') : null)
+function anotarServidor(resultado, de, a, detalle = '') {
+  const f = archivoEstadoServidor()
+  if (!f) return
+  try {
+    fs.writeFileSync(f, JSON.stringify({ cuando: new Date().toISOString(), resultado, de, a, detalle }))
+  } catch {}
+}
+async function instalarDeNocheSiToca() {
+  if (!pendienteNoche || !actualizador || !local) return
+  const hora = new Date().getHours()
+  if (hora < 2 || hora >= 5) return
+  try {
+    const r = await fetch(`${local.url}/api/servidor/ocupado`, { signal: AbortSignal.timeout(5000) })
+    if (!r.ok || Number((await r.json()).ocupado) > 0) return // alguien la usa: se intenta en 10 minutos
+  } catch {
+    return
+  }
+  anotarServidor('instalando', app.getVersion(), pendienteNoche)
+  saliendo = true
+  actualizador.quitAndInstall(true, true)
+}
+// Al volver a abrir: confirma que quedó la versión nueva.
+function confirmarActualizacionServidor() {
+  const f = archivoEstadoServidor()
+  if (!f) return
+  try {
+    const e = JSON.parse(fs.readFileSync(f, 'utf8'))
+    if (e.resultado !== 'instalando') return
+    if (e.a === app.getVersion()) anotarServidor('actualizada', e.de, e.a)
+    else anotarServidor('falló', e.de, e.a, `Al volver a abrir seguía la ${app.getVersion()}.`)
+  } catch {}
+}
+
 async function buscarActualizacion(manual = false) {
   if (!origenPermitido) return
   try {
@@ -234,14 +272,19 @@ async function buscarActualizacion(manual = false) {
         actualizador.on('update-downloaded', async (i) => {
           if (avisada === i.version) return
           avisada = i.version
+          // Si esta computadora es el servidor, queda apartada para instalarse sola de madrugada (aunque nadie conteste).
+          if (local) pendienteNoche = i.version
           const d = await dialog.showMessageBox(ventana, {
             type: 'info',
-            buttons: ['Reiniciar y actualizar', 'Después'],
+            buttons: ['Reiniciar y actualizar', local ? 'Esta noche' : 'Después'],
             cancelId: 1,
             message: `LabCel IA ${i.version} está lista`,
-            detail: 'La app se cierra, se actualiza sola (sin ventanas de instalación) y se vuelve a abrir en unos segundos. Tu sesión se queda.',
+            detail: local
+              ? 'Esta computadora es el servidor del equipo. Con «Esta noche» se instala sola de madrugada (entre 2 y 5) cuando nadie esté usando la IA, y se vuelve a abrir sola: déjala prendida.'
+              : 'La app se cierra, se actualiza sola (sin ventanas de instalación) y se vuelve a abrir en unos segundos. Tu sesión se queda.',
           })
           if (d.response === 0) {
+            anotarServidor('instalando', app.getVersion(), i.version)
             saliendo = true
             // En silencio (sin el asistente de instalación) y vuelve a abrir la app al terminar.
             actualizador.quitAndInstall(true, true)
@@ -685,9 +728,11 @@ else {
     if (oculta) ventana.hide()
     await abrirSegunConf()
     armarMenu()
-    // Buscar actualizaciones al rato de abrir y luego cada 6 horas.
+    confirmarActualizacionServidor()
+    // Buscar actualizaciones al rato de abrir y luego cada 6 horas; si es el servidor, instalar de madrugada.
     setTimeout(() => buscarActualizacion(false), 30e3)
     setInterval(() => buscarActualizacion(false), 6 * 3600e3)
+    setInterval(() => instalarDeNocheSiToca().catch(() => {}), 10 * 60e3)
     app.on('activate', mostrarVentana)
   })
   app.on('window-all-closed', () => {

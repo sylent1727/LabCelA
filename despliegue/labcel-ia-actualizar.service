@@ -1,0 +1,14 @@
+# Actualiza LabCel IA a la última versión publicada si nadie la está usando (ver despliegue/actualizar.sh).
+# Lo dispara labcel-ia-actualizar.timer. Instalar:
+#   sudo cp /opt/labcel-ia/despliegue/labcel-ia-actualizar.* /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer
+# Ver qué hizo:  journalctl -u labcel-ia-actualizar -n 30
+[Unit]
+Description=Actualizar LabCel IA (si hay versión nueva y nadie la usa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/labcel-ia/despliegue/actualizar.sh
+TimeoutStartSec=20min
