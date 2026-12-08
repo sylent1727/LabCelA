@@ -101,12 +101,12 @@ test('agente de PC bloquea una copia del harness LabCelA sin remoto', () => {
   assert.equal(esRutaDeCodigo(path.join(repo, 'src', 'archivo.js')), true)
 })
 
-test('pc_escribir consulta el puente en modo de solo lectura y falla abierto si no responde', async () => {
+test('pc_escribir consulta el puente en modo de solo lectura y, si no responde, lo trata como código', async () => {
   const escribir = HERRAMIENTAS.find((h) => h.nombre === 'pc_escribir')
   const acciones = []
   const ctx = { usuario: { id: 7 }, puente: { enviar: async (id, orden) => (acciones.push({ id, orden }), { salida: 'true' }) } }
   assert.equal(await escribir.construye({ ruta: '/tmp/proyecto/nota.txt' }, ctx), true)
   assert.deepEqual(acciones, [{ id: 7, orden: { tipo: 'comprobar_codigo', ruta: '/tmp/proyecto/nota.txt' } }])
   ctx.puente.enviar = async () => { throw new Error('puente desconectado') }
-  assert.equal(await escribir.construye({ ruta: '/tmp/nota.txt' }, ctx), false)
+  assert.equal(await escribir.construye({ ruta: '/tmp/nota.txt' }, ctx), true)
 })

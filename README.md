@@ -199,6 +199,16 @@ El panel se usa como un navegador normal: pestañas (＋ y ×), atrás / adelant
 
 Sin la app (avanzado): `node agente-pc/agente-pc.js --servidor <dirección> --llave <la de «Generar llave»>`.
 
+## Modo solo consulta y quién autoriza
+
+- **Solo consulta** (encendido por defecto; se cambia en Modo dev): la IA no construye ni cambia código, aunque alguien lo apruebe. En la PC eso quiere decir:
+  - solo corre sin bloqueo los comandos de consulta (`dir`, `ls`, `type`, `cat`, `Get-Content`, `whoami`, `ipconfig`…). Cualquier otro comando no corre;
+  - no abre scripts (`.bat`, `.ps1`, `.sh`…);
+  - no da clics ni escribe en editores de código, terminales o apps de Git, ni en una ventana que no haya visto antes;
+  - no escribe archivos dentro de proyectos con Git. Si la PC no puede revisar la ruta (falla, tarda, o la app es anterior a la 1.10), tampoco escribe.
+- **Puede autorizar**: solo quien tiene esa casilla aprueba acciones, también si es admin o dev. Al actualizar a la 1.14 se enciende una vez a los admin y dev que ya había (así siguen aprobando); quien la apague después ya no aprueba.
+- Leer o listar llaves y secretos con un comando (`.env`, `.ssh`, `id_rsa`, `.pem`, `credentials`…) siempre pide el sí: lo leído iría al modelo.
+
 ## Copias de seguridad
 
 Cada día el servidor guarda un respaldo (.zip con la base de datos, la clave de las llaves, skills e instrucciones) y conserva los 14 más nuevos. En **Modo dev → Copias de seguridad** se puede respaldar al momento, descargar cualquiera y elegir una carpeta extra donde copiar cada uno (OneDrive, Google Drive o un disco externo: lo que protege si se descompone la computadora). **El respaldo trae la clave de las llaves de API: guárdalo en privado.**

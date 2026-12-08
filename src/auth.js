@@ -21,7 +21,7 @@ export function verificarClave(clave, guardado) {
 export const sha256 = (t) => crypto.createHash('sha256').update(t).digest('hex')
 export const tokenNuevo = () => crypto.randomBytes(32).toString('base64url')
 
-export function crearUsuario(db, { usuario, nombre, clave, rol = 'miembro', tope = 2, pc = false, navegador = true, puedeAutorizar = false }) {
+export function crearUsuario(db, { usuario, nombre, clave, rol = 'miembro', tope = 2, pc = false, navegador = true, puedeAutorizar = rol !== 'miembro' }) {
   if (!/^[a-z0-9._-]{3,32}$/i.test(usuario || '')) throw new Error('usuario inválido (3-32 letras, números, . _ -)')
   if (!clave || clave.length < 8) throw new Error('la contraseña debe tener al menos 8 caracteres')
   if (!['dev', 'admin', 'miembro'].includes(rol)) throw new Error('rol inválido')

@@ -126,7 +126,7 @@ async function actualizarAprobaciones() {
   if (!caja || !yo) return
   try {
     const lista = await api('GET', '/api/aprobaciones')
-    const puedeAutorizar = yo.usuario.puede_autorizar || esAdminRol(yo.usuario.rol)
+    const puedeAutorizar = !!yo.usuario.puede_autorizar
     caja.hidden = !lista.length
     caja.innerHTML = lista.map((a) => `<div class="aprobar"><strong>Autorización pendiente · ${esc(a.solicitante)}</strong>
       <div>${esc(a.detalle)}<br><small class="tenue">Obrero: ${esc(a.obrero)} · conversación ${a.conversacion_id} · vence ${esc(a.vence)}</small></div>

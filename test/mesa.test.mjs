@@ -197,7 +197,7 @@ test('modo solo consulta bloquea cambios aunque el obrero los pida', async () =>
   assert.equal(solicitudesSoloConsulta[0].soloConsulta, true)
 })
 
-test('solo consulta pide aprobación normal para PC/WhatsApp y ejecuta si se aprueba', async () => {
+test('solo consulta: escribir fuera de un repo y WhatsApp se aprueban normal; un comando que no es de consulta no corre aunque lo aprueben', async () => {
   const ctx = base()
   const accionesPc = []
   let enviosWa = 0
@@ -207,7 +207,8 @@ test('solo consulta pide aprobación normal para PC/WhatsApp y ejecuta si se apr
     enviar: async () => { enviosWa++; return 'enviado' },
   }
   const dir = tmp()
-  const puente = { enviar: async (_id, accion) => { accionesPc.push(accion); return { ok: true, salida: 'hecho' } } }
+  // La PC contesta que /tmp/nota.txt no está en un repo; lo demás, «hecho».
+  const puente = { enviar: async (_id, accion) => { accionesPc.push(accion); return { ok: true, salida: accion.tipo === 'comprobar_codigo' ? 'false' : 'hecho' } } }
   let llamadasModelo = 0
   const obrero = proveedorFalso('obrero', async (p) => {
     if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["pc","whatsapp","archivos"],"skills":[]}' }
@@ -228,11 +229,11 @@ test('solo consulta pide aprobación normal para PC/WhatsApp y ejecuta si se apr
     pedirAprobacion: async (descripcion, meta) => (aprobaciones.push({ descripcion, meta }), true),
   })
   assert.match(r.texto, /Acciones aprobadas y ejecutadas/)
-  assert.equal(accionesPc.length, 3)
-  assert.deepEqual(accionesPc.map((accion) => accion.tipo), ['comando', 'comprobar_codigo', 'escribir'])
+  // «echo hola» no es un comando de consulta: no llega a la PC (podría cambiar código).
+  assert.deepEqual(accionesPc.map((accion) => accion.tipo), ['comprobar_codigo', 'escribir'])
   assert.equal(enviosWa, 1)
   assert.equal(aprobaciones.length, 3)
-  assert.ok(aprobaciones.every(({ descripcion, meta }) => descripcion && !meta.soloConsulta))
+  assert.deepEqual(aprobaciones.map(({ meta }) => !!meta.soloConsulta), [true, false, false])
 })
 
 test('solo consulta permite archivo normal con aprobación y sigue bloqueando escritura API', async () => {

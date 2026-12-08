@@ -22,9 +22,25 @@ export function recortar(texto, max = MAX_RESULTADO) {
 }
 
 const RX_PELIGRO = /\b(mandar|mensaje|message|enviar|env[ií]a|send|publicar|post|pagar|pay|comprar|buy|checkout|transferir|transfer|borrar|eliminar|delete|remove|confirmar|confirm|aceptar|accept|submit|firmar|sign|guardar|save|actualizar|update|crear|create|instalar|install|configurar|configure)\b/i
-// Solo permite nombres y argumentos simples de consulta. Sin comillas, comodines,
-// expansiones ni operadores de PowerShell/shell que puedan ejecutar una segunda expresión.
-const RX_COMANDO_SEGURO = /^[ \t]*(dir|ls|Get-ChildItem|gci|type|cat|Get-Content|whoami|hostname|Get-Process|tasklist|ipconfig|pwd|Get-Location|Get-Date|date|systeminfo)\b[A-Za-z0-9_./:\\ \t-]*$/i
+// Comandos de solo consulta que corren sin pedir el sí. Sin comillas, comodines, expansiones ni operadores de
+// PowerShell/shell que puedan ejecutar una segunda expresión. Solo listar (dir/ls) y leer (type/cat/Get-Content)
+// llevan argumentos (rutas y opciones simples); los demás van solos, porque con argumentos algunos cambian cosas
+// (ipconfig /release corta la red, hostname <nombre> o date <fecha> cambian el equipo).
+const ARG_SEGURO = String.raw`[A-Za-z0-9_.~:\\/-]+`
+const RX_COMANDO_SEGURO = new RegExp(
+  String.raw`^[ \t]*(?:(?:dir|ls|Get-ChildItem|gci|type|cat|Get-Content)(?:[ \t]+${ARG_SEGURO})*|whoami|hostname|Get-Process|tasklist|ipconfig(?:[ \t]+/all)?|pwd|Get-Location|Get-Date|date|systeminfo)[ \t]*$`,
+  'i'
+)
+// Rutas de llaves y secretos: aunque el comando sea de consulta, leerlas o listarlas pide el sí (lo leído va al modelo).
+const RX_SECRETO_EN_COMANDO = /(^|[\s\\/:])(\.env[\w.-]*|id_rsa[\w.-]*|id_ed25519[\w.-]*|[\w.-]*\.(pem|key|p12|pfx|kdbx)|credentials?(\.json)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.labcel-pc\.json|secreto\.key)(?=$|[\s\\/])/i
+export const comandoSinAprobacion = (comando) => RX_COMANDO_SEGURO.test(String(comando ?? '')) && !RX_SECRETO_EN_COMANDO.test(String(comando ?? ''))
+// Apps donde escribir o dar clic puede cambiar código o correr comandos (editores, terminales, Git).
+const RX_APP_CODIGO = /\b(code|cursor|devenv|visual studio|idea|pycharm|webstorm|rider|android studio|xcode|sublime|notepad\+\+|vim|nvim|emacs|windowsterminal|terminal|iterm|powershell|pwsh|cmd|conhost|github desktop|sourcetree|gitkraken|git bash|mintty)\b/i
+// En modo solo consulta, usar la pantalla cuenta como «construir» si la app al frente es de código o no se sabe cuál es.
+const pantallaConstruye = (ctx) => {
+  const foto = fotosPc.get(ctx.usuario.id)
+  return !foto || RX_APP_CODIGO.test(`${foto.app} ${foto.ventana}`)
+}
 
 // Ruta de una computadora (C:\…, \\servidor\…, /Users/…, ~/…), venga de Windows o de Mac/Linux. En un servidor Mac o
 // Linux, «C:\Users\…» no parece absoluta y se buscaría DENTRO del espacio (salía «vacío»): se reconoce aparte.
@@ -144,13 +160,14 @@ export function esRutaDeCodigo(ruta, ctx = {}) {
   }
 }
 
+// Solo dice «no es código» cuando la PC lo revisó y contestó exactamente eso. Si la revisión falla, tarda, o la app es
+// vieja y no la conoce («Orden desconocida»), se trata como código: en modo solo consulta, la escritura no pasa.
 async function esRutaDeCodigoPc(ruta, ctx) {
   try {
     const resultado = await ctx.puente.enviar(ctx.usuario.id, { tipo: 'comprobar_codigo', ruta })
-    return resultado?.salida === 'true'
+    return resultado?.salida !== 'false'
   } catch {
-    // Si el puente no puede revisar la PC, no bloqueamos la escritura por modo solo consulta.
-    return false
+    return true
   }
 }
 
@@ -281,10 +298,16 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_comando',
     grupo: 'pc',
+    // Un comando que no es de consulta puede cambiar código: en modo solo consulta no corre (aunque alguien lo apruebe).
+    construye: ({ comando }) => !RX_COMANDO_SEGURO.test(String(comando ?? '')),
     detalleAutorizacion: ({ comando }) => `comando: ${comando}`,
     descripcion: 'Ejecuta un comando en la PC de la persona (PowerShell en Windows, bash en Mac/Linux). Devuelve salida.',
     parametros: obj({ comando: s('comando completo') }),
-    peligro: async ({ comando }) => (RX_COMANDO_SEGURO.test(comando) ? null : `Ejecutar en tu PC: ${comando}`),
+    peligro: async ({ comando }) => {
+      if (comandoSinAprobacion(comando)) return null
+      if (RX_COMANDO_SEGURO.test(String(comando ?? ''))) return `Leer en tu PC algo que parece de llaves o secretos: ${comando}`
+      return `Ejecutar en tu PC: ${comando}`
+    },
     ejecutar: async ({ comando }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'comando', comando })),
   },
   {
@@ -314,6 +337,8 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_abrir',
     grupo: 'pc',
+    // Abrir un script lo ejecuta: en modo solo consulta no se permite.
+    construye: ({ objetivo }) => /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|sh|command|py|msi|reg)$/i.test(String(objetivo ?? '').trim()),
     descripcion: 'Abre un programa, archivo o URL en la PC de la persona (con su navegador y sesiones normales).',
     parametros: obj({ objetivo: s('programa, ruta o URL') }),
     peligro: async ({ objetivo }) => `Abrir en tu PC: ${objetivo}`,
@@ -365,6 +390,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_clic',
     grupo: 'pc',
+    construye: (_a, ctx) => pantallaConstruye(ctx),
     descripcion: 'Da clic en la PC de la persona: en un elemento [pN] de la última pc_ver_pantalla, o en coordenadas de pantalla x,y. doble=true para doble clic; boton="derecho" para clic derecho.',
     parametros: obj(
       {
@@ -396,6 +422,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_teclear',
     grupo: 'pc',
+    construye: (_a, ctx) => pantallaConstruye(ctx),
     descripcion: 'Escribe texto en la app al frente de la PC de la persona (donde está el cursor; antes da clic en el campo). enter=true presiona Enter al final. Nunca escribas contraseñas.',
     parametros: obj({ texto: s('texto a escribir'), enter: { type: 'boolean', description: 'presionar Enter al final' } }, ['texto']),
     peligro: async ({ texto, enter }, ctx) => {
@@ -414,6 +441,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'pc_tecla',
     grupo: 'pc',
+    construye: (_a, ctx) => pantallaConstruye(ctx),
     descripcion: 'Presiona una tecla o atajo en la app al frente de la PC de la persona: Enter, Tab, Escape, Backspace, flechas (ArrowDown…), PageDown, F5, Control+s, Alt+F4, Shift+Tab… (en Mac Control+… se vuelve Cmd con «ControlOrMeta+…»).',
     parametros: obj({ tecla: s('p. ej. Enter, Control+c, ControlOrMeta+s') }),
     peligro: async ({ tecla }, ctx) => {

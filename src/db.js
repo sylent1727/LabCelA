@@ -250,8 +250,21 @@ export function abrirBase(ruta) {
     const existe = db.prepare(`PRAGMA table_info(${tabla})`).all().some((c) => c.name === columna)
     if (!existe) db.exec(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`)
   }
+  // Cambios de datos que corren una sola vez por base (se lleva la cuenta en PRAGMA user_version).
+  let version = Number(db.prepare('PRAGMA user_version').get().user_version) || 0
+  for (; version < MIGRACIONES.length; version++) {
+    MIGRACIONES[version](db)
+    db.exec(`PRAGMA user_version = ${version + 1}`)
+  }
   return db
 }
+
+// Agrega al final; nunca borres ni cambies el orden.
+export const MIGRACIONES = [
+  // 1) «puede autorizar» ahora decide también para admin y dev (antes no contaba para ellos). Se enciende a los que
+  //    ya existían para que sigan aprobando como hasta hoy; desde aquí, quien la apague ya no aprueba.
+  (db) => db.exec("UPDATE usuarios SET puede_autorizar = 1 WHERE rol IN ('admin', 'dev')"),
+]
 
 export function registrar(db, usuarioId, accion, detalle = '') {
   db.prepare('INSERT INTO bitacora (usuario_id, accion, detalle) VALUES (?, ?, ?)').run(

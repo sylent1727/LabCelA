@@ -24,7 +24,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const publicoDir = path.join(RAIZ, 'public')
   const carpetaSkillsPropias = config.carpetasSkills[0]
   const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
-  const puedeAutorizar = (u) => esAdmin(u) || !!u.puede_autorizar
+  // Solo la casilla «puede autorizar» decide (también para admin y dev).
+  const puedeAutorizar = (u) => !!u.puede_autorizar
 
   const rutas = []
   const ruta = (metodo, patron, fn, opciones = {}) => {
