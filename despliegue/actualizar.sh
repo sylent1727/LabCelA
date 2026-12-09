@@ -69,7 +69,7 @@ if [ "$YA" -eq 0 ] && [ "${OCUPADO:-0}" -gt 0 ]; then
   exit 0
 fi
 
-log "Actualizando de $ACTUAL a $NUEVA…"
+log "Actualizando de $ACTUAL a ${NUEVA}…"
 if ! como_usuario git fetch --quiet --tags origin; then
   log "git fetch falló; no se cambió nada."
   anotar "falló" "$ACTUAL" "$NUEVA" "No se pudo bajar la versión (git fetch). No se cambió nada."
@@ -83,7 +83,7 @@ fi
 PREVIO=$(como_usuario git rev-parse HEAD)
 
 regresar() { # motivo
-  log "Falló: $1. Regresando a $ACTUAL…"
+  log "Falló: $1. Regresando a ${ACTUAL}…"
   como_usuario git -c advice.detachedHead=false checkout --quiet --force "$PREVIO" || true
   como_usuario sh -c "$INSTALAR" || true
   $SYSTEMCTL restart "$SERVICIO" || true

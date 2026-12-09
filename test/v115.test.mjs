@@ -193,3 +193,52 @@ test('servidor: dice si está ocupado solo a la misma computadora (no detrás de
     servidor.close()
   }
 })
+
+test('terminal: conecta el Claude Code de la misma máquina (VPS) sin la app y sin mostrar la llave', async () => {
+  const { conexionDeToken } = await import('../src/conexiones.js')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-cc-'))
+  const casa = path.join(base, 'casa')
+  fs.mkdirSync(path.join(casa, '.claude'), { recursive: true })
+  // Un ajuste propio de la persona que no se debe perder.
+  fs.writeFileSync(path.join(casa, '.claude', 'settings.json'), JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mio' }] }] } }))
+  fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ puerto: 8799, datos: './datos' }))
+  const cli = (...args) => spawnSync(process.execPath, [path.join(RAIZ, 'src', 'cli.js'), ...args], { env: { ...process.env, LABCEL_CONFIG: path.join(base, 'config.json') }, encoding: 'utf8' })
+  cli('dev', 'brayan', 'Brayan')
+  cli('usuario', 'luz', 'Luz')
+
+  let r = cli('claude-code', '--cuenta', 'agentes', '--carpeta', casa, '--usuario', 'luz', '--paquete', 'Agentes VPS')
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /admin o dev/)
+
+  r = cli('claude-code', '--cuenta', 'agentes', '--carpeta', casa, '--usuario', 'brayan', '--paquete', 'Agentes VPS')
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /sube cada sesión al paquete «Agentes VPS»/)
+  assert.doesNotMatch(r.stdout + r.stderr, /cc_/)
+  const script = fs.readFileSync(path.join(casa, '.labcel', 'subir-sesion-claude.sh'), 'utf8')
+  assert.match(script, /^SERVIDOR='http:\/\/127\.0\.0\.1:8799'$/m)
+  const token = /^TOKEN='(cc_[\w-]+)'$/m.exec(script)[1]
+  const ajustes = JSON.parse(fs.readFileSync(path.join(casa, '.claude', 'settings.json'), 'utf8'))
+  assert.equal(ajustes.model, 'opus')
+  assert.equal(ajustes.hooks.Stop.length, 2)
+  assert.match(ajustes.hooks.SessionEnd[0].hooks[0].command, /subir-sesion-claude\.sh/)
+
+  const db = abrirBase(path.join(base, 'datos', 'mesa.db'))
+  assert.equal(conexionDeToken(db, token, 'code').usuario.usuario, 'brayan')
+  db.close()
+
+  // Correrlo otra vez cambia la llave; --quitar la desconecta y deja lo demás.
+  r = cli('claude-code', '--cuenta', 'agentes', '--carpeta', casa, '--quitar')
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(fs.existsSync(path.join(casa, '.labcel', 'subir-sesion-claude.sh')), false)
+  const despues = JSON.parse(fs.readFileSync(path.join(casa, '.claude', 'settings.json'), 'utf8'))
+  assert.deepEqual(despues, { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mio' }] }] } })
+  const db2 = abrirBase(path.join(base, 'datos', 'mesa.db'))
+  assert.equal(conexionDeToken(db2, token, 'code'), null)
+  db2.close()
+})
+
+test('actualizar.sh: ninguna variable pegada a una letra con acento o «…» (el bash viejo de Mac la lee como parte del nombre)', () => {
+  const texto = fs.readFileSync(path.join(RAIZ, 'despliegue', 'actualizar.sh'), 'utf8')
+  const malas = texto.split('\n').filter((l) => /\$[A-Za-z_]\w*[^\x00-\x7f]/.test(l))
+  assert.deepEqual(malas, [])
+})

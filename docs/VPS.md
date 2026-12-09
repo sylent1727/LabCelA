@@ -161,6 +161,19 @@ En **tu Mac**, con la app de LabCel IA abierta en `https://ia.tuempresa.com`:
    - **Claude Code**: tipo «Claude Code», nombre «Mac de …», paquete → **Crear conexión** → **Instalar en esta computadora**. Desde ahí cada sesión se sube sola (con llaves y contraseñas tapadas). Si solo quieres algunos proyectos, escribe una palabra de la carpeta por línea en «Solo estos proyectos».
    - **Claude normal (claude.ai, app y celular)**: tipo «Claude normal» → **Crear conexión** → copia la dirección → en claude.ai, **Personalizar → Conectores → + → Agregar conector personalizado**, nombre «LabCel IA», pega la dirección, sin inicio de sesión. Desde cualquier chat: «busca en LabCel…» o «guarda esto en LabCel».
 
+**Si tu Claude Code y tus agentes ya viven en el mismo VPS** (no en tu Mac), conéctalo desde la terminal del VPS, sin app:
+
+```bash
+cd /opt/labcel-ia
+sudo node src/cli.js claude-code --cuenta <cuenta de Linux donde corre Claude Code> --usuario <tu usuario de LabCel> --paquete "Agentes VPS"
+```
+
+- `--cuenta`: la cuenta con la que corre Claude Code (`root`, `ubuntu`, …). Si hay agentes en varias cuentas, una vez por cuenta.
+- `--usuario`: tu usuario de LabCel IA (admin o dev). `--paquete`: a dónde van las sesiones (se crea si no existe; luego lo das a quien deba verlo).
+- Solo algunos proyectos: agrega `--proyectos "labcel,gestorpro"` (palabras de la carpeta, separadas por comas).
+- Sube dentro del mismo VPS (`127.0.0.1`), sin salir a internet. La llave no se muestra: va directo al gancho, que solo esa cuenta puede leer. Desde la siguiente respuesta de Claude Code (también en sesiones sin ventana, `claude -p`) se sube sola.
+- Quitarlo: el mismo comando con `--quitar` (y la misma `--cuenta`).
+
 Las direcciones y llaves de las conexiones son privadas: quien las tenga puede leer y guardar en el conocimiento. Si una se filtra, quítala en esa misma pantalla (**quitar**) y crea otra.
 
 ## 8. Mantenimiento
