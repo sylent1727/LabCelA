@@ -186,7 +186,7 @@ test('conector de claude.ai (MCP): inicia, lista, guarda tapado, busca; llave en
     assert.equal(noti.status, 202)
 
     const herramientas = (await rpc('tools/list', {})).j.result.tools.map((t) => t.name)
-    assert.deepEqual(herramientas, ['buscar_en_labcel', 'guardar_en_labcel', 'ver_paquetes'])
+    assert.deepEqual(herramientas, ['buscar_en_labcel', 'guardar_en_labcel', 'ver_sesiones_claude_code', 'leer_sesion', 'ver_paquetes'])
 
     const g = await rpc('tools/call', { name: 'guardar_en_labcel', arguments: { titulo: 'Garantía de pantallas', texto: `Las pantallas tienen 90 días de garantía. Llave del proveedor: ${LLAVE_FALSA}`, paquete: 'tienda' } })
     assert.match(g.j.result.content[0].text, /Guardado en LabCel, paquete «Tienda»/)

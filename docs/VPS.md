@@ -174,6 +174,10 @@ sudo node src/cli.js claude-code --cuenta <cuenta de Linux donde corre Claude Co
 - Sube dentro del mismo VPS (`127.0.0.1`), sin salir a internet. La llave no se muestra: va directo al gancho, que solo esa cuenta puede leer. Desde la siguiente respuesta de Claude Code (también en sesiones sin ventana, `claude -p`) se sube sola.
 - Quitarlo: el mismo comando con `--quitar` (y la misma `--cuenta`).
 
+**Ver lo que se subió:** Administración → Conocimiento → en el paquete, clic en **«N · ver»**: salen las sesiones (💻) con su proyecto y hora; **leer** abre la sesión completa (llaves y contraseñas tapadas).
+
+**Que cada Claude Code retome el trabajo del otro:** agrega LabCel como conector («Claude normal», arriba). Si ese Claude Code entra con la misma cuenta de claude.ai, el conector le aparece solo; si entra con llave de API, usa el comando `claude mcp add …` que muestra la app al crear la conexión (escríbelo tú en la terminal: la dirección es la llave). Luego, en Claude Code: «¿en qué va la sesión de gestorpro del VPS? léela y sigue desde ahí». Usa `ver_sesiones_claude_code` y `leer_sesion`. El código en sí se comparte con Git (un repositorio en GitHub por proyecto, los dos como colaboradores): LabCel da el contexto, Git lleva los cambios.
+
 Las direcciones y llaves de las conexiones son privadas: quien las tenga puede leer y guardar en el conocimiento. Si una se filtra, quítala en esa misma pantalla (**quitar**) y crea otra.
 
 ## 8. Mantenimiento

@@ -125,13 +125,58 @@ export function taparSecretos(texto) {
 export function agregarDocumento(db, paqueteId, { origen, titulo, texto }) {
   // Reimportar el mismo origen reemplaza el anterior (no se duplica).
   db.prepare('DELETE FROM documentos WHERE paquete_id = ? AND origen = ?').run(paqueteId, origen)
+  titulo = taparSecretos(titulo)
+  const limpio = taparSecretos(texto)
+  // El texto completo también se guarda (ya tapado) para poder leer la sesión o el documento entero.
   const docId = Number(
-    db.prepare('INSERT INTO documentos (paquete_id, origen, titulo) VALUES (?, ?, ?)').run(paqueteId, origen, (titulo = taparSecretos(titulo))).lastInsertRowid,
+    db.prepare('INSERT INTO documentos (paquete_id, origen, titulo, texto) VALUES (?, ?, ?, ?)').run(paqueteId, origen, titulo, limpio).lastInsertRowid,
   )
   const ins = db.prepare('INSERT INTO trozos (documento_id, paquete_id, texto) VALUES (?, ?, ?)')
-  const trozos = trocear(taparSecretos(texto))
+  const trozos = trocear(limpio)
   for (const t of trozos) ins.run(docId, paqueteId, `[${titulo}] ${t}`)
   return { documentoId: docId, trozos: trozos.length }
+}
+
+// Texto completo de un documento. Los guardados antes de la 1.16 no lo tienen: se arma con sus trozos (quitando
+// la etiqueta [título] y lo que se repite entre un trozo y el siguiente).
+export function textoDocumento(db, id) {
+  const d = db.prepare('SELECT titulo, texto FROM documentos WHERE id = ?').get(id)
+  if (!d) return null
+  if (d.texto) return d.texto
+  const etiqueta = `[${d.titulo}] `
+  let todo = ''
+  for (const { texto } of db.prepare('SELECT texto FROM trozos WHERE documento_id = ? ORDER BY id').all(id)) {
+    const t = texto.startsWith(etiqueta) ? texto.slice(etiqueta.length) : texto
+    let solape = 0
+    for (let n = Math.min(200, todo.length, t.length); n > 20; n--) {
+      if (todo.endsWith(t.slice(0, n))) {
+        solape = n
+        break
+      }
+    }
+    todo = todo ? todo + (solape ? t.slice(solape) : '\n\n' + t) : t
+  }
+  return todo
+}
+
+// Un documento que esta persona puede ver (por sus paquetes), con su texto completo.
+export function leerDocumento(db, usuario, id) {
+  const d = db.prepare('SELECT d.id, d.titulo, d.origen, d.importado, d.paquete_id, p.nombre AS paquete FROM documentos d JOIN paquetes p ON p.id = d.paquete_id WHERE d.id = ?').get(Number(id))
+  if (!d || !paquetesDe(db, usuario).some((p) => p.id === d.paquete_id)) return null
+  return { ...d, texto: textoDocumento(db, d.id) }
+}
+
+// Las sesiones de Claude Code más recientes que esta persona puede ver (las sube el gancho de cada computadora o VPS).
+export function sesionesRecientes(db, usuario, { proyecto = '', limite = 20 } = {}) {
+  const ids = paquetesDe(db, usuario).map((p) => p.id)
+  if (!ids.length) return []
+  return db
+    .prepare(
+      `SELECT d.id, d.titulo, d.importado, p.nombre AS paquete, length(d.texto) AS largo FROM documentos d JOIN paquetes p ON p.id = d.paquete_id
+       WHERE d.origen LIKE 'claude-code/%' AND d.paquete_id IN (${ids.map(() => '?').join(',')}) AND d.titulo LIKE ?
+       ORDER BY d.importado DESC, d.id DESC LIMIT ?`,
+    )
+    .all(...ids, `%${String(proyecto).replace(/[%_]/g, '')}%`, Math.min(Math.max(Number(limite) || 20, 1), 100))
 }
 
 // Importa una ruta: .jsonl (Claude Code), conversations.json (claude.ai), .md/.txt, o una carpeta de esos.

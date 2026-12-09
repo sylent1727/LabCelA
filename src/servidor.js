@@ -7,7 +7,7 @@ import { RAIZ } from './config.js'
 import { registrar } from './db.js'
 import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
 import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, hashClave } from './auth.js'
-import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude } from './conocimiento.js'
+import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
@@ -449,7 +449,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
        FROM paquetes p ORDER BY p.nombre`).all())
   }, { admin: true })
   ruta('GET', '/api/admin/paquetes/:id/documentos', async (req, res, { p }) => {
-    json(res, 200, db.prepare('SELECT id, titulo, origen, importado FROM documentos WHERE paquete_id = ? ORDER BY id DESC').all(p.id))
+    json(res, 200, db.prepare('SELECT id, titulo, origen, importado FROM documentos WHERE paquete_id = ? ORDER BY importado DESC, id DESC').all(p.id))
+  }, { admin: true })
+  // Un documento completo (p. ej. una sesión de Claude Code), ya con llaves y contraseñas tapadas.
+  ruta('GET', '/api/admin/documentos/:id', async (req, res, { u, p }) => {
+    const d = leerDocumento(db, u, p.id)
+    if (!d) throw error(404, 'No existe ese documento')
+    json(res, 200, d)
   }, { admin: true })
   ruta('POST', '/api/admin/paquetes', async (req, res, { cuerpo }) => {
     if (!cuerpo.nombre) throw error(400, 'Falta el nombre')

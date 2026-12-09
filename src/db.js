@@ -240,6 +240,7 @@ CREATE TABLE IF NOT EXISTS bitacora (
 export const COLUMNAS_NUEVAS = [
   ['usuarios', 'puede_autorizar', 'INTEGER NOT NULL DEFAULT 0'],
   ['puestos', 'chat_autorizaciones', "TEXT NOT NULL DEFAULT ''"],
+  ['documentos', 'texto', "TEXT NOT NULL DEFAULT ''"],
 ]
 
 export function abrirBase(ruta) {

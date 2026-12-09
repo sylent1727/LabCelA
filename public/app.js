@@ -1100,8 +1100,9 @@ async function adminConocimiento(c) {
       <p class="tenue">Un paquete junta los chats y documentos que TÚ decides compartir (p. ej. «SUBS», «Bancos»). Luego se lo das a cada persona en Usuarios. Solo eso podrá leer su asistente.</p>
       <form id="f-paq" class="fila"><input name="nombre" placeholder="Nombre del paquete" required><input name="descripcion" placeholder="Descripción"><button class="primario">Crear</button></form>
       <table><thead><tr><th>Paquete</th><th>Docs</th><th>Trozos</th><th></th></tr></thead><tbody>
-      ${paquetes.map((p) => `<tr><td><strong>${esc(p.nombre)}</strong><br><small class="tenue">${esc(p.descripcion)}</small>${p.resumen ? `<details><summary class="tenue">resumen</summary>${md(p.resumen)}</details>` : ''}</td><td>${p.documentos}</td><td>${p.trozos}</td>
-        <td><button data-resumir="${p.id}">Resumir</button> <button class="enlace" data-borrar-paq="${p.id}">borrar</button></td></tr>`).join('')}
+      ${paquetes.map((p) => `<tr><td><strong>${esc(p.nombre)}</strong><br><small class="tenue">${esc(p.descripcion)}</small>${p.resumen ? `<details><summary class="tenue">resumen</summary>${md(p.resumen)}</details>` : ''}</td><td>${p.documentos ? `<button class="enlace" data-ver-docs="${p.id}" title="Ver y leer lo que tiene">${p.documentos} · ver</button>` : '0'}</td><td>${p.trozos}</td>
+        <td><button data-resumir="${p.id}">Resumir</button> <button class="enlace" data-borrar-paq="${p.id}">borrar</button></td></tr>
+        <tr hidden data-docs-de="${p.id}"><td colspan="4"></td></tr>`).join('')}
       </tbody></table></div>
     <div class="tarjeta"><h3>Agregar a un paquete</h3>
       <div class="fila">Paquete destino: <select id="destino">${paquetes.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')}</select></div>
@@ -1180,6 +1181,47 @@ async function adminConocimiento(c) {
       b.textContent = 'Resumiendo…'
       await api('POST', `/api/admin/paquetes/${b.dataset.resumir}/resumir`, {}).catch((e) => alert(e.message))
       abrirAdmin('conocimiento')
+    }),
+  )
+  // Ver lo que tiene un paquete (p. ej. las sesiones de Claude Code que se suben solas) y leer cada una completa.
+  const cuando = (t) => (t ? new Date(t.replace(' ', 'T') + 'Z').toLocaleString() : '')
+  $$('[data-ver-docs]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const fila = $(`[data-docs-de="${b.dataset.verDocs}"]`, c)
+      if (!fila.hidden) return (fila.hidden = true)
+      fila.hidden = false
+      const celda = fila.firstElementChild
+      celda.innerHTML = '<p class="tenue">Cargando…</p>'
+      const docs = await api('GET', `/api/admin/paquetes/${b.dataset.verDocs}/documentos`).catch((e) => (celda.textContent = e.message))
+      if (!Array.isArray(docs)) return
+      celda.innerHTML = `<div style="max-height:320px;overflow:auto">${docs
+        .map(
+          (d) => `<div class="fila" style="justify-content:space-between;border-bottom:1px solid var(--borde,#333);padding:4px 0">
+            <span>${d.origen.startsWith('claude-code/') ? '💻 ' : ''}${esc(d.titulo)} <small class="tenue">${esc(cuando(d.importado))}</small></span>
+            <span><button class="enlace" data-leer-doc="${d.id}">leer</button> <button class="enlace" data-borrar-doc="${d.id}">quitar</button></span></div>`,
+        )
+        .join('')}</div><div data-lectura></div>`
+      $$('[data-leer-doc]', celda).forEach((l) =>
+        l.addEventListener('click', async () => {
+          const caja = $('[data-lectura]', celda)
+          caja.innerHTML = '<p class="tenue">Cargando…</p>'
+          try {
+            const d = await api('GET', `/api/admin/documentos/${l.dataset.leerDoc}`)
+            caja.innerHTML = `<h4>${esc(d.titulo)}</h4><p class="tenue">${esc(d.paquete)} · ${esc(cuando(d.importado))} · las llaves y contraseñas salen tapadas</p>
+              <pre style="white-space:pre-wrap;max-height:480px;overflow:auto">${esc(d.texto)}</pre>`
+            caja.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          } catch (e) {
+            caja.textContent = e.message
+          }
+        }),
+      )
+      $$('[data-borrar-doc]', celda).forEach((l) =>
+        l.addEventListener('click', async () => {
+          if (!confirm('¿Quitar este documento del paquete? Si es una sesión de Claude Code que sigue abierta, vuelve a subirse en su siguiente respuesta.')) return
+          await api('DELETE', `/api/admin/documentos/${l.dataset.borrarDoc}`)
+          abrirAdmin('conocimiento')
+        }),
+      )
     }),
   )
   $$('[data-borrar-paq]', c).forEach((b) =>
@@ -1307,9 +1349,12 @@ async function adminConocimiento(c) {
           <p><input id="url-mcp" readonly style="width:100%" value="${esc(`${location.origin}/api/mcp/${r.token}`)}"> <button id="copiar-mcp">Copiar</button></p>
           <ol class="tenue"><li>En claude.ai: <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Personalizar → Conectores</a> → «+» → <strong>Agregar conector personalizado</strong>.</li>
           <li>Nombre: <strong>LabCel IA</strong>. URL: la de arriba. Sin inicio de sesión. Agregar.</li>
-          <li>Listo: también aparece en la app de Claude y en el celular. En un chat: «busca en LabCel…» o «guarda esto en LabCel».</li></ol>
+          <li>Listo: también aparece en la app de Claude, en el celular y en Claude Code si entra con esa misma cuenta de claude.ai. En un chat: «busca en LabCel…», «guarda esto en LabCel» o «¿en qué va la sesión de Claude Code de …?».</li></ol>
+          <p class="tenue">Claude Code que entra con llave de API (sin cuenta de claude.ai): en su terminal, escribe tú mismo (no se lo pegues a una IA, la dirección es la llave):</p>
+          <p><input id="cmd-mcp" readonly style="width:100%" value="${esc(`claude mcp add --transport http --scope user labcel ${location.origin}/api/mcp/${r.token}`)}"> <button id="copiar-cmd-mcp">Copiar</button></p>
           ${sinHttps ? '<p class="error">Ojo: claude.ai solo se conecta a servidores en internet con https (como el VPS). Esta dirección no le va a funcionar.</p>' : ''}</div>`
     $('#copiar-mcp', caja)?.addEventListener('click', () => navigator.clipboard.writeText($('#url-mcp', caja).value))
+    $('#copiar-cmd-mcp', caja)?.addEventListener('click', () => navigator.clipboard.writeText($('#cmd-mcp', caja).value))
     $('#instalar-aqui', caja)?.addEventListener('click', async (ev) => {
       try {
         await escritorio.instalarClaudeCode(r.token)
