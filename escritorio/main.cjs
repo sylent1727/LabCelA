@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -420,9 +420,11 @@ async function abrirSegunConf() {
       const url = local ? local.url : await arrancarLocal(conf.compartirRed)
       origenPermitido = new URL(url).origin
       await ventana.loadURL(url)
+      reconectarPC()
     } else if (conf.modo === 'remoto' && conf.servidor) {
       origenPermitido = new URL(conf.servidor).origin
       await ventana.loadURL(conf.servidor)
+      reconectarPC()
       avisarSiServidorViejo(conf.servidor)
     } else mostrarInicio()
   } catch (e) {
@@ -557,9 +559,36 @@ manejar('labcel:quitarClaudeCode', desdeServidor, async () => {
   return { ok: true }
 })
 
+// «Mi PC» queda conectada aunque se cierre la app, se apague la computadora o se actualice: la llave se guarda cifrada
+// con la protección del sistema (Windows: DPAPI de esta cuenta; Mac: Llavero) y se reconecta sola al abrir.
+function guardarPC(llave, confirmar) {
+  if (!safeStorage.isEncryptionAvailable()) return
+  conf.pc = { origen: origenPermitido, llave: safeStorage.encryptString(llave).toString('base64'), confirmar: !!confirmar }
+  guardarConf(conf)
+}
+function olvidarPC() {
+  if (!conf.pc) return
+  delete conf.pc
+  guardarConf(conf)
+}
+function reconectarPC() {
+  if (agente || !conf.pc || conf.pc.origen !== origenPermitido) return
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return
+    iniciarAgentePC(safeStorage.decryptString(Buffer.from(conf.pc.llave, 'base64')), conf.pc.confirmar)
+  } catch {
+    olvidarPC() // no se pudo leer (otra cuenta de Windows, llavero cambiado): se vuelve a conectar a mano
+  }
+}
+
 manejar('labcel:conectarPC', desdeServidor, async ({ servidor, llave, confirmar }) => {
   if (new URL(servidor).origin !== origenPermitido) throw new Error('Servidor distinto al de la app')
   if (!/^pc_[\w-]{10,}$/.test(String(llave))) throw new Error('Llave inválida')
+  iniciarAgentePC(llave, confirmar)
+  guardarPC(llave, confirmar)
+  return true
+})
+function iniciarAgentePC(llave, confirmar) {
   agente?.detener()
   agente = crearAgente({
     servidor: origenPermitido,
@@ -580,11 +609,11 @@ manejar('labcel:conectarPC', desdeServidor, async ({ servidor, llave, confirmar 
       : null,
     alEstado: (t) => ventana?.webContents.send('labcel:estadoPC', t),
   })
-  return true
-})
+}
 manejar('labcel:desconectarPC', desdeServidor, async () => {
   agente?.detener()
   agente = null
+  olvidarPC()
   return true
 })
 manejar('labcel:estadoPC', desdeServidor, async () => (agente ? agente.estado : 'detenido'))

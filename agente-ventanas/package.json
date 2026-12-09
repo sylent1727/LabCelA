@@ -1,0 +1,7 @@
+{
+  "name": "labcel-agente-ventanas",
+  "private": true,
+  "type": "commonjs",
+  "description": "Comparte las ventanas de tmux de una cuenta con la pestaña «Ventanas» de LabCel IA",
+  "engines": { "node": ">=18" }
+}

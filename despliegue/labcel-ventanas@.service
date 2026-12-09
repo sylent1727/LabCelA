@@ -1,0 +1,19 @@
+# Comparte las ventanas de tmux de una cuenta (p. ej. Claude Code y sus agentes) en la pestaña «Ventanas» de LabCel IA.
+# Antes: sudo node /opt/labcel-ia/src/cli.js ventanas --cuenta <cuenta> --usuario <tu usuario de LabCel>
+# Instalar (cambia «mesa» por la cuenta):
+#   sudo cp /opt/labcel-ia/despliegue/labcel-ventanas@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ventanas@mesa
+# Ver qué hace: journalctl -u labcel-ventanas@mesa -n 30   y   ~/.labcel-ventanas.log de esa cuenta
+# Necesita Node 18+. Si el «node» del sistema es más viejo, cambia ExecStart por la ruta del Node de LabCel.
+[Unit]
+Description=LabCel IA: compartir las ventanas de tmux de %i
+After=network-online.target labcel-ia.service
+
+[Service]
+User=%i
+ExecStart=/usr/bin/env node /opt/labcel-ia/agente-ventanas/ventanas.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

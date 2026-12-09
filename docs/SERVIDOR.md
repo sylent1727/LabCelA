@@ -59,7 +59,7 @@ sudo -u labcel cp config.example.json config.json
 sudo cp despliegue/labcel-ia.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia
 sudo cp despliegue/labcel-ia-actualizar.service despliegue/labcel-ia-actualizar.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer   # se actualiza sola de madrugada
+sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer   # se actualiza sola en cuanto sale una versión nueva
 sudo cp despliegue/Caddyfile /etc/caddy/Caddyfile     # antes cambia ia.tuempresa.com por tu dominio
 sudo systemctl reload caddy
 journalctl -u labcel-ia -n 20                          # aquí sale el código de instalación
@@ -67,7 +67,7 @@ journalctl -u labcel-ia -n 20                          # aquí sale el código d
 
 Abre `https://ia.tuempresa.com`, crea la cuenta dev con el código y pasa esa dirección al equipo.
 
-**Actualizaciones:** automáticas cada madrugada si nadie la está usando, con copia de la base y regreso solo a la versión anterior si la nueva no arranca (detalles y cómo activarlo en un VPS que ya tenías: [VPS.md](VPS.md), paso 8). Ya, sin esperar: `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`.
+**Actualizaciones:** automáticas en cuanto sale una versión nueva (revisa cada 3 minutos y espera a que nadie esté a media pregunta), con copia de la base y regreso solo a la versión anterior si la nueva no arranca (detalles y cómo activarlo en un VPS que ya tenías: [VPS.md](VPS.md), paso 8). Ya, sin esperar: `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`.
 
 **Opción A (la app en una computadora de la oficina):** cuando baja una versión nueva pregunta «Reiniciar y actualizar» o «Esta noche»; aunque nadie conteste, se instala sola de madrugada (2 a 5) si nadie la está usando y vuelve a abrirse. La computadora debe quedarse prendida (sin suspender).
 

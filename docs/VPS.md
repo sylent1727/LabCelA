@@ -74,10 +74,10 @@ EOF
 sudo cp despliegue/labcel-ia.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia
 
-# Que se actualice sola de madrugada (si hay versión nueva y nadie la está usando)
+# Que se actualice sola en cuanto salga una versión nueva (apenas nadie esté a media pregunta)
 sudo cp despliegue/labcel-ia-actualizar.service despliegue/labcel-ia-actualizar.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer
-systemctl list-timers labcel-ia-actualizar   # debe mostrar la próxima revisión (de 2:00 a 4:40, hora de México)
+systemctl list-timers labcel-ia-actualizar   # debe mostrar la próxima revisión (cada 3 minutos)
 ```
 
 ## 4. HTTPS (la dirección segura)
@@ -178,17 +178,35 @@ sudo node src/cli.js claude-code --cuenta <cuenta de Linux donde corre Claude Co
 
 **Que cada Claude Code retome el trabajo del otro:** agrega LabCel como conector («Claude normal», arriba). Si ese Claude Code entra con la misma cuenta de claude.ai, el conector le aparece solo; si entra con llave de API, usa el comando `claude mcp add …` que muestra la app al crear la conexión (escríbelo tú en la terminal: la dirección es la llave). Luego, en Claude Code: «¿en qué va la sesión de gestorpro del VPS? léela y sigue desde ahí». Usa `ver_sesiones_claude_code` y `leer_sesion`. El código en sí se comparte con Git (un repositorio en GitHub por proyecto, los dos como colaboradores): LabCel da el contexto, Git lleva los cambios.
 
+**Ver y escribir en vivo en las ventanas de Claude Code del VPS (pestaña «Ventanas»):** si las ventanas de Claude Code y los agentes corren dentro de **tmux**, los admin/dev las ven en vivo desde la app y escriben en ellas como si estuvieran en su teclado. Una vez, en el VPS (cambia `mesa` por la cuenta dueña de las ventanas):
+
+```bash
+cd /opt/labcel-ia
+sudo node src/cli.js ventanas --cuenta mesa --usuario <tu usuario de LabCel>
+sudo cp despliegue/labcel-ventanas@.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ventanas@mesa
+```
+
+- Solo algunas ventanas: agrega `--solo financiera,labcel` (palabras del nombre de la sesión de tmux). Sin `--solo`, todas las de esa cuenta.
+- Si sus tmux usan otro socket (`tmux -S …` o `-L …`), agrega `--socket /ruta/del/socket`.
+- En la app: pestaña **Ventanas** → elige la ventana → clic en ella y escribe (también pegar, Enter, flechas, Ctrl+C, Esc y Shift+Tab con los botones). **Nueva ventana con Claude Code** abre una ventana propia en esa cuenta, en la carpeta que digas, para trabajar ahí y que el otro la vea.
+- Lo que se escribe llega como si lo tecleara el dueño de la cuenta: tiene ese mismo poder. Por eso solo admin/dev la ven, y cada cosa escrita queda en la bitácora con nombre y hora (llaves y contraseñas tapadas). La pantalla no se guarda: solo pasa en vivo.
+- Dejar de compartir: `sudo systemctl disable --now labcel-ventanas@mesa` y `sudo node src/cli.js ventanas --cuenta mesa --quitar`.
+- El agente necesita Node 18+. Si el `node` del sistema es más viejo: `sudo systemctl edit labcel-ventanas@mesa` y pon `[Service]`, `ExecStart=` (vacío) y `ExecStart=<ruta del Node de LabCel> /opt/labcel-ia/agente-ventanas/ventanas.js`.
+
 Las direcciones y llaves de las conexiones son privadas: quien las tenga puede leer y guardar en el conocimiento. Si una se filtra, quítala en esa misma pantalla (**quitar**) y crea otra.
 
 ## 8. Mantenimiento
 
-**Actualizaciones: son automáticas.** Cada madrugada (de 2:00 a 4:40, hora de México, cada 20 minutos) el VPS revisa si hay una versión publicada más nueva. Si la hay y nadie está usando la IA (sin preguntas en curso ni aprobaciones esperando):
+**Actualizaciones: son automáticas y al momento.** Cada 3 minutos el VPS revisa si hay una versión publicada más nueva (la liga normal de GitHub, sin límite). Si la hay y nadie está a media pregunta ni hay aprobaciones esperando:
 
 1. para el servicio y guarda una copia de la base en `datos/antes-de-actualizar/` (las 3 más nuevas);
 2. cambia a la versión nueva e instala lo que necesite;
 3. la arranca y comprueba que responda con la versión nueva. **Si no arranca, regresa sola a la anterior.**
 
-Si alguien la está usando, espera 20 minutos; si sigue ocupada toda la madrugada, lo intenta la noche siguiente. El resultado se ve en **Modo dev → Actualizaciones** y con `journalctl -u labcel-ia-actualizar -n 30`.
+Desde que se publica hasta que el VPS la tiene: unos 5–8 minutos (lo que tarda GitHub en armarla más la siguiente revisión). Si alguien está a media pregunta, espera a la siguiente revisión. El equipo ve la IA apagada unos segundos mientras arranca la nueva. El resultado se ve en **Modo dev → Actualizaciones** y con `journalctl -u labcel-ia-actualizar -n 30`.
+
+Si en una versión nueva cambia el horario o los servicios de systemd de LabCel, el VPS instala los nuevos solo. Tus ajustes propios ponlos con `sudo systemctl edit <servicio>` (quedan aparte y no se tocan).
 
 - **Activarlo en un VPS que ya tenías** (una sola vez; trae primero esta versión a mano):
   ```bash
@@ -196,9 +214,8 @@ Si alguien la está usando, espera 20 minutos; si sigue ocupada toda la madrugad
   sudo cp despliegue/labcel-ia-actualizar.service despliegue/labcel-ia-actualizar.timer /etc/systemd/system/
   sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ia-actualizar.timer
   ```
-- **Actualizar ya, sin esperar a la noche** (aunque alguien la esté usando): `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`
+- **Actualizar ya, sin esperar la siguiente revisión** (aunque alguien la esté usando): `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`
 - **Apagar las automáticas:** `sudo systemctl disable --now labcel-ia-actualizar.timer`
-- **Otra zona horaria:** cambia `America/Mexico_City` en `/etc/systemd/system/labcel-ia-actualizar.timer` y corre `sudo systemctl daemon-reload`.
 
 El VPS sigue la versión publicada (la etiqueta del Release), no `main`: así solo instala lo que ya pasó las pruebas de GitHub.
 

@@ -10,18 +10,21 @@
 //   node src/cli.js restaurar <respaldo.zip>                   restaura un respaldo (con el servidor APAGADO)
 //   sudo node src/cli.js claude-code --cuenta <cuenta-linux> --usuario <admin> --paquete "<Paquete>" [--quitar]
 //        conecta el Claude Code de esta misma máquina, sin la app (p. ej. el de los agentes en el VPS)
+//   sudo node src/cli.js ventanas --cuenta <cuenta-linux> --usuario <admin> [--solo a,b] [--quitar]
+//        comparte sus ventanas de tmux (Claude Code) en la pestaña «Ventanas»
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { cargarConfig } from './config.js'
+import { cargarConfig, RAIZ } from './config.js'
 import { abrirBase } from './db.js'
 import { crearUsuario } from './auth.js'
 import { crearPaquete, importarRuta, darPaquete, leerJsonlClaudeCode } from './conocimiento.js'
 import { crearAjustes } from './ajustes.js'
 import { crearRespaldos, restaurarRespaldo } from './respaldos.js'
 import { crearConexion } from './conexiones.js'
+import { crearAgenteVentanas } from './ventanas.js'
 import { scriptSh, entradaGancho, ajustarSettings, MARCA } from './gancho-claude.js'
 
 const config = cargarConfig()
@@ -103,8 +106,11 @@ try {
     case 'claude-code':
       claudeCodeLocal()
       break
+    case 'ventanas':
+      ventanasLocal()
+      break
     default:
-      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
+      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
   }
 } catch (e) {
   console.error('Error:', e.message)
@@ -163,6 +169,49 @@ function claudeCodeLocal() {
   fs.writeFileSync(ajustes, JSON.stringify(ajustarSettings(leerAjustes(), entradaGancho({ sistema: 'linux', ruta: script })), null, 2))
   for (const r of [carpeta, script, ajustes, ...(nuevaClaude ? [path.dirname(ajustes)] : [])]) deLaCuenta(r)
   console.log(`Listo: el Claude Code de ${cuenta} sube cada sesión al paquete «${paquete}» (al terminar respuestas, a lo más cada 15 min, y al cerrar). Las llaves y contraseñas se tapan.`)
+}
+
+// Cuenta de Linux → { casa, uid, gid } (--carpeta solo para pruebas).
+function cuentaLinux(cuenta) {
+  if (valor('--carpeta')) return { casa: valor('--carpeta'), uid: null, gid: null }
+  let linea = ''
+  try {
+    linea = execFileSync('getent', ['passwd', cuenta], { encoding: 'utf8' }).trim()
+  } catch {}
+  if (!linea) throw new Error(`No existe la cuenta ${cuenta} en esta máquina`)
+  const partes = linea.split(':')
+  return { casa: partes[5], uid: Number(partes[2]), gid: Number(partes[3]) }
+}
+
+// Comparte las ventanas de tmux de una cuenta de ESTA máquina (p. ej. las de Claude Code y sus agentes en el VPS) en la
+// pestaña «Ventanas» de la app: crea la llave del agente y la deja en ~/.labcel-ventanas.json de esa cuenta (nunca se
+// muestra). El agente lo mantiene vivo labcel-ventanas@<cuenta>.service. Con sudo.
+function ventanasLocal() {
+  const cuenta = valor('--cuenta')
+  if (!cuenta) throw new Error('Falta --cuenta <cuenta de Linux dueña de las ventanas> (p. ej. mesa)')
+  const { casa, uid, gid } = cuentaLinux(cuenta)
+  const nombre = String(valor('--nombre', `${cuenta}@${os.hostname()}`)).slice(0, 60)
+  const archivo = path.join(casa, '.labcel-ventanas.json')
+  if (bandera('--quitar')) {
+    db.prepare('DELETE FROM agentes_ventanas WHERE nombre = ?').run(nombre)
+    fs.rmSync(archivo, { force: true })
+    console.log(`Listo: las ventanas de ${cuenta} ya no se comparten. Apaga el servicio: sudo systemctl disable --now labcel-ventanas@${cuenta}`)
+    return
+  }
+  const u = db.prepare('SELECT id, rol FROM usuarios WHERE usuario = ?').get(String(valor('--usuario', '')).toLowerCase())
+  if (!u) throw new Error('Falta --usuario <tu usuario de LabCel IA> (admin o dev)')
+  if (!['admin', 'dev'].includes(u.rol)) throw new Error('El usuario debe ser admin o dev')
+  const { token } = crearAgenteVentanas(db, { nombre, usuarioId: u.id })
+  const solo = String(valor('--solo', '')).split(',').map((s) => s.trim()).filter(Boolean)
+  const conf = { servidor: valor('--servidor', `http://127.0.0.1:${config.puerto || 8787}`), llave: token, ...(solo.length ? { solo } : {}), ...(valor('--socket') ? { socket: valor('--socket') } : {}) }
+  fs.writeFileSync(archivo, JSON.stringify(conf, null, 2), { mode: 0o600 })
+  fs.chmodSync(archivo, 0o600)
+  if (uid !== null && process.getuid?.() === 0) fs.chownSync(archivo, uid, gid)
+  console.log(`Listo: llave del agente «${nombre}» guardada para ${cuenta}${solo.length ? ` (solo: ${solo.join(', ')})` : ' (todas sus ventanas de tmux)'}.
+Arráncalo (y que siga vivo):
+  sudo cp ${path.join(RAIZ, 'despliegue', 'labcel-ventanas@.service')} /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ventanas@${cuenta}
+Luego: app → pestaña «Ventanas».`)
 }
 
 // Si se corrió con sudo, la base sigue siendo de la cuenta del servicio (si no, el servidor ya no podría escribirla).

@@ -41,7 +41,8 @@ http.createServer((req, res) => {
 // systemctl falso: start/stop/restart del servidor falso (el proceso escribe su pid en .pid).
 const SYSTEMCTL_FALSO = `#!/usr/bin/env bash
 cd "$LABCEL_DIR" || exit 1
-echo "$1" >> ../systemctl.log
+echo "$*" >> ../systemctl.log
+case "$2" in *.timer) exit 0 ;; esac
 parar() { node -e "try { process.kill(Number(require('fs').readFileSync('.pid', 'utf8'))) } catch {}"; rm -f .pid; sleep 0.3; }
 case "$1" in
   stop) parar ;;
@@ -59,6 +60,8 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
   git(origen, 'init', '-q')
   for (const [version, extra] of [['1.0.0', {}], ['1.1.0', {}], ['1.2.0', { romper: true }]]) {
     fs.writeFileSync(path.join(origen, 'package.json'), JSON.stringify({ name: 'labcel-ia', version, ...extra }))
+    fs.mkdirSync(path.join(origen, 'despliegue'), { recursive: true })
+    fs.writeFileSync(path.join(origen, 'despliegue', 'labcel-ia-actualizar.timer'), 'cada 3 minutos\n')
     git(origen, 'add', '.')
     git(origen, 'commit', '-q', '-m', `v${version}`)
     git(origen, 'tag', `v${version}`)
@@ -74,6 +77,10 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
   fs.writeFileSync(path.join(base, 'servidor-falso.cjs'), SERVIDOR_FALSO)
   fs.writeFileSync(path.join(base, 'systemctl.sh'), SYSTEMCTL_FALSO)
   const ocupado = path.join(base, 'ocupado.txt')
+  // El temporizador instalado es el viejo (de madrugada): el script pone el nuevo solo.
+  const unidades = path.join(base, 'systemd')
+  fs.mkdirSync(unidades)
+  fs.writeFileSync(path.join(unidades, 'labcel-ia-actualizar.timer'), 'de madrugada\n')
 
   const env = {
     ...process.env,
@@ -84,6 +91,7 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     LABCEL_ESPERA: '8',
     SERVIDOR_FALSO: barras(path.join(base, 'servidor-falso.cjs')),
     OCUPADO_ARCHIVO: barras(ocupado),
+    LABCEL_UNIDADES: barras(unidades),
   }
   const correr = (tag) => spawnSync(BASH, [barras(path.join(RAIZ, 'despliegue', 'actualizar.sh'))], { env: { ...env, LABCEL_ULTIMA_TAG: tag }, encoding: 'utf8', timeout: 90000 })
   const version = () => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version
@@ -109,6 +117,8 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     let r = correr('v1.1.0')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /2 pregunta\(s\) o aprobación\(es\) en curso/)
+    assert.equal(fs.readFileSync(path.join(unidades, 'labcel-ia-actualizar.timer'), 'utf8').trim(), 'cada 3 minutos')
+    assert.match(fs.readFileSync(path.join(base, 'systemctl.log'), 'utf8'), /daemon-reload\nrestart labcel-ia-actualizar\.timer/)
     assert.equal(version(), '1.0.0')
     assert.equal(await corriendo(), '1.0.0')
 
@@ -122,9 +132,11 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     assert.equal(fs.readFileSync(path.join(dir, 'datos', 'antes-de-actualizar', '1.0.0-mesa.db'), 'utf8'), 'base de prueba')
     assert.deepEqual([estado().resultado, estado().de, estado().a], ['actualizada', '1.0.0', '1.1.0'])
 
-    // Ya está al día: no hace nada.
+    // Ya está al día: no hace nada (y no llena el registro cada 3 minutos).
     r = correr('v1.1.0')
-    assert.match(r.stdout, /Al día \(1\.1\.0\)/)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout, '')
+    assert.equal(version(), '1.1.0')
 
     // La 1.2.0 no arranca: regresa sola a la 1.1.0 y lo anota.
     r = correr('v1.2.0')

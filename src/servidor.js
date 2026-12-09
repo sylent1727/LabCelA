@@ -11,6 +11,7 @@ import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
+import { crearVentanas, agenteDeToken } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -20,6 +21,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
+  const ventanas = crearVentanas({ db })
   db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE resultado = 'pendiente'").run()
   db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
@@ -366,6 +368,24 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/puente/resultado', async (req, res, { pc, cuerpo }) => {
     json(res, 200, { ok: puente.entregarResultado(pc.id, String(cuerpo.id), cuerpo.resultado) })
   }, { puente: true, max: 8 * 1024 * 1024 })
+
+  // ---------- ventanas compartidas (tmux de otra cuenta o máquina; src/ventanas.js) ----------
+  ruta('POST', '/api/ventanas/sync', async (req, res, { cuerpo }) => {
+    const a = agenteDeToken(db, llaveDe(req))
+    if (!a) throw error(401, 'Llave de ventanas inválida o quitada')
+    json(res, 200, ventanas.sync(a, cuerpo))
+  }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
+  ruta('GET', '/api/ventanas', async (req, res) => json(res, 200, ventanas.lista()), { admin: true })
+  ruta('GET', '/api/ventanas/:agente/:pane', async (req, res, { p, url }) => {
+    const r = ventanas.pantalla(p.agente, p.pane, url.searchParams.get('desde'))
+    if (!r) {
+      res.writeHead(204)
+      return res.end()
+    }
+    json(res, 200, r)
+  }, { admin: true })
+  ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo)), { admin: true })
+  ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 
   // ---------- administración ----------
   ruta('GET', '/api/admin/usuarios', async (req, res) => {

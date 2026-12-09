@@ -172,3 +172,20 @@ a { color: var(--acento); }
 .nav-aviso { position: absolute; inset: auto 1rem 1rem; padding: .7rem .9rem; border-radius: 10px; background: rgba(31,29,26,.88); color: #fff; font-size: .9rem; display: flex; gap: .7rem; align-items: center; justify-content: space-between; }
 .nav-aviso button { background: #fff; color: #1f1d1a; border: 0; }
 .nav-pie { margin: 0; padding: .35rem .8rem; border-top: 1px solid var(--borde); font-size: .8rem; }
+
+/* Ventanas compartidas (tmux) */
+.ventanas { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 1rem; height: 100%; min-height: 0; }
+.vt-lista { overflow: auto; }
+.vt-lista .vt-agente { margin-bottom: 1rem; }
+.vt-lista button.vt-ventana { display: block; width: 100%; text-align: left; margin: .2rem 0; padding: .4rem .5rem; }
+.vt-lista button.vt-ventana.activa { border-color: var(--acento); }
+.vt-lista small { display: block; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-vista { display: flex; flex-direction: column; gap: .5rem; min-height: 0; }
+.vt-pantalla { flex: 1; min-height: 280px; margin: 0; overflow: auto; background: #111; color: #e5e5e5; border: 1px solid var(--borde); border-radius: var(--radio); padding: .6rem; font: 13px/1.25 ui-monospace, Consolas, "Cascadia Mono", Menlo, monospace; white-space: pre; outline: none; }
+.vt-pantalla.escribiendo { border-color: var(--acento); }
+.vt-marco { position: relative; flex: 1; display: flex; min-height: 0; }
+.vt-marco .vt-pantalla { flex: 1; }
+.vt-teclado { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
+.vt-teclas button { padding: .25rem .55rem; }
+#vt-form textarea { flex: 1; }
+@media (max-width: 800px) { .ventanas { grid-template-columns: 1fr; } }

@@ -1,6 +1,7 @@
 // Interfaz de LabCel IA (sin frameworks). Todo texto se escapa antes de mostrarse.
 // En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
 import { leerZip, chatsDeClaudeAi } from './zip.js'
+import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
@@ -85,6 +86,7 @@ async function refrescarYo() {
   $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
+  $('#pestana-ventanas').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
@@ -150,8 +152,138 @@ $$('.pestanas button').forEach((b) =>
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
+    if (b.dataset.pestana === 'ventanas') abrirVentanas()
   }),
 )
+
+// ---------- ventanas compartidas (tmux: Claude Code y agentes de otra cuenta o máquina) ----------
+const vt = { agente: null, pane: null, version: 0, ciclo: 0, cola: Promise.resolve(), texto: '', temporizador: null }
+const vtVisible = () => !$('#p-ventanas').hidden
+async function abrirVentanas() {
+  const ciclo = ++vt.ciclo
+  while (ciclo === vt.ciclo && vtVisible()) {
+    await pintarListaVentanas().catch((e) => ($('#vt-agentes').innerHTML = `<p class="error">${esc(e.message)}</p>`))
+    await new Promise((r) => setTimeout(r, 3000))
+  }
+}
+async function pintarListaVentanas() {
+  const agentes = await api('GET', '/api/ventanas')
+  const caja = $('#vt-agentes')
+  if (!agentes.length) {
+    caja.innerHTML = '<p class="tenue">No hay ventanas compartidas conectadas. En el servidor: <code>sudo node src/cli.js ventanas --cuenta … --usuario …</code> (ver docs/VPS.md).</p>'
+    return
+  }
+  caja.innerHTML = agentes
+    .map(
+      (a) => `<div class="vt-agente"><strong>${esc(a.nombre)}</strong>${a.aviso ? `<p class="error">${esc(a.aviso)}</p>` : ''}
+        ${a.ventanas.length ? '' : '<p class="tenue">Sin ventanas de tmux abiertas.</p>'}
+        ${a.ventanas
+          .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
+            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}</small></button>`)
+          .join('')}
+        <details><summary class="tenue">Nueva ventana con Claude Code</summary>
+          <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
+        </details></div>`,
+    )
+    .join('')
+  $$('[data-vt-pane]', caja).forEach((b) => b.addEventListener('click', () => elegirVentana(Number(b.dataset.vtAgente), b.dataset.vtPane, b.dataset.vtTitulo)))
+  $$('.vt-nueva', caja).forEach((form) =>
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault()
+      const d = new FormData(form)
+      try {
+        await api('POST', `/api/ventanas/${form.dataset.vtAgente}/nueva`, { nombre: d.get('nombre'), carpeta: d.get('carpeta') })
+        form.reset()
+        $('#vt-estado').textContent = 'Abriendo la ventana… aparece en la lista en unos segundos.'
+      } catch (e) {
+        alert(e.message)
+      }
+    }),
+  )
+}
+async function elegirVentana(agente, pane, titulo) {
+  Object.assign(vt, { agente, pane, version: 0 })
+  $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
+  $('#vt-nombre').textContent = titulo
+  const pre = $('#vt-pantalla')
+  pre.innerHTML = '<span style="opacity:.6">Conectando…</span>'
+  vtEnfocar()
+  while (vt.agente === agente && vt.pane === pane && vtVisible()) {
+    try {
+      const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}?desde=${vt.version}`, { credentials: 'same-origin' })
+      if (r.status === 200) {
+        const d = await r.json()
+        if (vt.agente !== agente || vt.pane !== pane) break
+        $('#vt-estado').textContent = ''
+        if (d.texto !== undefined) {
+          const abajo = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40
+          pre.innerHTML = ansiAHtml(d.texto)
+          vt.version = d.version
+          if (abajo) pre.scrollTop = pre.scrollHeight
+        }
+      } else if (r.status !== 204) {
+        $('#vt-estado').textContent = ((await r.json().catch(() => ({}))).error) || `Error ${r.status}`
+        await new Promise((ok) => setTimeout(ok, 2000))
+      }
+    } catch {
+      $('#vt-estado').textContent = 'Sin conexión con el servidor…'
+    }
+    await new Promise((ok) => setTimeout(ok, 350))
+  }
+}
+// Manda en orden (texto juntado en lotes pequeños para no hacer una petición por letra).
+function vtMandar(cuerpo) {
+  if (vt.agente === null) return
+  const { agente, pane } = vt
+  vt.cola = vt.cola.then(() => api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/teclas`, cuerpo)).catch((e) => ($('#vt-estado').textContent = e.message))
+}
+function vtSoltarTexto() {
+  clearTimeout(vt.temporizador)
+  if (vt.texto) vtMandar({ texto: vt.texto })
+  vt.texto = ''
+}
+// Teclado: una caja de texto invisible recibe todo (acentos, «ñ», pegar, teclado del celular) y las teclas especiales
+// (Enter, flechas, Ctrl+C…) se mandan aparte. Clic en la ventana = escribir ahí (si no estás seleccionando texto).
+const vtTeclado = $('#vt-teclado')
+const vtEnfocar = () => vtTeclado.focus({ preventScroll: true })
+$('#vt-pantalla').addEventListener('mouseup', () => getSelection().toString() || vtEnfocar())
+vtTeclado.addEventListener('focus', () => $('#vt-pantalla').classList.add('escribiendo'))
+vtTeclado.addEventListener('blur', () => $('#vt-pantalla').classList.remove('escribiendo'))
+vtTeclado.addEventListener('keydown', (ev) => {
+  if (ev.isComposing) return
+  const t = teclaDeEvento(ev)
+  if (!t?.tecla) return // el texto llega por «input»
+  if (t.tecla === 'C-c' && getSelection().toString()) return // copiar lo seleccionado
+  ev.preventDefault()
+  vtSoltarTexto()
+  vtMandar(t)
+})
+vtTeclado.addEventListener('input', (ev) => {
+  if (ev.isComposing) return
+  const texto = vtTeclado.value
+  vtTeclado.value = ''
+  if (!texto) return
+  vt.texto += texto
+  clearTimeout(vt.temporizador)
+  vt.temporizador = setTimeout(vtSoltarTexto, 60)
+})
+vtTeclado.addEventListener('compositionend', () => vtTeclado.dispatchEvent(new Event('input')))
+$$('[data-vt-tecla]').forEach((b) =>
+  b.addEventListener('click', () => {
+    vtSoltarTexto()
+    vtMandar({ tecla: b.dataset.vtTecla })
+    vtEnfocar()
+  }),
+)
+$('#vt-form').addEventListener('submit', (ev) => {
+  ev.preventDefault()
+  const texto = $('#vt-texto').value
+  if (!texto.trim() || vt.agente === null) return
+  vtSoltarTexto()
+  vtMandar({ texto })
+  vtMandar({ tecla: 'Enter' })
+  $('#vt-texto').value = ''
+})
 
 // ---------- conversaciones ----------
 async function cargarConversaciones() {
@@ -1794,7 +1926,7 @@ async function tarjetasMantenimiento(c) {
       <p>${act.error ? `<span class="error">${esc(act.error)}</span>` : `Última versión publicada: <strong>${esc(act.version)}</strong>${act.publicada ? ` (${fecha(act.publicada)})` : ''} · esta: ${esc(yo.version || '')}`}</p>
       <p class="tenue">${act.servidor
         ? `Última actualización automática del servidor: <strong>${esc(act.servidor.resultado)}</strong> ${esc(act.servidor.de)} → ${esc(act.servidor.a)} (${fecha(act.servidor.cuando)})${act.servidor.detalle ? ` · ${esc(act.servidor.detalle)}` : ''}`
-        : 'El servidor aún no se ha actualizado solo. En un VPS se activa con el temporizador de docs/VPS.md; en la app que sirve al equipo, se instala sola de madrugada.'}</p>
+        : 'El servidor aún no se ha actualizado solo. En un VPS se activa con el temporizador de docs/VPS.md (se actualiza en cuanto sale una versión); en la app que sirve al equipo, se instala sola de madrugada.'}</p>
       <div class="fila"><button id="d-guardar-act" class="primario">Guardar y comprobar</button></div>
     </div>`
   if (r.disponible) {

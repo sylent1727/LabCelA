@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Actualiza LabCel IA en un VPS a la última versión publicada (el Release de GitHub), solo si nadie la está usando.
 #
-# Lo corre systemd de madrugada (labcel-ia-actualizar.timer). A mano, sin esperar a la noche:
+# Lo corre systemd cada 3 minutos (labcel-ia-actualizar.timer): una versión nueva se instala en cuanto sale, apenas
+# nadie esté a media pregunta. A mano (aunque alguien la esté usando):
 #   sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya
 #
 # Pasos: ¿hay versión nueva? → ¿está libre? → para el servicio → copia la base → cambia a la versión → npm ci →
@@ -17,6 +18,7 @@ REPO="${LABCEL_REPO:-sylent1727/LabCelA}"
 SYSTEMCTL="${LABCEL_SYSTEMCTL:-systemctl}"
 INSTALAR="${LABCEL_INSTALAR:-npm ci --omit=dev --no-audit --no-fund --loglevel=error}"
 ESPERA="${LABCEL_ESPERA:-60}" # segundos máximos para que arranque la versión nueva
+UNIDADES="${LABCEL_UNIDADES:-/etc/systemd/system}"
 YA=0
 [ "${1:-}" = "--ya" ] && YA=1
 
@@ -43,6 +45,21 @@ version_corriendo() {
     node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { try { console.log(JSON.parse(s).version || "") } catch { console.log("") } })'
 }
 
+# 0) Si cambiaron los servicios de systemd de LabCel que ya están instalados (p. ej. el horario de este temporizador),
+#    se ponen los nuevos. Los ajustes propios van en «systemctl edit …» (carpetas .d), que no se tocan.
+if [ -w "$UNIDADES" ]; then
+  cambio=0
+  for u in labcel-ia-actualizar.service labcel-ia-actualizar.timer labcel-ventanas@.service; do
+    [ -f "$UNIDADES/$u" ] && [ -f "despliegue/$u" ] || continue
+    cmp -s "despliegue/$u" "$UNIDADES/$u" && continue
+    cp "despliegue/$u" "$UNIDADES/$u" && cambio=1 && log "Instalé la versión nueva de $u."
+  done
+  if [ "$cambio" -eq 1 ]; then
+    $SYSTEMCTL daemon-reload || true
+    $SYSTEMCTL restart labcel-ia-actualizar.timer || true
+  fi
+fi
+
 # 1) ¿Cuál es la última versión publicada? (la liga normal de GitHub, no su API: no tiene límite por hora)
 if [ -n "${LABCEL_ULTIMA_TAG:-}" ]; then
   TAG="$LABCEL_ULTIMA_TAG"
@@ -57,7 +74,7 @@ fi
 NUEVA="${TAG#v}"
 ACTUAL=$(node -p "require('./package.json').version")
 if ! node -e 'const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(Number)); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1); process.exit(1)' "$NUEVA" "$ACTUAL"; then
-  log "Al día ($ACTUAL)."
+  [ -t 1 ] && log "Al día ($ACTUAL)." # cada 3 minutos: en el registro solo cuando pasa algo
   exit 0
 fi
 

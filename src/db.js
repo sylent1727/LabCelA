@@ -226,6 +226,16 @@ CREATE TABLE IF NOT EXISTS conexiones_claude (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Agentes de ventanas (agente-ventanas/ventanas.js): comparten las ventanas de terminal (tmux, p. ej. Claude Code)
+-- de una cuenta de un servidor o computadora. Solo se guarda el hash de la llave vt_…
+CREATE TABLE IF NOT EXISTS agentes_ventanas (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT NOT NULL UNIQUE,
+  token_hash TEXT NOT NULL UNIQUE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,
