@@ -87,6 +87,29 @@ export function agenteDeToken(db, token) {
   return u && ['admin', 'dev'].includes(u.rol) ? a : null
 }
 
+// El rol dev es la cuenta dueña creada en la primera instalación. El rol dueño también se reconoce
+// por compatibilidad con bases que lo expresen explícitamente.
+export function esDuenoVentanas(usuario) {
+  const rol = String(usuario?.rol || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  return rol === 'dev' || rol === 'dueno' || rol === 'owner'
+}
+
+// Se consulta SQLite en cada petición: un cambio de permiso se aplica sin reiniciar el servidor.
+export function tieneAccesoVentana(db, usuario, agenteId, sesion) {
+  if (esDuenoVentanas(usuario)) return true
+  const tieneReglas = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuario.id)
+  if (!tieneReglas) return true
+  return !!db.prepare('SELECT permitido FROM ventanas_accesos WHERE usuario_id = ? AND agente_id = ? AND sesion = ?').get(
+    usuario.id, Number(agenteId), String(sesion),
+  )?.permitido
+}
+
+export function exigirAccesoVentana(db, usuario, agenteId, sesion) {
+  if (!tieneAccesoVentana(db, usuario, agenteId, sesion)) {
+    throw Object.assign(new Error('No tienes acceso a esta ventana'), { codigo: 403 })
+  }
+}
+
 // ---------- estado en vivo ----------
 export function crearVentanas({ db, ahora = () => Date.now() }) {
   const agentes = new Map() // id → { id, nombre, equipo, cuenta, visto, ventanas: [], pantallas: Map, mirando: Map, cola: [] }
@@ -175,6 +198,11 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           ventanas: e.ventanas,
           aviso: e.aviso && ahora() - e.aviso.cuando < 60000 ? e.aviso.texto : '',
         }))
+    },
+
+    // Nombre de sesión del panel. El servidor lo consulta antes de cada operación protegida.
+    sesion(agenteId, pane) {
+      return buscar(agenteId, pane).v.sesion
     },
 
     // Lado app: la pantalla de una ventana (null si no cambió desde «desde»). Pedirla la marca como «mirando».

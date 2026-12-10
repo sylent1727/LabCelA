@@ -4,7 +4,7 @@ import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 const escritorio = window.labcel || null
-const esAdminRol = (r) => r === 'admin' || r === 'dev'
+const esAdminRol = (r) => ['admin', 'dev', 'dueno', 'dueño', 'owner'].includes(String(r || '').toLowerCase())
 const $ = (s, el = document) => el.querySelector(s)
 const $$ = (s, el = document) => [...el.querySelectorAll(s)]
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -86,7 +86,8 @@ async function refrescarYo() {
   $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
-  $('#pestana-ventanas').hidden = !esAdminRol(yo.usuario.rol)
+  $('#pestana-ventanas').hidden = false
+  $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
@@ -168,6 +169,7 @@ async function abrirVentanas() {
 }
 async function pintarListaVentanas() {
   const agentes = await api('GET', '/api/ventanas')
+  if (esAdminRol(yo?.usuario?.rol)) await pintarAccesosVentanas()
   const caja = $('#vt-agentes')
   if (!agentes.length) {
     caja.innerHTML = '<p class="tenue">No hay ventanas compartidas conectadas. En el servidor: <code>sudo node src/cli.js ventanas --cuenta … --usuario …</code> (ver docs/VPS.md).</p>'
@@ -201,6 +203,47 @@ async function pintarListaVentanas() {
     }),
   )
 }
+async function pintarAccesosVentanas() {
+  const caja = $('#vt-accesos')
+  const { usuarios, agentes, accesos } = await api('GET', '/api/admin/ventanas-accesos')
+  const sesiones = agentes.flatMap((a) => [...new Map(a.ventanas.map((v) => [v.sesion, { agente: a, sesion: v.sesion }])).values()])
+  if (!sesiones.length) {
+    caja.innerHTML = '<p class="tenue">No hay sesiones conectadas para administrar.</p>'
+    return
+  }
+  const llave = (id, agente, sesion) => String(id) + ':' + String(agente) + ':' + sesion
+  const filasAcceso = new Map(accesos.map((p) => [llave(p.usuario_id, p.agente_id, p.sesion), !!p.permitido]))
+  const conReglas = new Set(accesos.map((p) => p.usuario_id))
+  let html = '<div class="tabla-scroll"><table><thead><tr><th>Persona</th>'
+  html += sesiones.map(({ agente, sesion }) => '<th>' + esc(agente.nombre) + '<br><small>' + esc(sesion) + '</small></th>').join('')
+  html += '</tr></thead><tbody>'
+  html += usuarios.map((u) => {
+    let celdas = sesiones.map(({ agente, sesion }) => {
+      const k = llave(u.id, agente.id, sesion)
+      const permitido = filasAcceso.has(k) ? filasAcceso.get(k) : !conReglas.has(u.id)
+      return '<td><label class="vt-acceso"><input type="checkbox" data-vta-usuario="' + u.id + '" data-vta-agente="' + agente.id +
+        '" data-vta-sesion="' + esc(sesion) + '" ' + (permitido ? 'checked' : '') + ' aria-label="' +
+        (permitido ? 'Permitir' : 'Denegar') + ' ' + esc(agente.nombre) + ' ' + esc(sesion) + ' a ' + esc(u.nombre) + '"></label></td>'
+    }).join('')
+    return '<tr><th>' + esc(u.nombre) + '<br><small>' + esc(u.usuario) + ' · ' + esc(u.rol) + '</small></th>' + celdas + '</tr>'
+  }).join('')
+  caja.innerHTML = html + '</tbody></table></div>'
+  $$('[data-vta-usuario]', caja).forEach((input) => input.addEventListener('change', async () => {
+    input.disabled = true
+    try {
+      await api('POST', '/api/admin/ventanas-accesos', {
+        usuarioId: Number(input.dataset.vtaUsuario), agenteId: Number(input.dataset.vtaAgente),
+        sesion: input.dataset.vtaSesion, permitido: input.checked,
+      })
+    } catch (e) {
+      input.checked = !input.checked
+      alert(e.message)
+    } finally {
+      input.disabled = false
+    }
+  }))
+}
+
 async function elegirVentana(agente, pane, titulo) {
   Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null })
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))

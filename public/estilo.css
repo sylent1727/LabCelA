@@ -203,3 +203,13 @@ a { color: var(--acento); }
 .vt-aviso pre { white-space: pre-wrap; margin: .3rem 0 .5rem; font: inherit; }
 .vt-aviso .fila { flex-wrap: wrap; gap: .4rem; }
 @media (max-width: 800px) { .ventanas { grid-template-columns: 1fr; } }
+
+/* Administración de accesos por persona a las ventanas compartidas. */
+#vt-accesos-admin { margin-bottom: 1rem; }
+#vt-accesos-admin summary { cursor: pointer; font-weight: 600; }
+.tabla-scroll { overflow-x: auto; }
+#vt-accesos table { border-collapse: collapse; min-width: 100%; }
+#vt-accesos th, #vt-accesos td { padding: .45rem .65rem; border-bottom: 1px solid var(--borde, #ddd); text-align: center; }
+#vt-accesos th:first-child { text-align: left; }
+#vt-accesos small { color: var(--tenue, #666); }
+.vt-acceso { display: inline-flex; justify-content: center; min-width: 2rem; }

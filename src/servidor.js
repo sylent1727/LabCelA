@@ -11,7 +11,7 @@ import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
-import { crearVentanas, agenteDeToken } from './ventanas.js'
+import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -26,7 +26,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
   const carpetaSkillsPropias = config.carpetasSkills[0]
-  const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
+  const esAdmin = (u) => ['admin', 'dev', 'dueno', 'dueño', 'owner'].includes(String(u.rol || '').toLowerCase())
   // Solo la casilla «puede autorizar» decide (también para admin y dev).
   const puedeAutorizar = (u) => !!u.puede_autorizar
 
@@ -375,27 +375,67 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!a) throw error(401, 'Llave de ventanas inválida o quitada')
     json(res, 200, ventanas.sync(a, cuerpo))
   }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
-  ruta('GET', '/api/ventanas', async (req, res) => json(res, 200, ventanas.lista()), { admin: true })
-  ruta('GET', '/api/ventanas/:agente/:pane', async (req, res, { p, url }) => {
+  ruta('GET', '/api/ventanas', async (req, res, { u }) => {
+    const lista = ventanas.lista().map((a) => ({
+      ...a,
+      ventanas: a.ventanas.filter((v) => tieneAccesoVentana(db, u, a.id, v.sesion)),
+    })).filter((a) => a.ventanas.length)
+    json(res, 200, lista)
+  })
+  ruta('GET', '/api/ventanas/:agente/:pane', async (req, res, { u, p, url }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     const r = ventanas.pantalla(p.agente, p.pane, url.searchParams.get('desde'))
     if (!r) {
       res.writeHead(204)
       return res.end()
     }
     json(res, 200, r)
-  }, { admin: true })
-  ruta('GET', '/api/ventanas/:agente/:pane/chat', async (req, res, { p, url }) => {
+  })
+  ruta('GET', '/api/ventanas/:agente/:pane/chat', async (req, res, { u, p, url }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     const r = ventanas.chat(p.agente, p.pane, { c: url.searchParams.get('c'), p: url.searchParams.get('p') })
     if (!r) {
       res.writeHead(204)
       return res.end()
     }
     json(res, 200, r)
-  }, { admin: true })
-  ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo)), { admin: true })
-  ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
+  })
+  ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
+  })
+  ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, String(cuerpo.nombre || ''))
+    json(res, 200, ventanas.nueva(u, p.agente, cuerpo))
+  })
 
   // ---------- administración ----------
+  ruta('GET', '/api/admin/ventanas-accesos', async (req, res) => {
+    json(res, 200, {
+      usuarios: db.prepare('SELECT id, usuario, nombre, rol FROM usuarios ORDER BY nombre').all(),
+      agentes: ventanas.lista(),
+      accesos: db.prepare('SELECT usuario_id, agente_id, sesion, permitido FROM ventanas_accesos ORDER BY usuario_id, agente_id, sesion').all(),
+    })
+  }, { admin: true })
+  ruta('POST', '/api/admin/ventanas-accesos', async (req, res, { u, cuerpo }) => {
+    const usuarioId = Number(cuerpo.usuarioId)
+    const agenteId = Number(cuerpo.agenteId)
+    const sesion = String(cuerpo.sesion || '').trim().slice(0, 80)
+    const permitir = cuerpo.permitido === true || cuerpo.permitido === 1 ? 1 : 0
+    if (!Number.isInteger(usuarioId) || !db.prepare('SELECT id FROM usuarios WHERE id = ?').get(usuarioId)) throw error(400, 'Persona inválida')
+    if (!Number.isInteger(agenteId) || !db.prepare('SELECT id FROM agentes_ventanas WHERE id = ?').get(agenteId)) throw error(400, 'Agente inválido')
+    if (!sesion) throw error(400, 'Sesión inválida')
+    const guardar = (uid, aid, nombre, valor) => db.prepare("INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido, actualizado_por) VALUES (?, ?, ?, ?, ?) ON CONFLICT(usuario_id, agente_id, sesion) DO UPDATE SET permitido = excluded.permitido, actualizado_por = excluded.actualizado_por, actualizado_en = datetime('now')").run(uid, aid, nombre, valor, u.usuario)
+    const administrada = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuarioId)
+    if (!administrada) {
+      // Al empezar a usar interruptores, conserva las ventanas actuales excepto la que se está cambiando.
+      for (const a of ventanas.lista()) for (const v of a.ventanas) guardar(usuarioId, a.id, v.sesion, 1)
+    }
+    guardar(usuarioId, agenteId, sesion, permitir)
+    registrar(db, u.id, 'ventanas_acceso', usuarioId + ' › ' + agenteId + ':' + sesion + ' › ' + (permitir ? 'abrir' : 'cerrar'))
+    json(res, 200, { ok: true })
+  }, { admin: true })
+
   ruta('GET', '/api/admin/usuarios', async (req, res) => {
     const filas = db.prepare('SELECT * FROM usuarios ORDER BY usuario').all()
     json(res, 200, filas.map((f) => ({

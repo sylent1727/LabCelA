@@ -82,7 +82,7 @@ test('colores de la terminal a HTML seguro y teclas del navegador', () => {
   assert.equal(k('Shift'), null)
 })
 
-test('ver en vivo y escribir en la ventana de otra cuenta; solo admin/dev; todo queda en la bitácora', async () => {
+test('ver y escribir ventanas por persona, con permisos inmediatos y bitácora', async () => {
   const m = await montar()
   const { tmux, panes, llamadas } = tmuxFalso()
   const { token } = crearAgenteVentanas(m.db, { nombre: 'mesa@vps', usuarioId: m.brayan })
@@ -95,8 +95,27 @@ test('ver en vivo y escribir en la ventana de otra cuenta; solo admin/dev; todo 
     const [a] = await (await m.pedir(admin, 'GET', '/api/ventanas')).json()
     assert.equal(a.nombre, 'mesa@vps')
     assert.deepEqual(a.ventanas.map((v) => `${v.pane} ${v.sesion}`), ['3 financiera', '7 labcel'])
-    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas')).status, 403)
-    assert.equal((await m.pedir(luz, 'GET', `/api/ventanas/${a.id}/3`)).status, 403)
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas')).status, 200) // sin reglas conserva el acceso publicado
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/' + a.id + '/3')).status, 200)
+    const luzId = m.db.prepare("SELECT id FROM usuarios WHERE usuario = 'luz'").get().id
+    m.db.prepare('INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido) VALUES (?, ?, ?, 1)').run(luzId, a.id, 'otra-sesion')
+    assert.deepEqual((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas), [])
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/' + a.id + '/3')).status, 403)
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/' + a.id + '/3/chat')).status, 403)
+    assert.equal((await m.pedir(luz, 'POST', '/api/ventanas/' + a.id + '/3/teclas', { texto: 'no' })).status, 403)
+    assert.equal((await m.pedir(luz, 'GET', '/api/admin/ventanas-accesos')).status, 403)
+    assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', {
+      usuarioId: luzId, agenteId: a.id, sesion: 'financiera', permitido: true,
+    })).status, 200)
+    assert.deepEqual((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas.map((v) => v.sesion)), ['financiera'])
+    assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', {
+      usuarioId: luzId, agenteId: a.id, sesion: 'financiera', permitido: false,
+    })).status, 200)
+    assert.deepEqual((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas), [])
+    m.db.prepare("UPDATE usuarios SET rol = 'dueño' WHERE id = ?").run(luzId)
+    assert.equal((await m.pedir(luz, 'GET', '/api/admin/ventanas-accesos')).status, 200)
+    assert.equal((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas).length, 2)
+    m.db.prepare("UPDATE usuarios SET rol = 'miembro' WHERE id = ?").run(luzId)
 
     // La primera vez está «cargando»; el agente la manda en su siguiente vuelta (solo la que se mira).
     assert.equal((await (await m.pedir(admin, 'GET', `/api/ventanas/${a.id}/3`)).json()).cargando, true)
@@ -181,7 +200,16 @@ test('terminal: «cli.js ventanas» guarda la llave en la cuenta (sin mostrarla)
   const conf = JSON.parse(fs.readFileSync(path.join(casa, '.labcel-ventanas.json'), 'utf8'))
   assert.equal(conf.servidor, 'http://127.0.0.1:8799')
   assert.deepEqual(conf.solo, ['financiera', 'labcel'])
-  const db = abrirBase(path.join(base, 'datos', 'mesa.db'))
+  assert.equal(cli('ventanas-acceso', 'abrir', 'brayan', 'mesa@vps', 'financiera').status, 0)
+  let db = abrirBase(path.join(base, 'datos', 'mesa.db'))
+  assert.equal(db.prepare("SELECT permitido FROM ventanas_accesos WHERE sesion = 'financiera'").get().permitido, 1)
+  db.close()
+  assert.equal(cli('ventanas-acceso', 'cerrar', 'brayan', 'mesa@vps', 'financiera').status, 0)
+  db = abrirBase(path.join(base, 'datos', 'mesa.db'))
+  assert.equal(db.prepare("SELECT permitido FROM ventanas_accesos WHERE sesion = 'financiera'").get().permitido, 0)
+  db.close()
+  assert.match(cli('ventanas-acceso', 'listar', 'brayan').stdout, /financiera/)
+  db = abrirBase(path.join(base, 'datos', 'mesa.db'))
   assert.equal(agenteDeToken(db, conf.llave).nombre, 'mesa@vps')
   db.close()
   assert.equal(cli('ventanas', '--cuenta', 'mesa', '--carpeta', casa, '--nombre', 'mesa@vps', '--quitar').status, 0)

@@ -236,6 +236,17 @@ CREATE TABLE IF NOT EXISTS agentes_ventanas (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Acceso personal a una sesión concreta de un agente de ventanas.
+CREATE TABLE IF NOT EXISTS ventanas_accesos (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  agente_id INTEGER NOT NULL REFERENCES agentes_ventanas(id) ON DELETE CASCADE,
+  sesion TEXT NOT NULL,
+  permitido INTEGER NOT NULL DEFAULT 0,
+  actualizado_por TEXT,
+  actualizado_en TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (usuario_id, agente_id, sesion)
+);
+
 CREATE TABLE IF NOT EXISTS bitacora (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER,

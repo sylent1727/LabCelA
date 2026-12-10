@@ -109,6 +109,30 @@ try {
     case 'ventanas':
       ventanasLocal()
       break
+    case 'ventanas-acceso': {
+      const [accion, persona, agente, ...partesSesion] = args
+      if (accion === 'listar') {
+        const filtro = persona ? ' WHERE u.usuario = ?' : ''
+        const filas = db.prepare("SELECT u.usuario AS persona, a.nombre AS agente, va.sesion, va.permitido, va.actualizado_por, va.actualizado_en FROM ventanas_accesos va JOIN usuarios u ON u.id = va.usuario_id JOIN agentes_ventanas a ON a.id = va.agente_id" + filtro + ' ORDER BY u.usuario, a.nombre, va.sesion')
+          .all(...(persona ? [String(persona).toLowerCase()] : []))
+        console.table(filas.map((f) => ({ ...f, permitido: f.permitido ? 'sí' : 'no' })))
+        break
+      }
+      if (!['abrir', 'cerrar'].includes(accion) || !persona || !agente || !partesSesion.length) {
+        throw new Error('Uso: ventanas-acceso abrir|cerrar <persona> <agente|id> <sesion> | listar [persona]')
+      }
+      const uid = idUsuario(persona)
+      const filaAgente = /^\d+$/.test(agente)
+        ? db.prepare('SELECT id, nombre FROM agentes_ventanas WHERE id = ?').get(Number(agente))
+        : db.prepare('SELECT id, nombre FROM agentes_ventanas WHERE nombre = ?').get(agente)
+      if (!filaAgente) throw new Error('No existe el agente ' + agente)
+      const sesion = partesSesion.join(' ').trim().slice(0, 80)
+      if (!sesion) throw new Error('La sesión no puede quedar vacía')
+      const permitido = accion === 'abrir' ? 1 : 0
+      db.prepare("INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido, actualizado_por) VALUES (?, ?, ?, ?, ?) ON CONFLICT(usuario_id, agente_id, sesion) DO UPDATE SET permitido = excluded.permitido, actualizado_por = excluded.actualizado_por, actualizado_en = datetime('now')").run(uid, filaAgente.id, sesion, permitido, process.env.SUDO_USER || process.env.USER || os.userInfo().username)
+      console.log('Listo: ' + (permitido ? 'abierta' : 'cerrada') + ' «' + filaAgente.nombre + ' › ' + sesion + '» para ' + persona + '.')
+      break
+    }
     default:
       console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
   }
