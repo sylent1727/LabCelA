@@ -11,17 +11,18 @@ import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
+import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
-  const ventanas = crearVentanas({ db })
+  const ventanas = ventanasDadas || crearVentanas({ db })
   db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE resultado = 'pendiente'").run()
   db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
@@ -106,6 +107,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       ventanas: usaVentanas(db, u),
+      asistentes: asistentesDe(db, u).map((a) => ({ id: a.id, nombre: a.nombre, descripcion: a.descripcion })),
       version: VERSION,
     })
   })
@@ -119,16 +121,37 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   // ---------- conversaciones ----------
   ruta('GET', '/api/conversaciones', async (req, res, { u }) => {
-    json(res, 200, db.prepare('SELECT id, titulo, creado FROM conversaciones WHERE usuario_id = ? ORDER BY id DESC LIMIT 200').all(u.id))
+    json(res, 200, db.prepare('SELECT id, titulo, creado, asistente_id FROM conversaciones WHERE usuario_id = ? ORDER BY id DESC LIMIT 200').all(u.id))
   })
-  ruta('POST', '/api/conversaciones', async (req, res, { u }) => {
-    const id = Number(db.prepare('INSERT INTO conversaciones (usuario_id) VALUES (?)').run(u.id).lastInsertRowid)
-    json(res, 200, { id, titulo: 'Nueva conversación' })
+  // asistente_id (opcional): conversación con un asistente del servidor (sus preguntas van a él, no a LabCel IA).
+  ruta('POST', '/api/conversaciones', async (req, res, { u, cuerpo }) => {
+    const asistente = cuerpo.asistente_id ? asistentePara(db, u, cuerpo.asistente_id) : null
+    const id = Number(db.prepare('INSERT INTO conversaciones (usuario_id, asistente_id) VALUES (?, ?)').run(u.id, asistente?.id ?? null).lastInsertRowid)
+    json(res, 200, { id, titulo: 'Nueva conversación', asistente_id: asistente?.id ?? null })
   })
   ruta('GET', '/api/conversaciones/:id/mensajes', async (req, res, { u, p }) => {
     const c = db.prepare('SELECT id FROM conversaciones WHERE id = ? AND usuario_id = ?').get(p.id, u.id)
     if (!c) throw error(404, 'No existe')
     json(res, 200, db.prepare('SELECT id, rol, texto, creado FROM mensajes WHERE conversacion_id = ? ORDER BY id').all(c.id))
+  })
+
+  // ---------- asistentes del servidor ----------
+  ruta('GET', '/api/asistentes', async (req, res, { u }) => {
+    json(res, 200, asistentesDe(db, u).map((a) => {
+      let conectado = true
+      try {
+        ventanas.sesionViva(a.agente, a.sesion)
+      } catch {
+        conectado = false
+      }
+      return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, conectado, fondo: a.fondo && ventanas.fondoDisponible(a.agente), tareas: a.tareas }
+    }))
+  })
+  // «Pasárselo al asistente»: la tarea se escribe en su ventana (solo si el admin lo permitió para ese asistente).
+  ruta('POST', '/api/asistentes/:id/tarea', async (req, res, { u, p, cuerpo }) => {
+    const a = asistentePara(db, u, p.id)
+    if (!a.tareas) throw error(403, `A «${a.nombre}» no se le pueden pasar tareas desde LabCel (lo enciende un administrador)`)
+    json(res, 200, ventanas.mandarASesion(u, a.agente, a.sesion, cuerpo.texto))
   })
   ruta('DELETE', '/api/conversaciones/:id', async (req, res, { u, p }) => {
     db.prepare('DELETE FROM conversaciones WHERE id = ? AND usuario_id = ?').run(p.id, u.id)
@@ -178,7 +201,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         emitir({ tipo: 'aprobacion', id: autorizacionId, descripcion, puedeAutorizar: puedeAutorizar(u) })
       })
     try {
-      await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, sinGuardadas: !!cuerpo.sin_guardadas, emitir, pedirAprobacion })
+      const conAsistente = db.prepare('SELECT asistente_id FROM conversaciones WHERE id = ? AND usuario_id = ?').get(Number(p.id), u.id)?.asistente_id
+      if (conAsistente) await orquestador.preguntarAsistente({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Hola', fondo: !!cuerpo.fondo, emitir })
+      else await orquestador.preguntar({ usuario: u, conversacionId: Number(p.id), texto: texto || 'Revisa los archivos adjuntos.', adjuntos, voz: !!cuerpo.voz, fondo: !!cuerpo.fondo, sinGuardadas: !!cuerpo.sin_guardadas, emitir, pedirAprobacion })
     } catch (e) {
       emitir({ tipo: 'error', texto: e.message })
     } finally {
@@ -409,6 +434,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 
   // ---------- administración ----------
+  ruta('GET', '/api/admin/asistentes', async (req, res) => {
+    json(res, 200, {
+      asistentes: listarAsistentes(db),
+      // Ventanas conectadas para elegir (agente por nombre: así sobrevive si se le cambia la llave).
+      ventanas: ventanas.lista().map((a) => ({ agente: a.nombre, cuenta: a.cuenta, fondo: a.fondo, sesiones: [...new Set(a.ventanas.map((v) => v.sesion))] })),
+      puestos: db.prepare('SELECT id, nombre FROM puestos ORDER BY nombre').all(),
+    })
+  }, { admin: true })
+  ruta('POST', '/api/admin/asistentes', async (req, res, { u, cuerpo }) => json(res, 200, { id: guardarAsistente(db, u, cuerpo) }), { admin: true })
+  ruta('DELETE', '/api/admin/asistentes/:id', async (req, res, { u, p }) => json(res, 200, { ok: borrarAsistente(db, u, p.id) }), { admin: true })
+
   ruta('GET', '/api/admin/ventanas-accesos', async (req, res) => {
     json(res, 200, {
       usuarios: db.prepare("SELECT id, usuario, nombre, rol FROM usuarios WHERE rol != 'dev' ORDER BY nombre").all(),

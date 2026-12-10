@@ -213,3 +213,19 @@ a { color: var(--acento); }
 #vt-accesos th:first-child { text-align: left; }
 #vt-accesos small { color: var(--tenue, #666); }
 .vt-acceso { display: inline-flex; justify-content: center; min-width: 2rem; }
+
+/* Asistentes (1.18): preguntarle a una ventana de Claude Code del servidor desde el Chat */
+.asistentes-lateral { display: flex; flex-direction: column; gap: .3rem; margin: .2rem 0 .6rem; }
+.asistentes-lateral small { margin: .2rem 0 0; }
+.asistentes-lateral button { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asistentes-lateral button.activo { background: var(--acento-claro); }
+.asistentes-lateral .apagado { opacity: .55; }
+.banda-asistente { padding: .5rem .8rem; border-bottom: 1px solid var(--borde, #ddd); background: var(--acento-claro); font-size: .92em; }
+.banda-asistente .tenue { display: block; }
+.con-asistente #adjuntar, .con-asistente #camara-btn, .con-asistente #a-fondo { display: none; }
+.asis-fuente { display: block; margin-top: .35rem; font-size: .8em; opacity: .7; }
+.asis-acciones { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .3rem; }
+.asis-form { display: grid; gap: .5rem; max-width: 640px; }
+.asis-form label { display: grid; gap: .2rem; }
+.asis-form .chequeo { display: flex; gap: .4rem; align-items: center; }
+.asis-lista li { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .4rem 0; border-bottom: 1px solid var(--borde, #eee); }

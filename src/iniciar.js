@@ -18,6 +18,7 @@ import { crearWhatsApp } from './whatsapp.js'
 import { crearConectores } from './conectores.js'
 import { crearLector } from './archivos.js'
 import { crearVoz } from './voz.js'
+import { crearVentanas } from './ventanas.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -48,8 +49,11 @@ export function armar(config, sobrescribir = {}) {
   const conectores = crearConectores({ db, ajustes, fetchImpl: sobrescribir.fetch })
   // Lector de archivos: PDF/Word/Excel/PowerPoint a texto; imágenes y PDF escaneados con el modelo que ve.
   const lector = crearLector({ db, vision: sobrescribir.vision || proveedores.lector, precios: config.precios })
+  // Ventanas compartidas (agentes de tmux): el servidor las sirve y el orquestador les pregunta (asistentes).
+  const ventanas = sobrescribir.ventanas || crearVentanas({ db })
   const orquestador = crearOrquestador({
     db,
+    ventanas,
     cabeza,
     obrero,
     obtenerSkills: () => estado.skills,
@@ -80,8 +84,8 @@ export function armar(config, sobrescribir = {}) {
   const actualizaciones = sobrescribir.actualizaciones || crearActualizaciones({ ajustes })
   // Voz → texto (micrófono). sobrescribir.oyente permite probar sin gastar.
   const voz = crearVoz({ db, oyente: sobrescribir.oyente || proveedores.oyente, gastoHoy: orquestador.gastoHoy })
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz })
-  return { db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas })
+  return { ventanas, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

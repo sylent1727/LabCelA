@@ -535,6 +535,16 @@ export const HERRAMIENTAS = [
       return ctx.conectores.consultar(ctx.usuario, { ...a, cuerpo })
     },
   },
+
+  // ---------- asistentes del servidor (solo consulta: nunca escribe en su ventana) ----------
+  {
+    nombre: 'consultar_asistente',
+    grupo: 'asistentes',
+    descripcion:
+      'Pregúntale algo a un asistente del servidor (lista en tus instrucciones): pendientes, avances, qué hizo, cómo va algo. Contesta con su conversación reciente; a_fondo=true le pregunta a una copia de solo lectura de su sesión (tarda 1 a 3 min; úsalo solo si lo normal no alcanzó).',
+    parametros: obj({ asistente: s('nombre del asistente'), pregunta: s('la pregunta, completa y clara'), a_fondo: { type: 'boolean' } }, ['asistente', 'pregunta']),
+    ejecutar: async ({ asistente, pregunta, a_fondo }, ctx) => recortar(await ctx.consultarAsistente(asistente, String(pregunta || ''), !!a_fondo), 6000),
+  },
 ]
 
 // ---------- pantalla de la PC ----------
@@ -568,9 +578,9 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis']
+export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes']
 
-// extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar }
+// extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar, asistentes: nº de asistentes }
 export function herramientasPara(usuario, grupos, extras = {}) {
   const permitidos = new Set(grupos.filter((g) => GRUPOS.includes(g)))
   if (!usuario.puede_navegador) permitidos.delete('navegador')
@@ -578,5 +588,6 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!extras.whatsapp) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
   if (!extras.tickets) permitidos.delete('tickets')
+  if (!extras.asistentes) permitidos.delete('asistentes')
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

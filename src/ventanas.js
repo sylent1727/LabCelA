@@ -120,7 +120,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
   const de = (a) => {
     let e = agentes.get(a.id)
     if (!e) {
-      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map() }
+      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map(), esperando: new Map(), fondo: false }
       agentes.set(a.id, e)
     }
     e.nombre = a.nombre
@@ -142,6 +142,16 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       e.visto = ahora()
       e.equipo = String(cuerpo.equipo || '').slice(0, 80)
       e.cuenta = String(cuerpo.cuenta || '').slice(0, 40)
+      e.fondo = cuerpo.fondo === true // el servidor permite preguntas «a fondo» (copia de la sesión de Claude Code)
+      // Respuestas a lo que se le pidió (contexto de un asistente, pregunta a fondo).
+      for (const [id, r] of Object.entries(cuerpo.respuestas || {})) {
+        const p = e.esperando.get(id)
+        if (!p) continue
+        e.esperando.delete(id)
+        clearTimeout(p.timer)
+        if (r && r.ok) p.resolve(r)
+        else p.reject(Object.assign(new Error(String(r?.error || 'El servidor no pudo contestar').slice(0, 500)), { codigo: 502 }))
+      }
       if (cuerpo.aviso) e.aviso = { texto: String(cuerpo.aviso).slice(0, 300), cuando: ahora() }
       if (Array.isArray(cuerpo.ventanas)) {
         e.ventanas = cuerpo.ventanas.slice(0, 200).map((v) => ({
@@ -201,7 +211,47 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           cuenta: e.cuenta,
           ventanas: e.ventanas,
           aviso: e.aviso && ahora() - e.aviso.cuando < 60000 ? e.aviso.texto : '',
+          fondo: e.fondo,
         }))
+    },
+
+    // ---------- para los asistentes (por nombre de agente y de sesión de tmux) ----------
+    // ¿Está conectado ese agente y tiene esa sesión? Devuelve { e, v } o lanza un error claro.
+    sesionViva(agente, sesion) {
+      const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))
+      if (!e) throw Object.assign(new Error(`El servidor del asistente («${agente}») no está conectado ahorita`), { codigo: 503 })
+      const v = e.ventanas.find((x) => x.sesion === sesion)
+      if (!v) throw Object.assign(new Error(`La ventana «${sesion}» del asistente no está abierta ahorita`), { codigo: 503 })
+      return { e, v }
+    },
+    fondoDisponible(agente) {
+      return [...agentes.values()].some((x) => x.nombre === agente && vivo(x) && x.fondo)
+    },
+    // Le pide algo al agente y espera su respuesta (llega en un «sync»). orden: { tipo: 'contexto' | 'consulta', … }
+    pedir(agente, sesion, orden, ms = 20000) {
+      const { e } = this.sesionViva(agente, sesion)
+      const id = crypto.randomBytes(8).toString('hex')
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          e.esperando.delete(id)
+          reject(Object.assign(new Error('El servidor del asistente tardó demasiado en contestar'), { codigo: 504 }))
+        }, ms)
+        e.esperando.set(id, { resolve, reject, timer })
+        e.cola.push({ ...orden, id, sesion })
+      })
+    },
+    // «Pasárselo al asistente»: escribe la tarea en su ventana (con quién la manda) y Enter. Queda en la bitácora.
+    mandarASesion(usuario, agente, sesion, texto) {
+      const { e, v } = this.sesionViva(agente, sesion)
+      texto = String(texto || '').trim().slice(0, MAX_TEXTO)
+      if (!texto) throw Object.assign(new Error('Escribe la tarea'), { codigo: 400 })
+      const valor = `[LabCel · ${usuario.nombre || usuario.usuario}] ${texto}`
+      e.cola.push({ tipo: 'texto', pane: v.pane, valor }, { tipo: 'tecla', pane: v.pane, valor: 'Enter' })
+      const lista = e.enviados.get(v.pane) || []
+      lista.unshift({ texto: valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario })
+      e.enviados.set(v.pane, lista.slice(0, 40))
+      registrar(db, usuario.id, 'asistente_tarea', `${agente} › ${sesion} › ${taparSecretos(texto)}`)
+      return { ok: true }
     },
 
     // Nombre de sesión del panel. El servidor lo consulta antes de cada operación protegida.

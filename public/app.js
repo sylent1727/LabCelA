@@ -87,6 +87,7 @@ async function refrescarYo() {
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-ventanas').hidden = !yo.ventanas
+  pintarAsistentesLateral()
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
@@ -447,15 +448,104 @@ $('#vt-texto').addEventListener('keydown', (ev) => {
   }
 })
 
+// ---------- asistentes (1.18): preguntarle a una ventana de Claude Code del servidor ----------
+// Una conversación con un asistente no escribe en su terminal: contesta LabCel con lo reciente de su conversación de
+// trabajo o, si no alcanza, una copia de solo lectura («a fondo»).
+let convAsistente = null // { id, nombre, descripcion } si la conversación abierta es con un asistente
+let convsAsistente = new Map() // id de conversación → id de asistente
+const asistentePorId = (id) => (yo?.asistentes || []).find((a) => a.id === id) || null
+function pintarAsistentesLateral() {
+  const caja = $('#asistentes-lateral')
+  const lista = yo?.asistentes || []
+  caja.hidden = !lista.length
+  caja.innerHTML = lista.length ? '<small class="tenue">Preguntarle a un asistente</small>' : ''
+  for (const a of lista) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = `🤖 ${a.nombre}`
+    b.title = a.descripcion || `Preguntarle a «${a.nombre}» sin escribir en su ventana`
+    b.classList.toggle('activo', convAsistente?.id === a.id)
+    b.addEventListener('click', () => nuevaConAsistente(a))
+    caja.append(b)
+  }
+}
+async function nuevaConAsistente(a) {
+  const c = await api('POST', '/api/conversaciones', { asistente_id: a.id })
+  convActual = c.id
+  convsAsistente.set(c.id, a.id)
+  ponerModoAsistente(a)
+  $('#mensajes').innerHTML = `<div class="vacio">Pregúntale a «${esc(a.nombre)}», p. ej. «¿qué pendientes hay?».</div>`
+  cargarConversaciones()
+  $('#entrada').focus()
+}
+function ponerModoAsistente(a) {
+  convAsistente = a
+  const banda = $('#banda-asistente')
+  banda.hidden = !a
+  $('#form-chat').classList.toggle('con-asistente', !!a)
+  if (a) {
+    if (aFondo) ponerAFondo(false)
+    banda.innerHTML = `<strong>🤖 Hablando con «${esc(a.nombre)}»</strong>${a.descripcion ? ` · ${esc(a.descripcion)}` : ''}
+      <small class="tenue">LabCel contesta con lo que el asistente lleva en su conversación de trabajo. No se escribe nada en su ventana.</small>`
+    $('#entrada').placeholder = `Pregúntale a «${a.nombre}»… (Enter envía)`
+  } else ponerAFondo(aFondo)
+  $$('#asistentes-lateral button').forEach((b) => b.classList.toggle('activo', !!a && b.textContent === `🤖 ${a.nombre}`))
+}
+// Bajo la respuesta de un asistente: de dónde salió, «Preguntar a fondo» y «Pasárselo al asistente».
+const FUENTES_ASISTENTE = { conversacion: 'De su conversación reciente', fondo: 'A fondo: copia de solo lectura de su sesión', sin_respuesta: '' }
+function accionesAsistente(msj, info) {
+  if (FUENTES_ASISTENTE[info.fuente]) {
+    const s = document.createElement('small')
+    s.className = 'asis-fuente'
+    s.textContent = `🤖 ${info.nombre} · ${FUENTES_ASISTENTE[info.fuente]}`
+    msj.append(s)
+  }
+  const caja = document.createElement('div')
+  caja.className = 'asis-acciones'
+  if (info.fondo) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'enlace'
+    b.textContent = '🔎 Preguntar a fondo'
+    b.title = 'Le pregunta a una copia de solo lectura de su sesión de Claude Code (tarda 1 a 3 minutos)'
+    b.addEventListener('click', async () => {
+      caja.remove()
+      await preguntarYLeer(info.pregunta, [], { fondo: true })
+    })
+    caja.append(b)
+  }
+  if (info.tareas) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'enlace'
+    b.textContent = '📨 Pasárselo al asistente'
+    b.title = 'Escribe la tarea en su ventana (con tu nombre) para que la haga'
+    b.addEventListener('click', async () => {
+      const texto = prompt(`Tarea para «${info.nombre}». Se escribe en su ventana con tu nombre:`, info.pregunta)
+      if (!texto?.trim()) return
+      try {
+        await api('POST', `/api/asistentes/${info.id}/tarea`, { texto })
+        b.disabled = true
+        b.textContent = '📨 Enviado a su ventana'
+      } catch (e) {
+        alert(e.message)
+      }
+    })
+    caja.append(b)
+  }
+  if (caja.children.length) msj.append(caja)
+}
+
 // ---------- conversaciones ----------
 async function cargarConversaciones() {
   const lista = await api('GET', '/api/conversaciones')
+  convsAsistente = new Map(lista.filter((c) => c.asistente_id).map((c) => [c.id, c.asistente_id]))
   const ul = $('#lista-conv')
   ul.innerHTML = ''
   for (const c of lista) {
     const li = document.createElement('li')
     li.className = c.id === convActual ? 'activa' : ''
-    li.innerHTML = `<span>${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
+    li.innerHTML = `<span>${c.asistente_id ? '🤖 ' : ''}${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
     li.addEventListener('click', (e) => {
       if (e.target.classList.contains('x')) return borrarConv(c.id)
       abrirConv(c.id)
@@ -467,19 +557,25 @@ async function cargarConversaciones() {
 async function borrarConv(id) {
   if (!confirm('¿Borrar esta conversación?')) return
   await api('DELETE', `/api/conversaciones/${id}`)
-  if (convActual === id) convActual = null
+  if (convActual === id) {
+    convActual = null
+    ponerModoAsistente(null)
+  }
   $('#mensajes').innerHTML = ''
   cargarConversaciones()
 }
 $('#nueva').addEventListener('click', async () => {
   const c = await api('POST', '/api/conversaciones', {})
   convActual = c.id
+  ponerModoAsistente(null)
   $('#mensajes').innerHTML = '<div class="vacio">Conversación nueva. ¿En qué te ayudo?</div>'
   cargarConversaciones()
   $('#entrada').focus()
 })
 async function abrirConv(id) {
   convActual = id
+  const asisId = convsAsistente.get(id)
+  ponerModoAsistente(asisId ? asistentePorId(asisId) || { id: asisId, nombre: 'asistente', descripcion: 'ya no tienes acceso a este asistente' } : null)
   $$('#lista-conv li').forEach((li) => li.classList.remove('activa'))
   const msjs = await api('GET', `/api/conversaciones/${id}/mensajes`)
   const cont = $('#mensajes')
@@ -641,9 +737,11 @@ function ponerAFondo(si) {
   const b = $('#a-fondo')
   b.classList.toggle('activo', si)
   b.setAttribute('aria-pressed', String(si))
-  $('#entrada').placeholder = si
-    ? 'A fondo: Claude pensará esta pregunta con calma (cuesta más)…'
-    : 'Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)'
+  $('#entrada').placeholder = convAsistente
+    ? `Pregúntale a «${convAsistente.nombre}»… (Enter envía)`
+    : si
+      ? 'A fondo: Claude pensará esta pregunta con calma (cuesta más)…'
+      : 'Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)'
 }
 $('#a-fondo').addEventListener('click', () => {
   ponerAFondo(!aFondo)
@@ -657,7 +755,10 @@ $('#a-fondo').addEventListener('click', () => {
 // alParcial(textoHastaAhora | null): la respuesta mientras se escribe (null = se borró y empieza de nuevo).
 async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, sinGuardadas = false, alParcial = () => {} } = {}) {
   if (ocupado) return ''
-  if (!convActual) convActual = (await api('POST', '/api/conversaciones', {})).id
+  if (!convActual) {
+    convActual = (await api('POST', '/api/conversaciones', {})).id
+    ponerModoAsistente(null)
+  }
   agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
   let respuesta = ''
   ocupado = true
@@ -702,6 +803,7 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
         manejarEvento(ev, linea, (t, ev2, msj) => {
           respuesta = t
           if (ev2.guardada) botonOtraVez(msj, texto)
+          if (ev2.asistente) accionesAsistente(msj, ev2.asistente)
         })
       }
     }
@@ -766,6 +868,8 @@ const NOMBRES_RUTA = {
   herramientas: 'Obrero con herramientas',
   cabeza: 'La cabeza reparte el trabajo',
   sin_modelo: 'Respuesta rápida (sin IA, no gasta)',
+  asistente: 'Asistente: con su conversación reciente',
+  asistente_fondo: 'Asistente: a fondo (copia de solo lectura)',
 }
 function manejarEvento(ev, linea, alResponder = () => {}) {
   if (ev.tipo === 'estado') linea(ev.texto)
@@ -1304,7 +1408,7 @@ async function abrirAdmin(sub) {
   c.innerHTML = '<p class="tenue">Cargando…</p>'
   $('#admin-contenido').replaceChildren(c)
   try {
-    await ({ usuarios: adminUsuarios, autorizaciones: adminAutorizaciones, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
+    await ({ asistentes: adminAsistentes, usuarios: adminUsuarios, autorizaciones: adminAutorizaciones, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -2001,6 +2105,74 @@ async function adminConsumo(c) {
     <table><thead><tr><th>Día</th><th>Usuario</th><th>Papel</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>USD</th></tr></thead><tbody>
     ${d.por_usuario.map((r) => `<tr><td>${esc(r.dia)}</td><td>${esc(r.usuario)}</td><td>${esc(r.papel)}</td><td>${r.llamadas}</td><td>${r.entrada}</td><td>${r.cache_lectura}</td><td>${r.salida}</td><td>${r.usd}</td></tr>`).join('')}
     </tbody></table></div>`
+}
+
+// ---------- asistentes (administración) ----------
+async function adminAsistentes(c, editar = null) {
+  const d = await api('GET', '/api/admin/asistentes')
+  const a = editar ? d.asistentes.find((x) => x.id === editar) : null
+  const opciones = d.ventanas.flatMap((v) => v.sesiones.map((s) => ({ agente: v.agente, sesion: s, fondo: v.fondo })))
+  if (a && !opciones.some((o) => o.agente === a.agente && o.sesion === a.sesion)) opciones.unshift({ agente: a.agente, sesion: a.sesion, desconectada: true })
+  const valor = (o) => `${o.agente}\n${o.sesion}`
+  c.innerHTML = `
+    <div class="tarjeta"><h3>Asistentes</h3>
+      <p class="tenue">Ventanas de Claude Code del servidor a las que el equipo le puede PREGUNTAR desde el Chat («¿qué pendientes hay?») sin escribir en su terminal. LabCel contesta con lo reciente de su conversación (barato); «a fondo» le pregunta a una copia de solo lectura de su sesión (usa el plan de Claude de esa cuenta).</p>
+      <ul class="asis-lista">${
+        d.asistentes.length
+          ? d.asistentes.map((x) => `<li><span><strong>🤖 ${esc(x.nombre)}</strong> <span class="tenue">${esc(x.agente)} › ${esc(x.sesion)} · ${x.todos ? 'todo el equipo' : `${x.puestos.length} puesto(s)`}${x.fondo ? ' · a fondo' : ''}${x.tareas ? ' · recibe tareas' : ''}</span></span>
+              <span><button data-editar="${x.id}">Editar</button> <button data-borrar="${x.id}">Quitar</button></span></li>`).join('')
+          : '<li class="tenue">Todavía no hay asistentes.</li>'
+      }</ul>
+    </div>
+    <div class="tarjeta"><h3>${a ? `Editar «${esc(a.nombre)}»` : 'Nuevo asistente'}</h3>
+      ${opciones.length ? '' : '<p class="error">No hay ventanas conectadas. Revisa la pestaña «Ventanas» (el agente del servidor debe estar corriendo).</p>'}
+      <form id="asis-form" class="asis-form">
+        <label>Nombre <input name="nombre" required maxlength="40" value="${esc(a?.nombre || '')}" placeholder="p. ej. Asistente, Financiera"></label>
+        <label>Para qué sirve (lo ve el equipo) <input name="descripcion" maxlength="300" value="${esc(a?.descripcion || '')}" placeholder="p. ej. Pendientes y avances de la oficina"></label>
+        <label>Su ventana <select name="ventana" required>${opciones
+          .map((o) => `<option value="${esc(valor(o))}" ${a && o.agente === a.agente && o.sesion === a.sesion ? 'selected' : ''}>${esc(o.agente)} › ${esc(o.sesion)}${o.desconectada ? ' (no conectada ahorita)' : ''}</option>`)
+          .join('')}</select></label>
+        <label class="chequeo"><input type="checkbox" name="todos" ${a?.todos ? 'checked' : ''}> Todo el equipo lo puede usar</label>
+        <div><small class="tenue">O solo estos puestos (admin y dev siempre):</small>
+          <div class="chips">${d.puestos.map((p) => `<label class="chequeo"><input type="checkbox" name="puesto" value="${p.id}" ${a?.puestos.includes(p.id) ? 'checked' : ''}> ${esc(p.nombre)}</label>`).join('') || '<span class="tenue">No hay puestos.</span>'}</div></div>
+        <label class="chequeo"><input type="checkbox" name="fondo" ${a?.fondo ? 'checked' : ''}> Permitir «a fondo»</label>
+        <small class="tenue">«A fondo» le pregunta a una copia de solo lectura de su sesión de Claude Code: usa el plan de Claude de esa cuenta del servidor, y quien administra el servidor también lo debe encender (cli.js ventanas … --fondo).${d.ventanas.some((v) => v.fondo) ? '' : ' Ahorita ningún servidor conectado lo tiene encendido.'}</small>
+        <label class="chequeo"><input type="checkbox" name="tareas" ${a?.tareas ? 'checked' : ''}> Se le pueden pasar tareas (se escriben en su ventana con el nombre de quien la manda)</label>
+        <div class="fila"><button class="primario">${a ? 'Guardar cambios' : 'Crear asistente'}</button>${a ? '<button type="button" id="asis-cancelar">Cancelar</button>' : ''}<span id="asis-nota" class="tenue"></span></div>
+      </form>
+    </div>`
+  $$('[data-editar]', c).forEach((b) => b.addEventListener('click', () => adminAsistentes(c, Number(b.dataset.editar))))
+  $$('[data-borrar]', c).forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm('¿Quitar este asistente? Sus conversaciones quedan como conversaciones normales.')) return
+      await api('DELETE', `/api/admin/asistentes/${b.dataset.borrar}`)
+      await refrescarYo()
+      adminAsistentes(c)
+    }),
+  )
+  $('#asis-cancelar', c)?.addEventListener('click', () => adminAsistentes(c))
+  $('#asis-form', c).addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    const f = new FormData(ev.target)
+    const [agente, sesion] = String(f.get('ventana') || '').split('\n')
+    try {
+      await api('POST', '/api/admin/asistentes', {
+        id: a?.id,
+        nombre: f.get('nombre'),
+        descripcion: f.get('descripcion'),
+        agente,
+        sesion,
+        todos: f.get('todos') === 'on',
+        fondo: f.get('fondo') === 'on',
+        tareas: f.get('tareas') === 'on',
+        puestos: f.getAll('puesto').map(Number),
+      })
+      await refrescarYo()
+      adminAsistentes(c)
+    } catch (e) {
+      $('#asis-nota', c).textContent = e.message
+    }
+  })
 }
 
 async function adminReglas(c) {

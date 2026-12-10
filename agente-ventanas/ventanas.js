@@ -13,7 +13,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { execFile } = require('child_process')
+const { execFile, spawn } = require('child_process')
 
 const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
@@ -21,6 +21,9 @@ const LINEAS_HISTORIA = 300
 const MAX_LEER = 2 * 1024 * 1024 // de la conversación de Claude Code se lee como mucho lo último (2 MB)
 const MAX_MENSAJES = 300
 const MAX_MENSAJE = 6000
+const MAX_CONTEXTO = 60000 // de la conversación de un asistente, lo más reciente que se le pasa a LabCel
+const MAX_CONSULTAS = 2 // preguntas «a fondo» a la vez
+const ESPERA_CONSULTA = 4 * 60000
 
 const anotar = (t) => {
   try {
@@ -102,10 +105,61 @@ function mensajesDeLinea(linea) {
   return salida
 }
 
+// ---------- asistentes: su conversación de trabajo como texto (para que LabCel conteste con eso) ----------
+const textoBloque = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b && b.type === 'text' ? b.text : '')).join('\n') : '')
+const sinAvisos = (t) => String(t).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+function textoDeLinea(linea) {
+  let d
+  try {
+    d = JSON.parse(linea)
+  } catch {
+    return ''
+  }
+  if (!d || d.isSidechain || d.isMeta || !d.message || !['user', 'assistant'].includes(d.type)) return ''
+  const hora = String(d.timestamp || '').slice(0, 16)
+  const c = d.message.content
+  const bloques = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []
+  const partes = []
+  for (const b of bloques) {
+    if (!b) continue
+    if (b.type === 'text' && d.type === 'user') {
+      const t = sinAvisos(b.text)
+      if (t && !/^<(local-command|command-|bash-)/.test(t)) partes.push(`[${hora}] LE ESCRIBEN: ${t.slice(0, 3000)}`)
+    } else if (b.type === 'text' && b.text?.trim()) partes.push(`[${hora}] RESPONDE: ${b.text.trim().slice(0, 3000)}`)
+    else if (b.type === 'tool_use') partes.push(`[${hora}] USA ${b.name}: ${JSON.stringify(b.input || {}).slice(0, 1500)}`)
+    else if (b.type === 'tool_result') {
+      const t = sinAvisos(textoBloque(b.content))
+      if (t) partes.push(`[${hora}] RESULTADO${b.is_error ? ' (error)' : ''}: ${t.slice(0, 800)}`)
+    }
+  }
+  return partes.join('\n')
+}
+
+// Correr Claude Code (bash de inicio de sesión: así encuentra «claude» como cuando lo abre su dueño).
+function claudeReal({ cwd, args, entrada, ms }) {
+  return new Promise((resolve) => {
+    const hijo = spawn('bash', ['-lc', 'exec "${LABCEL_CLAUDE:-claude}" "$@"', 'claude', ...args], { cwd, env: { ...process.env, CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1' } })
+    let salida = ''
+    let errores = ''
+    hijo.stdout.on('data', (d) => (salida += d).length > 4e6 && hijo.kill())
+    hijo.stderr.on('data', (d) => (errores = (errores + d).slice(-4000)))
+    const timer = setTimeout(() => hijo.kill('SIGTERM'), ms)
+    hijo.on('error', (e) => (errores += e.message))
+    hijo.on('close', (codigo) => {
+      clearTimeout(timer)
+      resolve({ codigo, salida, errores })
+    })
+    hijo.stdin.end(entrada)
+  })
+}
+
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir() }) {
+function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal }) {
+  const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
+  let consultando = 0
+  let fondoBloqueado = false
   servidor = String(servidor).replace(/\/+$/, '')
   let mirar = []
   let conChat = [] // ventanas de las que alguien ve el chat
@@ -178,6 +232,99 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     return { archivo: path.basename(ruta, '.jsonl'), reinicio, mensajes }
   }
 
+  // La ventana (de esa sesión de tmux) cuya conversación de Claude Code existe.
+  function ventanaConSesion(sesion) {
+    for (const v of ventanas.filter((x) => x.sesion === sesion)) {
+      const archivo = archivoDeSesion(casa, v.carpeta)
+      if (archivo) return { v, archivo }
+    }
+    throw new Error(`La ventana «${sesion}» no tiene una conversación de Claude Code`)
+  }
+
+  // Lo más reciente de la conversación de un asistente, como texto.
+  function contexto(o) {
+    const { v, archivo } = ventanaConSesion(o.sesion)
+    const tam = fs.statSync(archivo).size
+    const desde = Math.max(0, tam - 3 * MAX_LEER)
+    const buf = Buffer.alloc(tam - desde)
+    const fd = fs.openSync(archivo, 'r')
+    try {
+      fs.readSync(fd, buf, 0, buf.length, desde)
+    } finally {
+      fs.closeSync(fd)
+    }
+    let lineas = buf.toString('utf8').split('\n')
+    if (desde > 0) lineas = lineas.slice(1)
+    const texto = lineas.map(textoDeLinea).filter(Boolean).join('\n').slice(-MAX_CONTEXTO)
+    return { ok: true, texto, archivo: path.basename(archivo, '.jsonl'), carpeta: v.carpeta }
+  }
+
+  // Pregunta «a fondo»: una COPIA de la sesión de Claude Code (--fork-session), solo lectura, que se tira al terminar.
+  // Se comprueba que la conversación original no reciba la pregunta; si la recibe, «a fondo» se apaga hasta reiniciar.
+  async function consulta(o) {
+    if (!fondo) return { ok: false, error: 'En este servidor no está encendido «a fondo» (se enciende con «cli.js ventanas … --fondo»).' }
+    if (fondoBloqueado) return { ok: false, error: '«A fondo» se apagó por seguridad: la copia tocó la conversación original. Revisa ~/.labcel-ventanas.log.' }
+    if (consultando >= MAX_CONSULTAS) return { ok: false, error: 'Hay otras preguntas a fondo en curso; intenta en un momento.' }
+    const { v, archivo } = ventanaConSesion(o.sesion)
+    const dir = path.dirname(archivo)
+    const marca = `LabCel-consulta-${String(o.id).replace(/[^\w]/g, '')}`
+    const antes = new Set(fs.readdirSync(dir))
+    const tam0 = fs.statSync(archivo).size
+    const base = ['-p', '--resume', path.basename(archivo, '.jsonl'), '--fork-session', '--permission-mode', 'dontAsk', '--allowedTools', 'Read,Grep,Glob', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task', '--max-turns', '8', '--max-budget-usd', String(fondoTope), '--output-format', 'json']
+    const entrada = `[${marca}] ${String(o.pregunta || '').slice(0, 8000)}`
+    consultando++
+    let r
+    try {
+      r = await claude({ cwd: v.carpeta, args: [...base, '--no-session-persistence'], entrada, ms: ESPERA_CONSULTA })
+      if (r.codigo !== 0 && /no-session-persistence/i.test(r.errores)) r = await claude({ cwd: v.carpeta, args: base, entrada, ms: ESPERA_CONSULTA })
+    } finally {
+      consultando--
+      // Copias que hayan quedado guardadas en la carpeta: fuera (si no, la pestaña Ventanas mostraría la copia).
+      for (const a of fs.readdirSync(dir)) {
+        if (antes.has(a) || !a.endsWith('.jsonl')) continue
+        try {
+          if (fs.readFileSync(path.join(dir, a), 'utf8').includes(marca)) fs.rmSync(path.join(dir, a))
+        } catch {}
+      }
+    }
+    // ¿La pregunta llegó a la conversación original? (lo que se le agregó mientras tanto)
+    try {
+      const tam1 = fs.statSync(archivo).size
+      if (tam1 > tam0) {
+        const nuevo = Buffer.alloc(Math.min(tam1 - tam0, 8 * MAX_LEER))
+        const fd = fs.openSync(archivo, 'r')
+        try {
+          fs.readSync(fd, nuevo, 0, nuevo.length, tam0)
+        } finally {
+          fs.closeSync(fd)
+        }
+        if (nuevo.toString('utf8').includes(marca)) {
+          fondoBloqueado = true
+          anotar(`ALTO: la pregunta a fondo ${marca} apareció en ${archivo}; «a fondo» queda apagado hasta reiniciar`)
+          return { ok: false, error: 'La copia tocó la conversación original del asistente: «a fondo» quedó apagado por seguridad. Avísale a quien administra el servidor.' }
+        }
+      }
+    } catch {}
+    let j = null
+    try {
+      j = JSON.parse(r.salida)
+    } catch {}
+    if (r.codigo !== 0 || !j || j.is_error || typeof j.result !== 'string') {
+      anotar(`a fondo falló (${r.codigo}): ${(r.errores || r.salida || '').slice(-300)}`)
+      return { ok: false, error: `Claude Code no pudo contestar${j?.result ? `: ${String(j.result).slice(0, 300)}` : r.errores ? `: ${r.errores.trim().split('\n').pop().slice(0, 300)}` : ''}` }
+    }
+    anotar(`a fondo ${o.sesion}: ${(Number(j.total_cost_usd) || 0).toFixed(4)} USD`)
+    return { ok: true, texto: j.result.trim(), costo: Number(j.total_cost_usd) || 0 }
+  }
+
+  function atender(o) {
+    const hacer = o.tipo === 'contexto' ? async () => contexto(o) : () => consulta(o)
+    Promise.resolve()
+      .then(hacer)
+      .catch((e) => ({ ok: false, error: e.message }))
+      .then((r) => (respuestas[o.id] = r))
+  }
+
   async function aplicar(o) {
     if (o.tipo === 'nueva') {
       const carpeta = !o.carpeta ? casa : o.carpeta.startsWith('~') ? path.join(casa, o.carpeta.slice(1)) : o.carpeta
@@ -222,14 +369,16 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
         anotar(`no pude leer la conversación de %${pane}: ${e.message}`)
       }
     }
+    const listas = Object.keys(respuestas)
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
     if (!r.ok) throw new Error(`El servidor respondió ${r.status}`)
+    for (const id of listas) delete respuestas[id] // ya llegaron
     const resp = await r.json()
     const nuevas = (resp.mirar || []).filter((p) => !mirar.includes(p))
     for (const p of nuevas) ultimo.delete(p)
@@ -240,6 +389,10 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const p of chats.keys()) if (!conChat.includes(p)) chats.delete(p)
     aviso = ''
     for (const o of resp.ordenes || []) {
+      if (o.tipo === 'contexto' || o.tipo === 'consulta') {
+        atender(o)
+        continue
+      }
       try {
         await aplicar(o)
       } catch (e) {
@@ -248,7 +401,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     // Si alguien empezó a mirar una ventana o se tecleó algo, la siguiente vuelta va enseguida.
-    return { mirando: mirar.length > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 }
+    return { mirando: mirar.length > 0 || consultando > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
   }
 
   async function correr() {
@@ -266,10 +419,14 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
   }
 
-  return { ciclo, correr, detener: () => (parar = true) }
+  // Para las pruebas: esperar a que terminen las consultas en curso.
+  const listo = async () => {
+    for (let i = 0; i < 200 && (consultando > 0 || !Object.keys(respuestas).length); i++) await new Promise((ok) => setTimeout(ok, 10))
+  }
+  return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea }
 
 if (require.main === module) {
   const args = process.argv.slice(2)
@@ -279,6 +436,7 @@ if (require.main === module) {
     conf = JSON.parse(fs.readFileSync(CONFIG, 'utf8'))
   } catch {}
   for (const [opcion, clave] of [['--servidor', 'servidor'], ['--llave', 'llave'], ['--socket', 'socket']]) if (valor(opcion)) conf[clave] = valor(opcion)
+  if (args.includes('--fondo')) conf.fondo = true
   if (valor('--solo')) conf.solo = valor('--solo').split(',').map((s) => s.trim()).filter(Boolean)
   if (!conf.servidor || !conf.llave) {
     console.error('Falta --servidor y --llave (la llave la da «node src/cli.js ventanas …» en el servidor).')

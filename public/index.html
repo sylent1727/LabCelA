@@ -39,6 +39,7 @@
     <aside class="lateral">
       <div class="marca">LabCel IA</div>
       <button id="nueva" class="primario ancho">+ Nueva conversación</button>
+      <div id="asistentes-lateral" class="asistentes-lateral" hidden></div>
       <ul id="lista-conv" class="lista-conv"></ul>
       <div class="pie-lateral">
         <div id="quien" class="tenue"></div>
@@ -63,6 +64,7 @@
       <section id="p-chat" class="panel">
         <div id="aprobaciones-pendientes" class="aprobaciones-pendientes" hidden></div>
         <div id="resumen-wa" class="resumen-wa" hidden></div>
+        <div id="banda-asistente" class="banda-asistente" hidden></div>
         <div id="mensajes" class="mensajes">
           <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
         </div>
@@ -214,6 +216,7 @@
           <button data-sub="conocimiento">Conocimiento</button>
           <button data-sub="skills">Skills</button>
           <button data-sub="respuestas" hidden>Respuestas guardadas</button>
+          <button data-sub="asistentes">Asistentes</button>
           <button data-sub="conversaciones">Conversaciones</button>
           <button data-sub="consumo">Consumo</button>
           <button data-sub="reglas">Reglas</button>

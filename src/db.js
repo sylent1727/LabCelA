@@ -236,6 +236,25 @@ CREATE TABLE IF NOT EXISTS agentes_ventanas (
   creado TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Asistentes: ventanas de Claude Code (de un agente de ventanas) a las que el equipo puede PREGUNTAR desde el Chat,
+-- sin escribir en su terminal. El agente se guarda por NOMBRE (si se vuelve a crear su llave, cambia el id).
+CREATE TABLE IF NOT EXISTS asistentes (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT NOT NULL UNIQUE,
+  descripcion TEXT NOT NULL DEFAULT '',
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  todos INTEGER NOT NULL DEFAULT 0,   -- 1 = todo el equipo; si no, solo los puestos elegidos (y admin/dev)
+  fondo INTEGER NOT NULL DEFAULT 0,   -- 1 = puede preguntarle «a fondo» al Claude Code del servidor (gasta su plan)
+  tareas INTEGER NOT NULL DEFAULT 0,  -- 1 = se le pueden pasar tareas a su ventana (botón «Pasárselo al asistente»)
+  creado TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS puesto_asistentes (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  asistente_id INTEGER NOT NULL REFERENCES asistentes(id) ON DELETE CASCADE,
+  PRIMARY KEY (puesto_id, asistente_id)
+);
+
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -262,6 +281,7 @@ export const COLUMNAS_NUEVAS = [
   ['usuarios', 'puede_autorizar', 'INTEGER NOT NULL DEFAULT 0'],
   ['puestos', 'chat_autorizaciones', "TEXT NOT NULL DEFAULT ''"],
   ['documentos', 'texto', "TEXT NOT NULL DEFAULT ''"],
+  ['conversaciones', 'asistente_id', 'INTEGER'], // conversación con un asistente (null = con LabCel IA)
 ]
 
 export function abrirBase(ruta) {

@@ -10,7 +10,7 @@
 //   node src/cli.js restaurar <respaldo.zip>                   restaura un respaldo (con el servidor APAGADO)
 //   sudo node src/cli.js claude-code --cuenta <cuenta-linux> --usuario <admin> --paquete "<Paquete>" [--quitar]
 //        conecta el Claude Code de esta misma máquina, sin la app (p. ej. el de los agentes en el VPS)
-//   sudo node src/cli.js ventanas --cuenta <cuenta-linux> --usuario <admin> [--solo a,b] [--quitar]
+//   sudo node src/cli.js ventanas --cuenta <cuenta-linux> --usuario <admin> [--solo a,b] [--fondo] [--quitar]
 //        comparte sus ventanas de tmux (Claude Code) en la pestaña «Ventanas»
 //   node src/cli.js ventanas-acceso abrir|cerrar <persona> <agente> <sesión>  |  ventanas-acceso listar [persona]
 //        abre o cierra a una persona una sesión compartida (fuera de admin/dev nadie ve ninguna hasta abrírsela)
@@ -229,12 +229,13 @@ function ventanasLocal() {
   if (!['admin', 'dev'].includes(u.rol)) throw new Error('El usuario debe ser admin o dev')
   const { token } = crearAgenteVentanas(db, { nombre, usuarioId: u.id })
   const solo = String(valor('--solo', '')).split(',').map((s) => s.trim()).filter(Boolean)
-  const conf = { servidor: valor('--servidor', `http://127.0.0.1:${config.puerto || 8787}`), llave: token, ...(solo.length ? { solo } : {}), ...(valor('--socket') ? { socket: valor('--socket') } : {}) }
+  const conf = { servidor: valor('--servidor', `http://127.0.0.1:${config.puerto || 8787}`), llave: token, ...(solo.length ? { solo } : {}), ...(valor('--socket') ? { socket: valor('--socket') } : {}), ...(args.includes('--fondo') ? { fondo: true } : {}) }
   fs.writeFileSync(archivo, JSON.stringify(conf, null, 2), { mode: 0o600 })
   fs.chmodSync(archivo, 0o600)
   if (uid !== null && process.getuid?.() === 0) fs.chownSync(archivo, uid, gid)
-  console.log(`Listo: llave del agente «${nombre}» guardada para ${cuenta}${solo.length ? ` (solo: ${solo.join(', ')})` : ' (todas sus ventanas de tmux)'}.
-Arráncalo (y que siga vivo):
+  console.log(`Listo: llave del agente «${nombre}» guardada para ${cuenta}${solo.length ? ` (solo: ${solo.join(', ')})` : ' (todas sus ventanas de tmux)'}.${conf.fondo ? `
+«A fondo» encendido: los asistentes podrán preguntarle a una copia de solo lectura de sus sesiones de Claude Code (usa el plan de Claude de ${cuenta}).` : ''}
+Arráncalo (y que siga vivo; si ya corría: sudo systemctl restart labcel-ventanas@${cuenta}):
   sudo cp ${path.join(RAIZ, 'despliegue', 'labcel-ventanas@.service')} /etc/systemd/system/
   sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ventanas@${cuenta}
 Luego: app → pestaña «Ventanas».`)

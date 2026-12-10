@@ -12,6 +12,12 @@ export function proveedorPrueba(papel) {
       const ultimo = [...mensajes].reverse().find((m) => m.rol === 'user')?.texto || ''
       const uso = { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
       if (system.startsWith('Clasifica')) return { texto: '{"ruta":"directa","grupos":[],"skills":[]}', llamadas: [], uso, modelo: 'prueba', fin: 'end_turn' }
+      // Portavoz de un asistente: repite lo último que respondió en su conversación (para ver el flujo sin gastar).
+      if (system.startsWith('Eres el portavoz')) {
+        const respondio = [...ultimo.matchAll(/RESPONDE: ([\s\S]*?)(?=\n\[\d{4}-|$)/g)].pop()?.[1]
+        const texto = respondio ? `[Modo prueba] Lo último que respondió el asistente: ${respondio.slice(0, 600)}` : 'NO_SE\n[Modo prueba] su conversación no tiene respuestas todavía'
+        return { texto, llamadas: [], uso, modelo: 'prueba', fin: 'end_turn' }
+      }
       const contexto = /Fragmentos relevantes del conocimiento compartido:\n([\s\S]*?)(\n\nFECHA:|\n\nPETICIÓN|$)/.exec(ultimo)?.[1] || ''
       const cuerpo =
         `[Modo prueba: no se gastó nada] Recibí tu mensaje (${papel}). Así se ve la respuesta mientras se escribe: va saliendo poco a poco, como cuando contesta el modelo de verdad.\n\n` +
