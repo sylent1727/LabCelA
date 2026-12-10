@@ -149,7 +149,7 @@ Pídele a la IA: «en `src/archivos.js` agrega soporte para `.odt` (o el que sea
 npm test
 ```
 
-Todas deben salir con ✔. Las pruebas usan modelos falsos: **no gastan**. Para incluir las pruebas con Edge real:
+Todas deben salir bien (sin «fail»). Las pruebas usan modelos falsos: **no gastan**. Para incluir las pruebas con Edge real:
 
 ```powershell
 $env:MESA_PRUEBA_NAVEGADOR = "1"; npm test

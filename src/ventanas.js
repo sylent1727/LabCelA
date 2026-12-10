@@ -60,6 +60,58 @@ export function mdAHtml(md) {
 // La página va aislada: origen propio (sandbox sin allow-same-origin), sin pedir nada a ningún servidor (ni a LabCel)
 // y sin poder cambiar la pantalla de LabCel. Sus enlaces se abren aparte.
 export const CSP_PAGINA = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: https:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
+// ---------- pendientes del equipo (1.21) ----------
+export const ESTADOS_PENDIENTE = ['pendiente', 'en_curso', 'hecho']
+const MAX_TABLERO = 300
+const normal = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+// ¿Ese pendiente es de esta persona? «quien» = su usuario de LabCel, su nombre o su primer nombre.
+export function esDeUsuario(quien, usuario) {
+  const q = normal(quien)
+  if (!q || !usuario) return false
+  const n = normal(usuario.nombre)
+  return q === normal(usuario.usuario) || q === n || q === n.split(/\s+/)[0]
+}
+const limpiarPendiente = (p) => ({
+  id: String(p.id || '').slice(0, 40),
+  texto: taparSecretos(String(p.texto || '').trim().slice(0, 500)),
+  quien: String(p.quien || '').trim().slice(0, 60),
+  estado: ESTADOS_PENDIENTE.includes(p.estado) ? p.estado : 'pendiente',
+  actualizado: String(p.actualizado || '').slice(0, 40),
+  por: String(p.por || '').slice(0, 60),
+})
+// Lo mismo que hace el agente en el archivo (agente-ventanas: aplicarCambio), para que LabCel lo muestre al momento.
+export function aplicarCambioTablero(lista, c, ahora = new Date().toISOString()) {
+  const nueva = lista.map((p) => ({ ...p }))
+  const falta = () => Object.assign(new Error('Ese pendiente ya no está en el tablero'), { codigo: 404 })
+  if (c.accion === 'agregar') {
+    if (nueva.length >= MAX_TABLERO) throw Object.assign(new Error(`El tablero ya tiene ${MAX_TABLERO} pendientes`), { codigo: 400 })
+    nueva.push(limpiarPendiente({ ...c, actualizado: ahora }))
+  } else if (c.accion === 'estado') {
+    const p = nueva.find((x) => x.id === c.id)
+    if (!p) throw falta()
+    Object.assign(p, { estado: c.estado, actualizado: ahora, por: c.por })
+  } else if (c.accion === 'borrar') {
+    const i = nueva.findIndex((x) => x.id === c.id)
+    if (i < 0) throw falta()
+    nueva.splice(i, 1)
+  }
+  return nueva
+}
+// Revisa lo que manda la pantalla: { accion, id, texto, quien, estado }.
+function validarCambio(c = {}) {
+  const accion = String(c.accion || '')
+  if (!['agregar', 'estado', 'borrar'].includes(accion)) throw Object.assign(new Error('Cambio no válido'), { codigo: 400 })
+  if (accion === 'agregar') {
+    const texto = String(c.texto || '').trim()
+    if (!texto) throw Object.assign(new Error('Escribe el pendiente'), { codigo: 400 })
+    return { accion, id: 'l' + crypto.randomBytes(4).toString('hex'), texto: texto.slice(0, 500), quien: String(c.quien || '').trim().slice(0, 60), estado: 'pendiente' }
+  }
+  const id = String(c.id || '').slice(0, 40)
+  if (!id) throw Object.assign(new Error('Falta cuál pendiente'), { codigo: 400 })
+  if (accion === 'estado' && !ESTADOS_PENDIENTE.includes(c.estado)) throw Object.assign(new Error('Estado no válido'), { codigo: 400 })
+  return { accion, id, estado: c.estado }
+}
+
 // Solo direcciones http(s) normales para el enlace de una página que ya existe.
 export function limpiarUrl(url) {
   const t = String(url ?? '').trim()
@@ -234,6 +286,22 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
              pendientes = excluded.pendientes, reglas = excluded.reglas, actualizado = datetime('now')`,
         ).run(e.nombre, String(carpeta).slice(0, 300), ...t)
       }
+      // Tableros de pendientes que cambiaron (por carpeta): { lista } | { error } | { borrado: true }.
+      for (const [carpeta, t] of Object.entries(cuerpo.tableros || {}).slice(0, 50)) {
+        if (!t || typeof t !== 'object') continue
+        const c = String(carpeta).slice(0, 300)
+        if (t.borrado === true) {
+          db.prepare('DELETE FROM tableros WHERE agente = ? AND carpeta = ?').run(e.nombre, c)
+          continue
+        }
+        const sesion = e.ventanas.find((v) => v.carpeta === c)?.sesion || ''
+        const lista = Array.isArray(t.lista) ? t.lista.filter((p) => p && typeof p === 'object').slice(0, MAX_TABLERO).map(limpiarPendiente) : []
+        db.prepare(
+          `INSERT INTO tableros (agente, carpeta, sesion, lista, error) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(agente, carpeta) DO UPDATE SET sesion = CASE WHEN excluded.sesion = '' THEN tableros.sesion ELSE excluded.sesion END,
+             lista = excluded.lista, error = excluded.error, actualizado = datetime('now')`,
+        ).run(e.nombre, c, sesion, JSON.stringify(lista), String(t.error || '').slice(0, 300))
+      }
       // Páginas que cambiaron (por carpeta): { tipo, contenido, error } o { borrada: true }.
       for (const [carpeta, pg] of Object.entries(cuerpo.paginas || {}).slice(0, 20)) {
         if (!pg || typeof pg !== 'object') continue
@@ -383,6 +451,82 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       else db.prepare('DELETE FROM paginas_enlaces WHERE agente = ? AND sesion = ?').run(e.nombre, v.sesion)
       registrar(db, usuario.id, 'pagina_enlace', `${e.nombre} › ${v.sesion} › ${u || 'quitado'}`)
       return { ok: true, url: u }
+    },
+
+    // ---------- pendientes del equipo (1.21) ----------
+    tableroPorSesion(agente, sesion, carpeta) {
+      const fila = carpeta
+        ? db.prepare('SELECT * FROM tableros WHERE agente = ? AND carpeta = ?').get(agente, carpeta)
+        : db.prepare('SELECT * FROM tableros WHERE agente = ? AND sesion = ? ORDER BY actualizado DESC LIMIT 1').get(agente, sesion)
+      return { lista: fila ? JSON.parse(fila.lista) : [], error: fila?.error || '', actualizado: fila?.actualizado || null }
+    },
+    // Quién trabaja en esa ventana: quienes tienen acceso a esa sesión + admins.
+    equipoDe(agenteId, sesion) {
+      return db
+        .prepare(
+          `SELECT usuario, nombre FROM usuarios WHERE rol IN ('admin', 'dev')
+             OR id IN (SELECT usuario_id FROM ventanas_accesos WHERE agente_id = ? AND sesion = ? AND permitido = 1)
+           ORDER BY nombre`,
+        )
+        .all(Number(agenteId), String(sesion))
+    },
+    tablero(agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      return { ...this.tableroPorSesion(e.nombre, v.sesion, v.carpeta), equipo: this.equipoDe(e.id, v.sesion), carpeta: v.carpeta }
+    },
+    tableroAsistente(agente, sesion) {
+      const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))
+      const v = e?.ventanas.find((x) => x.sesion === sesion)
+      return { ...this.tableroPorSesion(agente, sesion, v?.carpeta), equipo: e ? this.equipoDe(e.id, sesion) : [], conectado: !!v }
+    },
+    // Cambia el tablero: al momento en LabCel y en el archivo (lo escribe el agente). puede(p) = ¿esta persona puede con ese pendiente?
+    _cambiarTablero(usuario, e, v, cambio, puede = () => true) {
+      const c = validarCambio(cambio)
+      const fila = db.prepare('SELECT lista, error FROM tableros WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
+      if (fila?.error) throw Object.assign(new Error(`El tablero de esa ventana tiene un error: ${fila.error}`), { codigo: 409 })
+      const lista = fila ? JSON.parse(fila.lista) : []
+      if (c.accion !== 'agregar') {
+        const p = lista.find((x) => x.id === c.id)
+        if (!p) throw Object.assign(new Error('Ese pendiente ya no está en el tablero'), { codigo: 404 })
+        if (!puede(p, c)) throw Object.assign(new Error('Solo puedes cambiar tus propios pendientes'), { codigo: 403 })
+        c.texto = p.texto
+      }
+      c.por = usuario.usuario
+      const nueva = aplicarCambioTablero(lista, c)
+      db.prepare(
+        `INSERT INTO tableros (agente, carpeta, sesion, lista) VALUES (?, ?, ?, ?)
+         ON CONFLICT(agente, carpeta) DO UPDATE SET lista = excluded.lista, actualizado = datetime('now')`,
+      ).run(e.nombre, v.carpeta, v.sesion, JSON.stringify(nueva))
+      const { texto, ...resto } = c
+      e.cola.push({ tipo: 'tablero', pane: v.pane, cambio: c.accion === 'agregar' ? c : resto })
+      registrar(db, usuario.id, `pendiente_${c.accion}`, `${e.nombre} › ${v.sesion} › ${c.accion === 'estado' ? `[${c.estado}] ` : ''}${taparSecretos(texto || '')}${c.quien ? ` → ${c.quien}` : ''}`)
+      return { ok: true, id: c.id }
+    },
+    // Desde la ventana (quien tiene acceso). Borrar: solo admin/dev.
+    cambiarTablero(usuario, agenteId, pane, cambio) {
+      const { e, v } = buscar(agenteId, pane)
+      return this._cambiarTablero(usuario, e, v, cambio, (p, c) => c.accion !== 'borrar' || esAdminVentanas(usuario))
+    },
+    // Desde un asistente: agregar sí; cambiar el estado solo de lo suyo; borrar solo admin/dev.
+    cambiarTableroAsistente(usuario, agente, sesion, cambio) {
+      const { e, v } = this.sesionViva(agente, sesion)
+      return this._cambiarTablero(usuario, e, v, cambio, (p, c) => esAdminVentanas(usuario) || (c.accion === 'estado' && esDeUsuario(p.quien, usuario)))
+    },
+    // Lo que le toca a esta persona en todas las ventanas (sin lo hecho).
+    misPendientes(usuario) {
+      const r = []
+      for (const t of db.prepare("SELECT agente, carpeta, sesion, lista FROM tableros WHERE error = ''").all()) {
+        for (const p of JSON.parse(t.lista)) {
+          if (p.estado !== 'hecho' && esDeUsuario(p.quien, usuario)) r.push({ ...p, agente: t.agente, sesion: t.sesion, carpeta: t.carpeta })
+        }
+      }
+      return r.sort((a, b) => (a.estado === b.estado ? String(b.actualizado).localeCompare(String(a.actualizado)) : a.estado === 'en_curso' ? -1 : 1))
+    },
+    cambiarMio(usuario, { agente, carpeta, id, estado } = {}) {
+      const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))
+      const v = e?.ventanas.find((x) => x.carpeta === carpeta)
+      if (!v) throw Object.assign(new Error('El servidor de esa ventana no está conectado ahorita'), { codigo: 503 })
+      return this._cambiarTablero(usuario, e, v, { accion: 'estado', id, estado }, (p) => esDeUsuario(p.quien, usuario) || esAdminVentanas(usuario))
     },
 
     // ---------- para los asistentes (por nombre de agente y de sesión de tmux) ----------

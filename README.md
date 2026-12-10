@@ -78,7 +78,7 @@ Al importar se quita el ruido (recordatorios del sistema, «thinking», llamadas
 
 ## Archivos y fotos
 
-En el chat, el **📎** adjunta archivos (también se pueden **arrastrar** al chat o **pegar una captura** con Ctrl+V / Cmd+V). Hasta 10 por mensaje, 25 MB cada uno.
+En el chat, el botón del **clip** adjunta archivos (también se pueden **arrastrar** al chat o **pegar una captura** con Ctrl+V / Cmd+V). Hasta 10 por mensaje, 25 MB cada uno.
 
 | Archivo | Cómo se lee | ¿Cuesta? |
 |---|---|---|
@@ -97,10 +97,10 @@ Botones junto a la caja del chat:
 
 | Botón | Qué hace |
 |---|---|
-| 🎤 **Dictar** | Clic, hablas, clic otra vez: lo que dijiste se escribe en la caja. Lo puedes corregir antes de **Enviar**. |
-| 🗣️ **Conversación** | Hablas y, cuando haces una pausa, lo manda solo; la respuesta aparece escrita **y** se lee en voz alta (empieza a hablar con la primera frase, sin esperar a que termine de escribirse), y vuelve a escucharte. **Saltar** la calla; **Terminar** cierra. Las respuestas vienen cortas para oírse bien. |
-| 📷 **Cámara** | Vista previa. **Tomar foto** la adjunta. Con la cámara abierta en conversación, cada vez que hablas se manda una foto de ese momento y el lector se fija en lo que preguntaste («¿qué daño tiene este equipo?»). |
-| 🔇/🔊 | Leer en voz alta todas las respuestas (también al escribir; empieza en cuanto sale la primera frase). Cada respuesta tiene su 🔊 para oírla. |
+| **Dictar** (micrófono) | Clic, hablas, clic otra vez: lo que dijiste se escribe en la caja. Lo puedes corregir antes de **Enviar**. |
+| **Conversación** (ondas) | Hablas y, cuando haces una pausa, lo manda solo; la respuesta aparece escrita **y** se lee en voz alta (empieza a hablar con la primera frase, sin esperar a que termine de escribirse), y vuelve a escucharte. **Saltar** la calla; **Terminar** cierra. Las respuestas vienen cortas para oírse bien. |
+| **Cámara** | Vista previa. **Tomar foto** la adjunta. Con la cámara abierta en conversación, cada vez que hablas se manda una foto de ese momento y el lector se fija en lo que preguntaste («¿qué daño tiene este equipo?»). |
+| **Voz alta** (bocina) | Leer en voz alta todas las respuestas (también al escribir; empieza en cuanto sale la primera frase). Cada respuesta tiene su 🔊 para oírla. |
 
 - La voz se pasa a texto por OpenRouter (Whisper turbo, misma llave): ≈ **0.0002 USD por minuto** hablado. Se cambia en Modo dev → Modelos («Voz»). El audio no se guarda; queda solo el texto en la plática.
 - Leer en voz alta usa la voz de cada computadora (Windows / Mac): **gratis**. Si suena en inglés, instala una voz en español (Windows: Configuración → Hora e idioma → Voz; Mac: Accesibilidad → Contenido hablado).
@@ -113,10 +113,10 @@ Botones junto a la caja del chat:
 
 La respuesta oficial a lo que casi nunca cambia (garantías, políticas, requisitos). Se contesta **sin IA**: gratis, al instante y siempre igual para todos.
 
-**Vienen apagadas.** Se prenden en **Modo dev → Respuestas guardadas**; apagadas no aparece la pestaña ni el 📌, y todo lo contesta la IA. Nada se guarda solo: solo contestan las que un administrador escribe, y una respuesta guardada no se actualiza sola. Lo que cambia seguido (horarios, precios, inventario) mejor que lo conteste la IA con el conocimiento o las apps conectadas.
+**Vienen apagadas.** Se prenden en **Modo dev → Respuestas guardadas**; apagadas no aparece la pestaña ni el botón para guardarlas, y todo lo contesta la IA. Nada se guarda solo: solo contestan las que un administrador escribe, y una respuesta guardada no se actualiza sola. Lo que cambia seguido (horarios, precios, inventario) mejor que lo conteste la IA con el conocimiento o las apps conectadas.
 
 - **Administración → Respuestas guardadas**: escribe la pregunta, otras formas de preguntarlo (una por línea) y la respuesta. Puede ser para todos o solo para un puesto. Se puede desactivar sin borrarla.
-- En el chat, cada respuesta tiene **📌** (solo administradores): la guarda con la pregunta de arriba para corregirla y dejarla oficial.
+- En el chat, cada respuesta tiene **Guardar como respuesta** (ícono de marcador; solo administradores): la guarda con la pregunta de arriba para corregirla y dejarla oficial.
 - **Probar**: escribe una pregunta como la haría alguien del equipo y te dice si contestaría la guardada o la IA.
 - Si alguien pregunta lo mismo (o una de sus formas), contesta la guardada. Si se parece pero pide algo más, la IA la recibe como respuesta oficial y la usa. Debajo de una guardada sale **«No es lo que buscaba: preguntar a la IA»**.
 - La comparación es por palabras clave (sin acentos, sin palabras de relleno, plurales): no usa modelo. «Usos» dice cuántas veces contestó cada una.
@@ -172,7 +172,7 @@ Gasta ≈ 40–60% menos. Se apaga en **Modo dev → Modo ahorro**.
 - **Lo simple en una sola llamada**: el mismo paso que clasifica contesta (en vez de clasificar y luego contestar, mandando dos veces todo el contexto).
 - **Respuestas cortas**: lo esencial; la persona pide más si lo necesita.
 - **Menos contexto**: últimos 4 mensajes, ≤ 3,000 caracteres de conocimiento y ≤ 8,000 de archivos adjuntos.
-- **Claude solo con 🧠 «A fondo»**: el botón junto a **Enviar** manda la siguiente pregunta a Claude, con el contexto completo y sin recortes (se apaga solo después). Sin él, lo difícil lo resuelve DeepSeek con herramientas.
+- **Claude solo con «A fondo»** (ícono de foco): el botón junto a **Enviar** manda la siguiente pregunta a Claude, con el contexto completo y sin recortes (se apaga solo después). Sin él, lo difícil lo resuelve DeepSeek con herramientas.
 - **Máximo 6 pasos** por tarea con herramientas (en vez de 12).
 
 Para que nunca se dispare, pon un **tope diario por persona** bajo en Administración → Usuarios (por ejemplo 0.10 USD: 10 personas × 30 días = máximo 30 USD al mes). Y para gastar aún menos, en Modo dev pon los obreros con **DeepSeek directo** (llave de platform.deepseek.com): cobra menos que por OpenRouter y el texto repetido sale 10 veces más barato.

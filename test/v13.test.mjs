@@ -163,7 +163,7 @@ test('adjuntar en el chat: se guarda en el espacio, se lee una vez y la pregunta
     assert.match(entrada, /### reporte\.docx \(word\)[\s\S]*Pantalla A15/)
     assert.match(entrada, /### ticket\.png \(imagen\)[\s\S]*total \$450/)
     const guardado = db.prepare("SELECT texto FROM mensajes WHERE conversacion_id = ? AND rol = 'user'").get(conv.id).texto
-    assert.match(guardado, /📎 reporte\.docx, ticket\.png/)
+    assert.match(guardado, /Adjuntos: reporte\.docx, ticket\.png/)
     assert.equal(db.prepare('SELECT conversacion_id FROM adjuntos WHERE id = ?').get(doc.id).conversacion_id, conv.id)
 
     // Solo con archivos (sin texto) también se puede.

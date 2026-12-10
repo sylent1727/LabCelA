@@ -52,7 +52,7 @@ test('ventana libre, tamaño de la conversación y crear la memoria sin pisar na
   iniciarMemoria(otro)
   iniciarMemoria(otro)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(otro, '.claude', 'settings.local.json'), 'utf8')), {
-    permissions: { allow: ['Bash(npm test)', 'Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)', 'Edit(./.labcel/pagina/**)', 'Write(./.labcel/pagina/**)', 'Read(./.labcel/pagina/**)'] },
+    permissions: { allow: ['Bash(npm test)', 'Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)', 'Edit(./.labcel/pagina/**)', 'Write(./.labcel/pagina/**)', 'Read(./.labcel/pagina/**)', 'Edit(./.labcel/tablero.json)', 'Write(./.labcel/tablero.json)', 'Read(./.labcel/tablero.json)'] },
     model: 'x',
   })
   fs.writeFileSync(path.join(otro, '.claude', 'settings.local.json'), '{ roto')

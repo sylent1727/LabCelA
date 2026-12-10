@@ -5,6 +5,21 @@ import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
+// Íconos de línea (mismo trazo que el texto). Los botones con data-ico="nombre" se llenan al cargar.
+const ICONOS = {
+  clip: '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 1 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+  camara: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  ondas: '<path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/>',
+  volumen: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  'volumen-no': '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  foco: '<path d="M9 18h6M10 22h4"/><path d="M15.1 14c.2-1 .7-1.7 1.4-2.5A4.7 4.7 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.4 2.5"/>',
+  detener: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
+  marcador: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+  candado: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+}
+const icono = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n] || ''}</svg>`
+document.querySelectorAll('[data-ico]').forEach((b) => (b.innerHTML = icono(b.dataset.ico)))
 const $ = (s, el = document) => el.querySelector(s)
 const $$ = (s, el = document) => [...el.querySelectorAll(s)]
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -89,6 +104,7 @@ async function refrescarYo() {
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-ventanas').hidden = !yo.ventanas
   pintarAsistentesLateral()
+  actualizarMisPendientes()
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
@@ -99,7 +115,7 @@ async function refrescarYo() {
   $('#pc-estado').textContent = !yo.usuario.puede_pc
     ? 'El administrador no te ha habilitado el acceso a tu PC.'
     : yo.pc_conectada
-      ? `Conectada ✔ ${yo.pc_info?.equipo || ''} (${yo.pc_info?.sistema || ''})`
+      ? `Conectada: ${yo.pc_info?.equipo || ''} (${yo.pc_info?.sistema || ''})`
       : 'No conectada.'
 }
 
@@ -185,7 +201,7 @@ async function pintarListaVentanas() {
         ${a.ventanas.length ? '' : '<p class="tenue">Sin ventanas de tmux abiertas.</p>'}
         ${a.ventanas
           .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
-            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · 🔁 relevo' : v.memoria ? ' · 🧠' : ''}</small></button>`)
+            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · relevo en curso' : v.memoria ? ' · con memoria' : ''}</small></button>`)
           .join('')}
         <details ${admin ? '' : 'hidden'}><summary class="tenue">Nueva ventana con Claude Code</summary>
           <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
@@ -251,7 +267,8 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null, tablero: null })
+  $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
   $('#vt-nombre').textContent = titulo
@@ -264,6 +281,7 @@ async function elegirVentana(agente, pane, titulo) {
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
     else if (vt.modo === 'pagina') await vtLeerPagina(agente, pane)
+    else if (vt.modo === 'pendientes') await vtLeerPendientes(agente, pane)
     else await vtLeerPantalla(agente, pane)
     await new Promise((ok) => setTimeout(ok, 350))
   }
@@ -294,7 +312,7 @@ async function vtLeerPantalla(agente, pane) {
 }
 
 // ---------- memoria del proyecto y relevo (1.19) ----------
-const NOMBRES_NOTAS = { contexto: '📘 Contexto', decisiones: '⚖️ Decisiones', pendientes: '📋 Pendientes', reglas: '📏 Reglas' }
+const NOMBRES_NOTAS = { contexto: 'Contexto', decisiones: 'Decisiones', pendientes: 'Pendientes', reglas: 'Reglas' }
 const FASES_RELEVO = { guardando: 'guardando sus notas…', limpiando: 'empezando conversación nueva…' }
 async function vtLeerMemoria(agente, pane) {
   if (vt.memoria && Date.now() - vt.memoria.cuando < 3000) return
@@ -318,14 +336,14 @@ async function vtLeerMemoria(agente, pane) {
   const abiertas = new Set($$('#vt-memoria details[open]').map((x) => x.dataset.nota))
   $('#vt-memoria').innerHTML = `
     <div><strong>Conversación de esta ventana:</strong> ${d.contexto ? `~${k(d.contexto)} tokens` : 'no se sabe todavía'}
-      ${d.relevo ? ` · <strong>🔁 Relevo: ${esc(FASES_RELEVO[d.relevo] || d.relevo)}</strong>` : ''}
+      ${d.relevo ? ` · <strong>Relevo: ${esc(FASES_RELEVO[d.relevo] || d.relevo)}</strong>` : ''}
       <div class="vt-medidor" title="Qué tan cerca está del relevo"><span style="width:${pct}%"></span></div>
       <small class="tenue">Entre más larga la conversación, más lenta, más cara y más se confunde. El relevo guarda lo importante en las notas, la limpia y sigue.</small></div>
     ${admin ? `<div class="fila">
         <label class="chequeo"><input type="checkbox" id="vt-relevo-activo" ${d.relevoActivo ? 'checked' : ''}> Relevo automático al llegar a</label>
         <select id="vt-relevo-umbral">${[60000, 100000, 150000].map((n) => `<option value="${n}" ${n === d.umbral ? 'selected' : ''}>${k(n)} tokens</option>`).join('')}</select>
-        <button type="button" id="vt-relevo-ya" ${d.relevo ? 'disabled' : ''}>🔁 Relevar ahora</button>
-        ${d.activa ? '' : '<button type="button" id="vt-memoria-crear" class="primario">🧠 Crear memoria</button>'}
+        <button type="button" id="vt-relevo-ya" ${d.relevo ? 'disabled' : ''}>Relevar ahora</button>
+        ${d.activa ? '' : '<button type="button" id="vt-memoria-crear" class="primario">Crear memoria</button>'}
       </div>` : ''}
     ${d.notas && d.activa !== false
       ? Object.entries(NOMBRES_NOTAS).map(([n, t]) => `<details data-nota="${n}" ${abiertas.has(n) || (!abiertas.size && n === 'pendientes') ? 'open' : ''}><summary>${t}</summary>${md(d.notas[n] || '(vacía)')}</details>`).join('') + `<small class="tenue">Notas de ${esc(d.carpeta)}/.labcel/memoria · actualizadas ${esc(d.actualizado || '')}</small>`
@@ -352,7 +370,8 @@ async function vtLeerMemoria(agente, pane) {
 // Sin el atributo sandbox en el iframe: algunos navegadores con bloqueadores no cargan esos marcos.
 const hace = (fecha) => {
   if (!fecha) return ''
-  const min = Math.round((Date.now() - new Date(fecha.replace(' ', 'T') + 'Z')) / 60000)
+  const min = Math.round((Date.now() - new Date(fecha.includes('T') ? fecha : fecha.replace(' ', 'T') + 'Z')) / 60000)
+  if (!Number.isFinite(min)) return ''
   return min < 1 ? 'hace un momento' : min < 60 ? `hace ${min} min` : min < 1440 ? `hace ${Math.round(min / 60)} h` : `hace ${Math.round(min / 1440)} días`
 }
 async function vtLeerPagina(agente, pane) {
@@ -374,9 +393,9 @@ async function vtLeerPagina(agente, pane) {
   vt.pagina = { cuando: Date.now(), clave, actualizado: d.actualizado }
   const admin = esAdminRol(yo?.usuario?.rol)
   $('#vt-pagina-barra').innerHTML = `
-    <span>${d.tiene ? `🌐 Actualizada ${esc(hace(d.actualizado))}` : d.error ? `<span class="error">⚠️ ${esc(d.error)}</span>` : '<span class="tenue">Esta ventana todavía no tiene página.</span>'}</span>
-    ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">↗ Abrir su página web</a>` : ''}
-    ${admin ? `<button type="button" id="vt-pagina-pedir" title="Le escribe a la ventana que arme o ponga al día su página (gasta una vez; luego todos la consultan gratis)">${d.tiene ? '🔄 Pedir que la actualice' : '✨ Pedir que la arme'}</button>
+    <span>${d.tiene ? `Actualizada ${esc(hace(d.actualizado))}` : d.error ? `<span class="error">${esc(d.error)}</span>` : '<span class="tenue">Esta ventana todavía no tiene página.</span>'}</span>
+    ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Abrir su página web</a>` : ''}
+    ${admin ? `<button type="button" id="vt-pagina-pedir" title="Le escribe a la ventana que arme o ponga al día su página (gasta una vez; luego todos la consultan gratis)">${d.tiene ? 'Pedir que la actualice' : 'Pedir que la arme'}</button>
       <input type="url" id="vt-pagina-url" placeholder="¿Ya tiene página web? Pega su dirección (https://…)" value="${esc(d.url || '')}">
       <button type="button" id="vt-pagina-guardar">Guardar dirección</button>` : ''}`
   if (recargar) $('#vt-pagina-marco').src = d.tiene || d.error ? `${base}/ver?v=${encodeURIComponent(d.actualizado || '')}` : 'about:blank'
@@ -393,18 +412,169 @@ async function vtLeerPagina(agente, pane) {
       .catch((e) => alert(e.message)),
   )
 }
+// ---------- pendientes del equipo (1.21): tablero de cada ventana, en vivo ----------
+// El tablero vive en la carpeta de la ventana (.labcel/tablero.json): Claude anota lo que reparte (a personas o a
+// ayudantes como Codex) y el equipo lo marca desde aquí.
+const ESTADOS_PEND = { pendiente: 'Pendiente', en_curso: 'En curso', hecho: 'Hecho' }
+const AYUDANTES = [{ usuario: 'codex', nombre: 'Codex (ayudante)' }, { usuario: 'claude', nombre: 'Claude (la ventana)' }]
+const normalTxt = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+const esMio = (quien) => {
+  const q = normalTxt(quien)
+  const n = normalTxt(yo?.usuario?.nombre)
+  return !!q && (q === normalTxt(yo?.usuario?.usuario) || q === n || q === n.split(/\s+/)[0])
+}
+// Pinta el tablero en «caja». mandar(cambio) lo cambia; puede(p, accion) dice si esta persona puede.
+function pintarTablero(caja, d, { mandar, puede, agregar = true }) {
+  const clave = JSON.stringify(d)
+  if (caja.dataset.clave === clave) return
+  if (caja.contains(document.activeElement) && document.activeElement.matches('input, select')) return
+  caja.dataset.clave = clave
+  const gente = [...(d.equipo || []), ...AYUDANTES]
+  const nombreDe = (q) => gente.find((u) => normalTxt(u.usuario) === normalTxt(q) || normalTxt(u.nombre) === normalTxt(q))?.nombre || q || 'Sin asignar'
+  const fila = (p) => `<li class="pend ${p.estado}" data-id="${esc(p.id)}">
+      <span class="pend-texto">${esc(p.texto)}</span>
+      <small class="tenue">${p.por ? `${esc(p.por)} · ` : ''}${esc(hace(p.actualizado))}</small>
+      <select data-estado ${puede(p, 'estado') ? '' : 'disabled'}>${Object.entries(ESTADOS_PEND).map(([k, t]) => `<option value="${k}" ${k === p.estado ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${puede(p, 'borrar') ? '<button type="button" class="enlace" data-borrar>Quitar</button>' : ''}</li>`
+  const abiertos = (d.lista || []).filter((p) => p.estado !== 'hecho')
+  const hechos = (d.lista || []).filter((p) => p.estado === 'hecho')
+  const grupos = new Map()
+  for (const p of abiertos.sort((x, y) => (x.estado === y.estado ? 0 : x.estado === 'en_curso' ? -1 : 1))) {
+    const k = nombreDe(p.quien)
+    grupos.set(k, [...(grupos.get(k) || []), p])
+  }
+  const verHechos = caja.querySelector('details.hechos')?.open
+  caja.innerHTML = `
+    ${agregar ? `<form class="fila tablero-nuevo"><input name="texto" maxlength="500" placeholder="Nuevo pendiente…" autocomplete="off">
+      <select name="quien"><option value="">Sin asignar</option>${gente.map((u) => `<option value="${esc(u.usuario)}">${esc(u.nombre)}</option>`).join('')}</select>
+      <button class="primario">Agregar</button></form>` : ''}
+    ${d.error ? `<p class="error">El tablero de esta ventana tiene un error: ${esc(d.error)}. Pídele a la ventana que lo arregle.</p>` : ''}
+    ${grupos.size
+      ? [...grupos].map(([quien, ps]) => `<section class="tablero-grupo"><h4>${esc(quien)} <small class="tenue">${ps.length}</small></h4><ul>${ps.map(fila).join('')}</ul></section>`).join('')
+      : '<p class="tenue">No hay pendientes abiertos. Agrega uno arriba; la ventana también anota aquí lo que reparte a personas y ayudantes.</p>'}
+    ${hechos.length ? `<details class="hechos" ${verHechos ? 'open' : ''}><summary>Hechos (${hechos.length})</summary><ul>${hechos.map(fila).join('')}</ul></details>` : ''}
+    ${d.actualizado ? `<small class="tenue">Actualizado ${esc(hace(d.actualizado))}</small>` : ''}`
+  caja.querySelector('.tablero-nuevo')?.addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const f = ev.target
+    if (!f.texto.value.trim()) return
+    mandar({ accion: 'agregar', texto: f.texto.value, quien: f.quien.value })
+  })
+  caja.querySelectorAll('[data-estado]').forEach((s) =>
+    s.addEventListener('change', () => mandar({ accion: 'estado', id: s.closest('[data-id]').dataset.id, estado: s.value })),
+  )
+  caja.querySelectorAll('[data-borrar]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (confirm('¿Quitar este pendiente del tablero?')) mandar({ accion: 'borrar', id: b.closest('[data-id]').dataset.id })
+    }),
+  )
+}
+async function vtLeerPendientes(agente, pane) {
+  if (vt.tablero && Date.now() - vt.tablero.cuando < 3000) return
+  vt.tablero = { cuando: Date.now() }
+  const base = `/api/ventanas/${agente}/${encodeURIComponent(pane)}/pendientes`
+  const caja = $('#vt-pendientes')
+  try {
+    const d = await api('GET', base)
+    if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'pendientes') return
+    const admin = esAdminRol(yo?.usuario?.rol)
+    pintarTablero(caja, d, {
+      mandar: (c) => api('POST', base, c).then(() => ((vt.tablero = null), (caja.dataset.clave = ''))).catch((e) => alert(e.message)),
+      puede: (p, accion) => accion !== 'borrar' || admin,
+    })
+  } catch (e) {
+    caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
+    caja.dataset.clave = ''
+  }
+}
+// Panel (diálogo) del Chat: la página o los pendientes de un asistente, o «Mis pendientes».
+let panelCiclo = 0
+function abrirPanel(titulo, { marco = false } = {}) {
+  $('#pagina-dialogo-titulo').textContent = titulo
+  $('#pagina-dialogo-info').textContent = ''
+  $('#pagina-dialogo-marco').src = 'about:blank'
+  $('#pagina-dialogo-marco').hidden = !marco
+  const cuerpo = $('#pagina-dialogo-cuerpo')
+  cuerpo.hidden = marco
+  cuerpo.innerHTML = '<p class="tenue">Cargando…</p>'
+  cuerpo.dataset.clave = ''
+  $('#pagina-dialogo').classList.toggle('ajustado', !marco)
+  if (!$('#pagina-dialogo').open) $('#pagina-dialogo').showModal()
+  return ++panelCiclo
+}
+// Mientras el panel siga abierto con lo mismo, vuelve a leer cada 3 s (los pendientes cambian en vivo).
+async function repetirPanel(ciclo, leer) {
+  while (ciclo === panelCiclo && $('#pagina-dialogo').open) {
+    await leer()
+    await new Promise((ok) => setTimeout(ok, 3000))
+  }
+}
+function verPendientesAsistente(a) {
+  const ciclo = abrirPanel(`Pendientes de «${a.nombre}»`)
+  const base = `/api/asistentes/${a.id}/pendientes`
+  const admin = esAdminRol(yo?.usuario?.rol)
+  repetirPanel(ciclo, async () => {
+    try {
+      const d = await api('GET', base)
+      if (ciclo !== panelCiclo) return
+      $('#pagina-dialogo-info').textContent = d.conectado ? 'En vivo. Puedes marcar los tuyos.' : 'Su servidor no está conectado: se ve lo último que se supo.'
+      pintarTablero($('#pagina-dialogo-cuerpo'), d, {
+        agregar: d.conectado,
+        mandar: (c) => api('POST', base, c).then(() => ($('#pagina-dialogo-cuerpo').dataset.clave = '')).catch((e) => alert(e.message)),
+        puede: (p, accion) => d.conectado && (admin || (accion === 'estado' && esMio(p.quien))),
+      })
+    } catch (e) {
+      $('#pagina-dialogo-info').textContent = e.message
+    }
+  })
+}
+async function actualizarMisPendientes() {
+  try {
+    const mios = await api('GET', '/api/pendientes/mios')
+    $('#mis-pendientes').hidden = !mios.length
+    $('#mis-pendientes .contador').textContent = mios.length || ''
+    return mios
+  } catch {
+    return null
+  }
+}
+function verMisPendientes() {
+  const ciclo = abrirPanel('Mis pendientes')
+  $('#pagina-dialogo-info').textContent = 'Lo que te toca en todas las ventanas.'
+  repetirPanel(ciclo, async () => {
+    const mios = await actualizarMisPendientes()
+    if (!mios || ciclo !== panelCiclo) return
+    const caja = $('#pagina-dialogo-cuerpo')
+    const clave = JSON.stringify(mios)
+    if (caja.dataset.clave === clave || (caja.contains(document.activeElement) && document.activeElement.matches('select'))) return
+    caja.dataset.clave = clave
+    caja.innerHTML = mios.length
+      ? `<ul>${mios.map((p, i) => `<li class="pend ${p.estado}" data-i="${i}"><span class="pend-texto">${esc(p.texto)}</span>
+          <small class="tenue lugar">${esc(p.asistente?.nombre || p.sesion)}${p.actualizado ? ` · ${esc(hace(p.actualizado))}` : ''}</small>
+          <select data-estado>${Object.entries(ESTADOS_PEND).map(([k, t]) => `<option value="${k}" ${k === p.estado ? 'selected' : ''}>${t}</option>`).join('')}</select></li>`).join('')}</ul>`
+      : '<p class="tenue">No tienes pendientes abiertos.</p>'
+    caja.querySelectorAll('[data-estado]').forEach((s) =>
+      s.addEventListener('change', () => {
+        const p = mios[Number(s.closest('[data-i]').dataset.i)]
+        api('POST', '/api/pendientes/mios', { agente: p.agente, carpeta: p.carpeta, id: p.id, estado: s.value })
+          .then(() => (caja.dataset.clave = ''))
+          .catch((e) => alert(e.message))
+      }),
+    )
+  })
+}
+$('#mis-pendientes').addEventListener('click', verMisPendientes)
+setInterval(() => yo && actualizarMisPendientes(), 60000)
+
 // La página de un asistente, desde el Chat (para quien puede usar el asistente).
 async function verPaginaAsistente(a) {
-  const dlg = $('#pagina-dialogo')
-  $('#pagina-dialogo-titulo').textContent = `🌐 Página de «${a.nombre}»`
+  abrirPanel(`Página de «${a.nombre}»`, { marco: true })
   $('#pagina-dialogo-info').textContent = 'Cargando…'
   const marco = $('#pagina-dialogo-marco')
-  marco.src = 'about:blank'
-  dlg.showModal()
   try {
     const d = await api('GET', `/api/asistentes/${a.id}/pagina`)
     $('#pagina-dialogo-info').innerHTML = `${d.tiene ? `Actualizada ${esc(hace(d.actualizado))}. Consultarla no gasta.` : d.error ? esc(d.error) : 'Todavía no tiene página.'}
-      ${d.url ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">↗ Abrir su página web</a>` : ''}`
+      ${d.url ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Abrir su página web</a>` : ''}`
     marco.hidden = !(d.tiene || d.error)
     if (d.tiene || d.error) marco.src = `/api/asistentes/${a.id}/pagina/ver?v=${encodeURIComponent(d.actualizado || '')}`
   } catch (e) {
@@ -412,7 +582,10 @@ async function verPaginaAsistente(a) {
   }
 }
 $('#pagina-dialogo-cerrar').addEventListener('click', () => $('#pagina-dialogo').close())
-$('#pagina-dialogo').addEventListener('close', () => ($('#pagina-dialogo-marco').src = 'about:blank'))
+$('#pagina-dialogo').addEventListener('close', () => {
+  $('#pagina-dialogo-marco').src = 'about:blank'
+  panelCiclo++
+})
 
 // ---------- la ventana como chat (la conversación de Claude Code) ----------
 async function vtLeerChat(agente, pane) {
@@ -449,7 +622,7 @@ function vtPintarChat() {
   const caja = $('#vt-chat')
   const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 60
   if (vt.sinChat) {
-    caja.innerHTML = '<p class="tenue">Esta ventana no tiene una conversación de Claude Code (o todavía no empieza). Lo que escribas aquí le llega igual; para ver la terminal tal cual, usa «🖥 Pantalla».</p>'
+    caja.innerHTML = '<p class="tenue">Esta ventana no tiene una conversación de Claude Code (o todavía no empieza). Lo que escribas aquí le llega igual; para ver la terminal tal cual, usa «Pantalla».</p>'
     return
   }
   // Pasos de herramientas seguidos se juntan en una línea que se abre.
@@ -466,8 +639,8 @@ function vtPintarChat() {
       .map((g) => {
         if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora))
         if (g.quien === 'claude') return `<div class="msj assistant"><small class="vt-autor">Claude · ${esc(vtHora(g.hora))}</small>${md(g.texto)}</div>`
-        if (g.pasos.length === 1) return `<div class="vt-herr">🔧 ${esc(g.pasos[0].texto)}</div>`
-        return `<details class="vt-herr"><summary>🔧 ${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
+        if (g.pasos.length === 1) return `<div class="vt-herr">${esc(g.pasos[0].texto)}</div>`
+        return `<details class="vt-herr"><summary>${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
       })
       .join('') +
     vt.pendientes.map((p) => persona(`${yo?.usuario?.nombre || 'Tú'} · enviando…`, p.texto, '', ' pendiente')).join('')
@@ -484,7 +657,7 @@ function vtPintarAviso({ trabajando, pregunta }) {
     caja.innerHTML = `<strong>Claude pregunta:</strong><pre>${esc(pregunta.texto)}</pre><div class="fila">${pregunta.opciones
       .map((o) => `<button type="button" data-vt-opcion="${o.n}" class="${o.elegida ? 'primario' : ''}">${o.n}. ${esc(o.texto)}</button>`)
       .join('')}<button type="button" data-vt-esc>Cancelar (Esc)</button></div>`
-  } else if (trabajando) caja.innerHTML = '<div class="fila"><span>⏳ Claude está trabajando…</span><button type="button" data-vt-esc>Detenerlo (Esc)</button></div>'
+  } else if (trabajando) caja.innerHTML = '<div class="fila"><span>Claude está trabajando…</span><button type="button" data-vt-esc>Detenerlo (Esc)</button></div>'
   caja.hidden = !pregunta && !trabajando
   if (abajo) chat.scrollTop = chat.scrollHeight
   $$('[data-vt-opcion]', caja).forEach((b) =>
@@ -506,7 +679,9 @@ function vtModo(modo) {
   $('#vt-chat').hidden = modo !== 'chat'
   $('#vt-memoria').hidden = modo !== 'memoria'
   $('#vt-pagina').hidden = modo !== 'pagina'
-  vt.memoria = vt.pagina = null
+  $('#vt-pendientes').hidden = modo !== 'pendientes'
+  $('#vt-pendientes').dataset.clave = ''
+  vt.memoria = vt.pagina = vt.tablero = null
   if (modo !== 'pagina') $('#vt-pagina-marco').src = 'about:blank'
   $('#vt-marco').hidden = $('#vt-teclas').hidden = modo !== 'pantalla'
   if (modo !== 'chat') $('#vt-aviso').hidden = true
@@ -591,7 +766,7 @@ function pintarAsistentesLateral() {
   for (const a of lista) {
     const b = document.createElement('button')
     b.type = 'button'
-    b.textContent = `🤖 ${a.nombre}`
+    b.textContent = a.nombre
     b.title = a.descripcion || `Preguntarle a «${a.nombre}» sin escribir en su ventana`
     b.classList.toggle('activo', convAsistente?.id === a.id)
     b.addEventListener('click', () => nuevaConAsistente(a))
@@ -615,13 +790,15 @@ function ponerModoAsistente(a) {
   if (a) {
     if (aFondo) ponerAFondo(false)
     const conPagina = asistentePorId(a.id)?.pagina ?? a.pagina
-    banda.innerHTML = `<strong>🤖 Hablando con «${esc(a.nombre)}»</strong>${a.descripcion ? ` · ${esc(a.descripcion)}` : ''}
-      ${conPagina ? '<button type="button" class="enlace" id="ver-pagina-asistente" title="Consulta su página sin preguntarle (no gasta)">🌐 Ver su página</button>' : ''}
+    banda.innerHTML = `<strong>Hablando con «${esc(a.nombre)}»</strong>${a.descripcion ? ` · ${esc(a.descripcion)}` : ''}
+      ${conPagina ? '<button type="button" class="enlace" id="ver-pagina-asistente" title="Consulta su página sin preguntarle (no gasta)">Ver su página</button>' : ''}
+      <button type="button" class="enlace" id="ver-pendientes-asistente" title="Quién trabaja ahí y qué tiene pendiente, en vivo">Pendientes</button>
       <small class="tenue">LabCel contesta con lo que el asistente lleva en su conversación de trabajo. No se escribe nada en su ventana.${conPagina ? ' Muchas cosas ya están en su página: revísala primero.' : ''}</small>`
     $('#ver-pagina-asistente')?.addEventListener('click', () => verPaginaAsistente(a))
+    $('#ver-pendientes-asistente').addEventListener('click', () => verPendientesAsistente(a))
     $('#entrada').placeholder = `Pregúntale a «${a.nombre}»… (Enter envía)`
   } else ponerAFondo(aFondo)
-  $$('#asistentes-lateral button').forEach((b) => b.classList.toggle('activo', !!a && b.textContent === `🤖 ${a.nombre}`))
+  $$('#asistentes-lateral button').forEach((b) => b.classList.toggle('activo', !!a && b.textContent === a.nombre))
 }
 // Bajo la respuesta de un asistente: de dónde salió, «Preguntar a fondo» y «Pasárselo al asistente».
 const FUENTES_ASISTENTE = { conversacion: 'De su conversación reciente', fondo: 'A fondo: copia de solo lectura de su sesión', sin_respuesta: '' }
@@ -629,7 +806,7 @@ function accionesAsistente(msj, info) {
   if (FUENTES_ASISTENTE[info.fuente]) {
     const s = document.createElement('small')
     s.className = 'asis-fuente'
-    s.textContent = `🤖 ${info.nombre} · ${FUENTES_ASISTENTE[info.fuente]}`
+    s.textContent = `${info.nombre} · ${FUENTES_ASISTENTE[info.fuente]}`
     msj.append(s)
   }
   const caja = document.createElement('div')
@@ -638,7 +815,7 @@ function accionesAsistente(msj, info) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'enlace'
-    b.textContent = '🔎 Preguntar a fondo'
+    b.textContent = 'Preguntar a fondo'
     b.title = 'Le pregunta a una copia de solo lectura de su sesión de Claude Code (tarda 1 a 3 minutos)'
     b.addEventListener('click', async () => {
       caja.remove()
@@ -650,7 +827,7 @@ function accionesAsistente(msj, info) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'enlace'
-    b.textContent = '📨 Pasárselo al asistente'
+    b.textContent = 'Pasárselo al asistente'
     b.title = 'Escribe la tarea en su ventana (con tu nombre) para que la haga'
     b.addEventListener('click', async () => {
       const texto = prompt(`Tarea para «${info.nombre}». Se escribe en su ventana con tu nombre:`, info.pregunta)
@@ -658,7 +835,7 @@ function accionesAsistente(msj, info) {
       try {
         await api('POST', `/api/asistentes/${info.id}/tarea`, { texto })
         b.disabled = true
-        b.textContent = '📨 Enviado a su ventana'
+        b.textContent = 'Enviado a su ventana'
       } catch (e) {
         alert(e.message)
       }
@@ -677,7 +854,7 @@ async function cargarConversaciones() {
   for (const c of lista) {
     const li = document.createElement('li')
     li.className = c.id === convActual ? 'activa' : ''
-    li.innerHTML = `<span>${c.asistente_id ? '🤖 ' : ''}${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
+    li.innerHTML = `<span>${c.asistente_id ? '<small class="etiqueta">Asistente</small> ' : ''}${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
     li.addEventListener('click', (e) => {
       if (e.target.classList.contains('x')) return borrarConv(c.id)
       abrirConv(c.id)
@@ -725,7 +902,8 @@ function agregarMensaje(rol, texto) {
     b.type = 'button'
     b.className = 'enlace leer'
     b.title = 'Leer en voz alta'
-    b.textContent = '🔊'
+    b.innerHTML = icono('volumen')
+    b.setAttribute('aria-label', 'Leer en voz alta')
     b.addEventListener('click', () => vozAlta.hablar(texto))
     d.append(b)
   }
@@ -735,11 +913,12 @@ function agregarMensaje(rol, texto) {
     b.type = 'button'
     b.className = 'enlace leer'
     b.title = 'Guardar como respuesta oficial: la próxima vez que pregunten lo mismo se contesta sin IA'
-    b.textContent = '📌'
+    b.innerHTML = icono('marcador')
+    b.setAttribute('aria-label', 'Guardar como respuesta oficial')
     b.addEventListener('click', () => {
       let previo = d.previousElementSibling
       while (previo && !previo.matches('.msj.user')) previo = previo.previousElementSibling
-      const pregunta = (previo?.textContent || '').split('📎')[0].trim().slice(0, 300)
+      const pregunta = (previo?.textContent || '').split(/📎|Adjuntos: /)[0].trim().slice(0, 300)
       guardarComoRespuesta(pregunta, texto)
     })
     d.append(b)
@@ -767,9 +946,9 @@ function pintarAdjuntos() {
   caja.hidden = !adjuntos.length
   caja.innerHTML = adjuntos
     .map((a) => {
-      const icono = { subiendo: '⏳', listo: '📎', error: '⚠' }[a.estado]
+      const aviso = a.estado === 'error' ? 'Error: ' : ''
       const detalle = a.estado === 'subiendo' ? 'leyendo…' : a.estado === 'error' ? a.error : `${a.caracteres.toLocaleString()} caracteres`
-      return `<span class="chip ${a.estado}" title="${esc(a.muestra || a.error || '')}">${icono} ${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
+      return `<span class="chip ${a.estado}" title="${esc(a.muestra || a.error || '')}">${aviso}${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
     })
     .join('')
   $$('[data-quitar]', caja).forEach((b) =>
@@ -891,7 +1070,7 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
     convActual = (await api('POST', '/api/conversaciones', {})).id
     ponerModoAsistente(null)
   }
-  agregarMensaje('user', `${texto}${listos.length ? `\n\n📎 ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
+  agregarMensaje('user', `${texto}${listos.length ? `\n\nAdjuntos: ${listos.map((a) => a.nombre).join(', ')}` : ''}`.trim())
   let respuesta = ''
   ocupado = true
   $('#enviar').disabled = true
@@ -986,7 +1165,7 @@ function botonOtraVez(msj, texto) {
   const b = document.createElement('button')
   b.type = 'button'
   b.className = 'enlace otra-vez'
-  b.textContent = '🤖 No es lo que buscaba: preguntar a la IA'
+  b.textContent = 'No es lo que buscaba: preguntar a la IA'
   b.addEventListener('click', async () => {
     b.remove()
     await preguntarYLeer(texto, [], { sinGuardadas: true })
@@ -1037,7 +1216,7 @@ function pedirSi(ev) {
     b.addEventListener('click', async () => {
       const si = b.dataset.si === '1'
       await api('POST', `/api/aprobaciones/${ev.id}`, { si }).catch((e) => alert(e.message))
-      d.innerHTML = `<span>${si ? '✔ Permitido' : '✕ No permitido'}: ${esc(ev.descripcion)}</span>`
+      d.innerHTML = `<span>${si ? 'Permitido' : 'No permitido'}: ${esc(ev.descripcion)}</span>`
     }),
   )
   $('#mensajes').append(d)
@@ -1084,12 +1263,12 @@ $('#dictar').addEventListener('click', async () => {
     const quitar = mic.alNivel((n) => b.style.setProperty('--nivel', String(Math.min(1, n * 10))))
     const reloj = setInterval(() => {
       const s = Math.floor((Date.now() - inicio) / 1000)
-      b.textContent = `⏹ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+      b.innerHTML = `${icono('detener')} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       if (s >= 300) b.click() // máximo 5 minutos
     }, 250)
     dictando = { quitar, reloj }
     b.classList.add('grabando')
-    b.textContent = '⏹ 0:00'
+    b.innerHTML = `${icono('detener')} 0:00`
     b.title = 'Terminar: lo que dijiste se escribe en la caja'
     return
   }
@@ -1100,7 +1279,7 @@ $('#dictar').addEventListener('click', async () => {
   const wav = mic.detener()
   soltarMicrofono()
   b.classList.remove('grabando')
-  b.textContent = '⏳'
+  b.textContent = '…'
   b.disabled = true
   try {
     if (!wav || segundos < 0.5) throw new Error('No se oyó nada. Dale clic al micrófono, habla y vuelve a darle clic.')
@@ -1112,7 +1291,7 @@ $('#dictar').addEventListener('click', async () => {
     alert(e.message)
   } finally {
     b.disabled = false
-    b.textContent = '🎤'
+    b.innerHTML = icono('mic')
     b.title = 'Dictar: clic, habla y clic otra vez; se escribe aquí y lo puedes corregir antes de enviar'
   }
 })
@@ -1122,7 +1301,7 @@ const leerSiempre = () => localStorage.getItem('leerVoz') === '1'
 function pintarLeer() {
   const b = $('#leer-voz')
   b.hidden = !vozAlta.disponible
-  b.textContent = leerSiempre() ? '🔊' : '🔇'
+  b.innerHTML = icono(leerSiempre() ? 'volumen' : 'volumen-no')
   b.setAttribute('aria-pressed', String(leerSiempre()))
   b.title = leerSiempre() ? 'Leyendo las respuestas en voz alta (clic para apagar)' : 'Leer las respuestas en voz alta'
 }
@@ -1298,7 +1477,7 @@ async function navCuadro() {
 function navPintarEstado(e) {
   const entrada = $('#nav-url')
   if (document.activeElement !== entrada) entrada.value = e.url === 'about:blank' ? '' : e.url
-  $('#nav-candado').textContent = e.url.startsWith('https:') ? '🔒' : ''
+  $('#nav-candado').innerHTML = e.url.startsWith('https:') ? icono('candado') : ''
   const antes = nav.ventana
   nav.ventana = e.ventana
   $('#nav-ventana').hidden = !e.local
@@ -1577,7 +1756,7 @@ async function adminUsuarios(c) {
           <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
           <td>${u.gasto_hoy}</td>
           <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
-              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC ${u.pc_conectada ? '✔' : ''}</label><br>
+              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC${u.pc_conectada ? ' (conectada)' : ''}</label><br>
               <label><input type="checkbox" data-autorizar ${u.puede_autorizar ? 'checked' : ''}> puede autorizar</label></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todos</span>' : paquetes.map((p) => `<span class="chip ${u.paquetes.includes(p.id) ? 'si' : ''}" data-paq="${p.id}">${esc(p.nombre)}</span>`).join('')}</div></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todas</span>' : [`<span class="chip ${u.skills.includes('*') ? 'si' : ''}" data-skill="*">todas</span>`, ...skills.map((s) => `<span class="chip ${u.skills.includes(s.nombre) ? 'si' : ''}" data-skill="${esc(s.nombre)}">${esc(s.nombre)}</span>`)].join('')}</div></td>
@@ -1727,7 +1906,7 @@ async function adminConocimiento(c) {
       celda.innerHTML = `<div style="max-height:320px;overflow:auto">${docs
         .map(
           (d) => `<div class="fila" style="justify-content:space-between;border-bottom:1px solid var(--borde,#333);padding:4px 0">
-            <span>${d.origen.startsWith('claude-code/') ? '💻 ' : ''}${esc(d.titulo)} <small class="tenue">${esc(cuando(d.importado))}</small></span>
+            <span>${d.origen.startsWith('claude-code/') ? '<small class="etiqueta">Claude Code</small> ' : ''}${esc(d.titulo)} <small class="tenue">${esc(cuando(d.importado))}</small></span>
             <span><button class="enlace" data-leer-doc="${d.id}">leer</button> <button class="enlace" data-borrar-doc="${d.id}">quitar</button></span></div>`,
         )
         .join('')}</div><div data-lectura></div>`
@@ -1838,7 +2017,7 @@ async function adminConocimiento(c) {
             .join('')}</tbody></table>`
         : '<p class="tenue">Todavía no hay conexiones.</p>') +
       (aqui?.instalado
-        ? `<p class="tenue">✔ Claude Code de <strong>esta computadora</strong> ya sube sus sesiones.${aqui.ultima ? ` Última vez: ${esc(aqui.ultima)}` : ''} <button class="enlace" id="quitar-aqui">Quitar de esta computadora</button></p>`
+        ? `<p class="tenue">Claude Code de <strong>esta computadora</strong> ya sube sus sesiones.${aqui.ultima ? ` Última vez: ${esc(aqui.ultima)}` : ''} <button class="enlace" id="quitar-aqui">Quitar de esta computadora</button></p>`
         : '')
     $$('[data-quitar-con]', caja).forEach((b) =>
       b.addEventListener('click', async () => {
@@ -1888,7 +2067,7 @@ async function adminConocimiento(c) {
     $('#instalar-aqui', caja)?.addEventListener('click', async (ev) => {
       try {
         await escritorio.instalarClaudeCode(r.token)
-        ev.target.replaceWith(Object.assign(document.createElement('strong'), { textContent: '✔ Instalado. Desde la próxima respuesta de Claude Code se sube solo.' }))
+        ev.target.replaceWith(Object.assign(document.createElement('strong'), { textContent: 'Instalado. Desde la próxima respuesta de Claude Code se sube solo.' }))
       } catch (er) {
         alert(er.message)
       }
@@ -1903,15 +2082,15 @@ async function adminConocimiento(c) {
     if (!archivos.length) return
     if (!destino()) return alert('Primero crea un paquete.')
     const caja = $('#estado-archivos', c)
-    caja.innerHTML = archivos.map((a, i) => `<div data-arch="${i}">⏳ ${esc(a.name)}</div>`).join('')
+    caja.innerHTML = archivos.map((a, i) => `<div data-arch="${i}">En espera: ${esc(a.name)}</div>`).join('')
     let bien = 0
     for (const [i, archivo] of archivos.entries()) {
       const fila = $(`[data-arch="${i}"]`, caja)
-      fila.textContent = `📖 Leyendo ${archivo.name}…`
+      fila.textContent = `Leyendo ${archivo.name}…`
       try {
         if (archivo.size > MAX_MB_ARCHIVO * 1024 * 1024) throw new Error(`pesa más de ${MAX_MB_ARCHIVO} MB`)
         const r = await api('POST', `/api/admin/paquetes/${destino()}/archivo`, { nombre: archivo.name, datos: await aBase64(archivo) })
-        fila.textContent = `✔ ${archivo.name} · ${r.tipo} · ${r.caracteres.toLocaleString()} caracteres, ${r.trozos} ${r.trozos === 1 ? 'trozo' : 'trozos'}`
+        fila.textContent = `Listo: ${archivo.name} · ${r.tipo} · ${r.caracteres.toLocaleString()} caracteres, ${r.trozos} ${r.trozos === 1 ? 'trozo' : 'trozos'}`
         bien++
       } catch (err) {
         fila.innerHTML = `<span class="error">✕ ${esc(archivo.name)}: ${esc(err.message)}</span>`
@@ -2006,7 +2185,7 @@ async function abrirDev() {
         <p class="tenue">Aquí van TUS llaves y modelos. Se guardan cifradas en este servidor y nunca se muestran completas. El equipo solo usa la app.</p>
         ${a.respaldo ? `<p class="aviso">Ahora mismo decide DeepSeek en lugar de Claude: ${esc(a.respaldo)}.</p>` : ''}
         <label class="fila"><input type="checkbox" id="d-prueba" ${a.modo_prueba ? 'checked' : ''}> <strong>Modo prueba</strong> — respuestas de ejemplo, no gasta nada (para probar pantallas, permisos e importaciones)</label>
-        <label class="fila"><input type="checkbox" id="d-ahorro" ${a.ahorro !== false ? 'checked' : ''}> <strong>Modo ahorro</strong> — respuestas cortas, una sola llamada para lo simple, saludos sin IA, menos historial y Claude solo cuando alguien pulsa 🧠 «A fondo». Gasta ≈ 40–60% menos.</label>
+        <label class="fila"><input type="checkbox" id="d-ahorro" ${a.ahorro !== false ? 'checked' : ''}> <strong>Modo ahorro</strong> — respuestas cortas, una sola llamada para lo simple, saludos sin IA, menos historial y Claude solo cuando alguien pulsa «A fondo». Gasta ≈ 40–60% menos.</label>
         <label class="fila"><input type="checkbox" id="d-guardadas" ${a.respuestas_guardadas ? 'checked' : ''}> <strong>Respuestas guardadas</strong> — respuestas oficiales que escribe un administrador (Administración → Respuestas guardadas) y se contestan sin IA. Solo para lo que casi no cambia (garantías, políticas); lo que cambia seguido, como horarios o precios, mejor que lo conteste la IA.</label>
         <label class="fila"><input type="checkbox" id="d-solo-consulta" ${a.solo_consulta !== false ? 'checked' : ''}> <strong>Solo consulta</strong> — bloquea cambios de archivos, comandos e instalaciones aunque alguien pueda autorizar.</label>
         <label class="campo">Carpeta compartida de tickets (solo lectura) <input id="d-carpeta-tickets" value="${esc(a.carpeta_tickets || '')}" placeholder="~/tickets-equipo (ruta completa en el servidor)"></label>
@@ -2110,7 +2289,7 @@ async function abrirDev() {
     const probar = (papel) => async () => {
       $('#d-res', c).textContent = 'Probando…'
       const r = await api('POST', '/api/dev/probar', { papel }).catch((e) => ({ ok: false, error: e.message }))
-      $('#d-res', c).textContent = r.ok ? `✔ ${r.modelo} respondió en ${r.ms} ms` : `✕ ${r.error}`
+      $('#d-res', c).textContent = r.ok ? `${r.modelo} respondió en ${r.ms} ms` : `Error: ${r.error}`
     }
     $('#d-probar-obrero', c).addEventListener('click', probar('obrero'))
     $('#d-probar-cabeza', c).addEventListener('click', probar('cabeza'))
@@ -2122,7 +2301,7 @@ async function abrirDev() {
 }
 
 // ---------- respuestas guardadas ----------
-// Borrador que llega del chat con «📌 Guardar como respuesta».
+// Borrador que llega del chat con «Guardar como respuesta».
 let borradorRespuesta = null
 function guardarComoRespuesta(pregunta, respuesta) {
   borradorRespuesta = { pregunta, respuesta }
@@ -2136,7 +2315,7 @@ async function adminRespuestas(c) {
     `<option value="">Todos</option>${puestos.map((p) => `<option value="${p.id}" ${Number(sel) === p.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}`
   c.innerHTML = `
     <div class="tarjeta"><h3>Respuestas guardadas</h3>
-      <p class="tenue">La respuesta oficial a lo que siempre preguntan (precios, horarios, garantías, políticas). Si alguien pregunta lo mismo, se contesta <strong>sin IA</strong>: gratis, al instante y siempre igual. Si se parece pero no tanto, la IA la usa como respuesta oficial. En el chat, junto a cada respuesta, el botón 📌 la guarda aquí.</p>
+      <p class="tenue">La respuesta oficial a lo que siempre preguntan (precios, horarios, garantías, políticas). Si alguien pregunta lo mismo, se contesta <strong>sin IA</strong>: gratis, al instante y siempre igual. Si se parece pero no tanto, la IA la usa como respuesta oficial. En el chat, junto a cada respuesta, el botón «Guardar como respuesta» la guarda aquí.</p>
       <div class="fila"><input id="r-probar" placeholder="Prueba una pregunta como la escribiría alguien del equipo…" style="flex:1"><button id="r-probar-btn">Probar</button></div>
       <div id="r-probar-res" class="tenue"></div>
     </div>
@@ -2221,10 +2400,10 @@ async function adminRespuestas(c) {
     if (!texto) return
     const r = await api('POST', '/api/admin/respuestas/probar', { texto })
     $('#r-probar-res', c).innerHTML = r.directa
-      ? `✅ Contesta sin IA con: <strong>${esc(r.directa.pregunta)}</strong> (parecido ${Math.round(r.directa.puntaje * 100)}%)`
+      ? `Contesta sin IA con: <strong>${esc(r.directa.pregunta)}</strong> (parecido ${Math.round(r.directa.puntaje * 100)}%)`
       : r.parecidas.length
-        ? `🤖 Contesta la IA, usando como respuesta oficial: ${r.parecidas.map((p) => `<strong>${esc(p.pregunta)}</strong> (${Math.round(p.puntaje * 100)}%)`).join(', ')}. Para que conteste sin IA, agrega esa forma de preguntarlo a «Otras formas».`
-        : '🤖 Ninguna se parece: contesta la IA.'
+        ? `Contesta la IA, usando como respuesta oficial: ${r.parecidas.map((p) => `<strong>${esc(p.pregunta)}</strong> (${Math.round(p.puntaje * 100)}%)`).join(', ')}. Para que conteste sin IA, agrega esa forma de preguntarlo a «Otras formas».`
+        : 'Ninguna se parece: contesta la IA.'
   }
   $('#r-probar-btn', c).addEventListener('click', probar)
   $('#r-probar', c).addEventListener('keydown', (e) => e.key === 'Enter' && probar())
@@ -2251,7 +2430,7 @@ async function adminAsistentes(c, editar = null) {
       <p class="tenue">Ventanas de Claude Code del servidor a las que el equipo le puede PREGUNTAR desde el Chat («¿qué pendientes hay?») sin escribir en su terminal. LabCel contesta con lo reciente de su conversación (barato); «a fondo» le pregunta a una copia de solo lectura de su sesión (usa el plan de Claude de esa cuenta).</p>
       <ul class="asis-lista">${
         d.asistentes.length
-          ? d.asistentes.map((x) => `<li><span><strong>🤖 ${esc(x.nombre)}</strong> <span class="tenue">${esc(x.agente)} › ${esc(x.sesion)} · ${x.todos ? 'todo el equipo' : `${x.puestos.length} puesto(s)`}${x.fondo ? ' · a fondo' : ''}${x.tareas ? ' · recibe tareas' : ''}</span></span>
+          ? d.asistentes.map((x) => `<li><span><strong>${esc(x.nombre)}</strong> <span class="tenue">${esc(x.agente)} › ${esc(x.sesion)} · ${x.todos ? 'todo el equipo' : `${x.puestos.length} puesto(s)`}${x.fondo ? ' · a fondo' : ''}${x.tareas ? ' · recibe tareas' : ''}</span></span>
               <span><button data-editar="${x.id}">Editar</button> <button data-borrar="${x.id}">Quitar</button></span></li>`).join('')
           : '<li class="tenue">Todavía no hay asistentes.</li>'
       }</ul>
@@ -2479,7 +2658,7 @@ async function estadoWa() {
   try {
     const { estado } = await api('GET', `/api/whatsapp/${waId()}/estado`)
     if (estado === 'vinculado') {
-      waEstado('Vinculado ✔')
+      waEstado('Vinculado')
       $('#wa-trabajo').hidden = false
       return cargarChatsWa()
     }
@@ -2588,7 +2767,7 @@ $('#wa-enviar').addEventListener('click', (e) => {
   if (!confirm(`¿Enviar a «${waChat}» desde el WhatsApp de «${puesto}»?\n\n${texto}`)) return
   ocupadoWa(e.target, 'Enviando…', async () => {
     await api('POST', `/api/whatsapp/${waId()}/enviar`, { chat: waChat, texto })
-    $('#wa-res').textContent = 'Enviado ✔'
+    $('#wa-res').textContent = 'Enviado'
     $('#wa-borrador').value = ''
   })
 })

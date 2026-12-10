@@ -173,6 +173,24 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const a = asistentePara(db, u, p.id)
     mandarPagina(res, ventanas.paginaAsistente(a.agente, a.sesion))
   })
+  // Pendientes del asistente: los ve quien lo usa; marca los suyos y agrega nuevos.
+  ruta('GET', '/api/asistentes/:id/pendientes', async (req, res, { u, p }) => {
+    const a = asistentePara(db, u, p.id)
+    json(res, 200, { ...ventanas.tableroAsistente(a.agente, a.sesion), nombre: a.nombre })
+  })
+  ruta('POST', '/api/asistentes/:id/pendientes', async (req, res, { u, p, cuerpo }) => {
+    const a = asistentePara(db, u, p.id)
+    json(res, 200, ventanas.cambiarTableroAsistente(u, a.agente, a.sesion, cuerpo))
+  })
+  // «Mis pendientes»: lo que le toca a la persona en todas las ventanas (con el asistente por donde preguntar).
+  ruta('GET', '/api/pendientes/mios', async (req, res, { u }) => {
+    const asis = asistentesDe(db, u)
+    json(res, 200, ventanas.misPendientes(u).map((p) => {
+      const a = asis.find((x) => x.agente === p.agente && x.sesion === p.sesion)
+      return { ...p, asistente: a ? { id: a.id, nombre: a.nombre } : null }
+    }))
+  })
+  ruta('POST', '/api/pendientes/mios', async (req, res, { u, cuerpo }) => json(res, 200, ventanas.cambiarMio(u, cuerpo)))
   ruta('DELETE', '/api/conversaciones/:id', async (req, res, { u, p }) => {
     db.prepare('DELETE FROM conversaciones WHERE id = ? AND usuario_id = ?').run(p.id, u.id)
     json(res, 200, { ok: true })
@@ -472,6 +490,15 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (cuerpo.pedir === true) return json(res, 200, ventanas.pedirPagina(u, p.agente, p.pane))
     json(res, 200, ventanas.ponerEnlace(u, p.agente, p.pane, cuerpo.url))
   }, { admin: true })
+  // Pendientes del equipo de la ventana (1.21): verlos y cambiarlos, quien ve la ventana (borrar: admin/dev).
+  ruta('GET', '/api/ventanas/:agente/:pane/pendientes', async (req, res, { u, p }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.tablero(p.agente, p.pane))
+  })
+  ruta('POST', '/api/ventanas/:agente/:pane/pendientes', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.cambiarTablero(u, p.agente, p.pane, cuerpo))
+  })
   // Abrir una ventana nueva corre Claude Code en esa cuenta: solo admin/dev.
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 

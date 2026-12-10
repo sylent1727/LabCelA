@@ -156,11 +156,87 @@ const BLOQUE = [
   '',
   '## Página de esta ventana (LabCel)',
   'El equipo consulta .labcel/pagina/index.html en LabCel para no tener que preguntarte todo (no gasta tokens). Un solo archivo HTML, sin recursos externos, en español y que se lea bien en celular. Cuando cambie algo que el equipo pregunta seguido (avance, pendientes por persona, datos clave), actualízala. Nunca pongas llaves, contraseñas ni datos privados de clientes.',
+  '',
+  '## Pendientes del equipo (LabCel)',
+  'El tablero de esta ventana es .labcel/tablero.json y el equipo lo ve en vivo en LabCel: {"pendientes":[{"id":"…","texto":"…","quien":"…","estado":"pendiente|en_curso|hecho","actualizado":"fecha ISO","por":"…"}]}. «quien» = el usuario de LabCel de la persona (p. ej. brayan) o el ayudante (p. ej. codex). Cuando le pases trabajo a un ayudante o a una persona, agrégalo con un id nuevo; cuando empiece o termine, cambia su estado. El equipo también lo cambia desde LabCel: vuelve a leerlo justo antes de editarlo, no borres lo que no pusiste tú y deja el JSON válido.',
   FIN_BLOQUE,
   '',
 ].join('\n')
 const MARCA_LISTA = 'MEMORIA_LISTA'
-const PERMISOS_MEMORIA = ['Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)', 'Edit(./.labcel/pagina/**)', 'Write(./.labcel/pagina/**)', 'Read(./.labcel/pagina/**)']
+const PERMISOS_MEMORIA = ['Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)', 'Edit(./.labcel/pagina/**)', 'Write(./.labcel/pagina/**)', 'Read(./.labcel/pagina/**)', 'Edit(./.labcel/tablero.json)', 'Write(./.labcel/tablero.json)', 'Read(./.labcel/tablero.json)']
+// ---------- pendientes del equipo (1.21): .labcel/tablero.json ----------
+const ESTADOS = ['pendiente', 'en_curso', 'hecho']
+const MAX_TABLERO = 300
+const archivoTablero = (carpeta) => path.join(carpeta, '.labcel', 'tablero.json')
+const idDe = (p) => 'h' + require('crypto').createHash('sha1').update(`${p.texto}|${p.quien}`).digest('hex').slice(0, 8)
+// Deja cada pendiente con la misma forma (Claude a veces omite campos). El id que falte sale del texto.
+function normalizarTablero(datos) {
+  const lista = Array.isArray(datos) ? datos : Array.isArray(datos?.pendientes) ? datos.pendientes : null
+  if (!lista) throw new Error('el tablero debe tener una lista «pendientes»')
+  return lista
+    .filter((p) => p && typeof p === 'object' && String(p.texto || '').trim())
+    .slice(0, MAX_TABLERO)
+    .map((p) => {
+      const q = { texto: String(p.texto).trim().slice(0, 500), quien: String(p.quien || '').trim().slice(0, 60) }
+      return {
+        id: String(p.id || idDe(q)).slice(0, 40),
+        ...q,
+        estado: ESTADOS.includes(p.estado) ? p.estado : p.estado === 'en curso' ? 'en_curso' : 'pendiente',
+        actualizado: String(p.actualizado || '').slice(0, 40),
+        por: String(p.por || '').slice(0, 60),
+      }
+    })
+}
+// { lista, marca } o { error, marca }; null si la ventana no tiene tablero.
+function leerTablero(carpeta) {
+  const archivo = archivoTablero(carpeta)
+  let st
+  try {
+    st = fs.statSync(archivo)
+  } catch {
+    return null
+  }
+  const marca = `${st.mtimeMs}:${st.size}`
+  if (st.size > 1024 * 1024) return { error: 'El tablero pesa más de 1 MB', marca }
+  try {
+    return { lista: normalizarTablero(JSON.parse(fs.readFileSync(archivo, 'utf8'))), marca }
+  } catch (e) {
+    return { error: `El tablero no es un JSON válido (${e.message.slice(0, 120)})`, marca }
+  }
+}
+// Cambio pedido desde LabCel: { accion: 'agregar' | 'estado' | 'borrar', id, texto, quien, estado, por }.
+// Si el archivo está roto no se toca (lo arregla quien lo rompió).
+function aplicarCambio(lista, c, ahora = new Date().toISOString()) {
+  const nueva = lista.map((p) => ({ ...p }))
+  if (c.accion === 'agregar') {
+    if (!String(c.texto || '').trim()) throw new Error('falta el texto del pendiente')
+    if (nueva.some((p) => p.id === c.id)) return nueva
+    nueva.push({ id: String(c.id), texto: String(c.texto).trim().slice(0, 500), quien: String(c.quien || '').trim().slice(0, 60), estado: ESTADOS.includes(c.estado) ? c.estado : 'pendiente', actualizado: ahora, por: String(c.por || '').slice(0, 60) })
+  } else if (c.accion === 'estado') {
+    if (!ESTADOS.includes(c.estado)) throw new Error('estado no válido')
+    const p = nueva.find((x) => x.id === c.id)
+    if (!p) throw new Error('ese pendiente ya no está en el tablero')
+    Object.assign(p, { estado: c.estado, actualizado: ahora, por: String(c.por || '').slice(0, 60) })
+  } else if (c.accion === 'borrar') {
+    const i = nueva.findIndex((x) => x.id === c.id)
+    if (i < 0) throw new Error('ese pendiente ya no está en el tablero')
+    nueva.splice(i, 1)
+  } else throw new Error('cambio no válido')
+  if (nueva.length > MAX_TABLERO) throw new Error(`el tablero ya tiene ${MAX_TABLERO} pendientes`)
+  return nueva
+}
+function cambiarTablero(carpeta, c) {
+  const actual = leerTablero(carpeta)
+  if (actual?.error) throw new Error(actual.error)
+  const lista = aplicarCambio(actual?.lista || [], c)
+  fs.mkdirSync(path.dirname(archivoTablero(carpeta)), { recursive: true })
+  const tmp = archivoTablero(carpeta) + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify({ pendientes: lista }, null, 2) + '\n')
+  fs.renameSync(tmp, archivoTablero(carpeta))
+  return lista
+}
+const textoTablero = (lista) =>
+  lista.filter((p) => p.estado !== 'hecho').map((p) => `- [${p.estado === 'en_curso' ? 'en curso' : 'pendiente'}] ${p.quien || 'sin asignar'}: ${p.texto}`).join('\n')
 // ---------- página de la ventana (1.20) ----------
 const MAX_PAGINA = 1.5 * 1024 * 1024
 const PROMPT_PAGINA =
@@ -311,6 +387,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   const info = new Map() // pane → { cuando, tokens, memoria, carpeta }
   const notasEnviadas = new Map() // carpeta → texto de las notas ya mandado
   const paginasEnviadas = new Map() // carpeta → marca (fecha:tamaño) de la página ya mandada
+  const tablerosEnviados = new Map() // carpeta → marca (fecha:tamaño) del tablero ya mandado
   let revisoArchivos = 0
   let reglasRelevo = new Map() // pane → umbral (tokens)
   const pedidosRelevo = new Set() // panes con «relevar ahora»
@@ -390,6 +467,14 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     return { archivo: path.basename(ruta, '.jsonl'), reinicio, mensajes }
   }
 
+  // Notas de memoria + pendientes abiertos del tablero, como texto ('' si no hay nada).
+  function notasYTablero(carpeta) {
+    const notas = leerNotas(carpeta)
+    const tablero = leerTablero(carpeta)
+    const deTablero = tablero?.lista ? textoTablero(tablero.lista).slice(0, 10000) : ''
+    return [notas ? NOTAS.map((n) => notas[n].trim()).filter(Boolean).join('\n\n').slice(0, 20000) : '', deTablero && `PENDIENTES DEL EQUIPO (tablero en LabCel):\n${deTablero}`].filter(Boolean).join('\n\n')
+  }
+
   // La ventana (de esa sesión de tmux) cuya conversación de Claude Code existe.
   function ventanaConSesion(sesion) {
     for (const v of ventanas.filter((x) => x.sesion === sesion)) {
@@ -400,8 +485,17 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   }
 
   // Lo más reciente de la conversación de un asistente, como texto.
+  // Sin conversación todavía: igual sirven las notas y el tablero de su carpeta.
   function contexto(o) {
-    const { v, archivo } = ventanaConSesion(o.sesion)
+    let v, archivo
+    try {
+      ;({ v, archivo } = ventanaConSesion(o.sesion))
+    } catch (e) {
+      v = ventanas.find((x) => x.sesion === o.sesion)
+      const soloNotas = v && notasYTablero(v.carpeta)
+      if (!soloNotas) throw e
+      return { ok: true, texto: `NOTAS DE MEMORIA DEL PROYECTO:\n${soloNotas}`, archivo: '', carpeta: v.carpeta }
+    }
     const tam = fs.statSync(archivo).size
     const desde = Math.max(0, tam - 3 * MAX_LEER)
     const buf = Buffer.alloc(tam - desde)
@@ -413,8 +507,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     let lineas = buf.toString('utf8').split('\n')
     if (desde > 0) lineas = lineas.slice(1)
-    const notas = leerNotas(v.carpeta)
-    const deNotas = notas ? NOTAS.map((n) => notas[n].trim()).filter(Boolean).join('\n\n').slice(0, 20000) : ''
+    const deNotas = notasYTablero(v.carpeta)
     const charla = lineas.map(textoDeLinea).filter(Boolean).join('\n').slice(-(MAX_CONTEXTO - deNotas.length))
     const texto = deNotas ? `NOTAS DE MEMORIA DEL PROYECTO:\n${deNotas}\n\nCONVERSACIÓN RECIENTE:\n${charla}` : charla
     return { ok: true, texto, archivo: path.basename(archivo, '.jsonl'), carpeta: v.carpeta }
@@ -542,6 +635,19 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     return r
   }
+  // Tableros de pendientes que cambiaron (por carpeta): { lista } | { error } | { borrado: true }.
+  function tablerosNuevos() {
+    const r = {}
+    for (const carpeta of new Set(ventanas.map((v) => v.carpeta).filter(Boolean))) {
+      const t = leerTablero(carpeta)
+      const marca = t ? t.marca : ''
+      const antes = tablerosEnviados.get(carpeta)
+      tablerosEnviados.set(carpeta, marca)
+      if (antes === marca || (antes === undefined && !t)) continue
+      r[carpeta] = t ? (t.error ? { error: t.error } : { lista: t.lista }) : { borrado: true }
+    }
+    return r
+  }
   // Notas que cambiaron desde la última vez (por carpeta).
   function notasNuevas() {
     const r = {}
@@ -635,7 +741,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   function archivosNuevos() {
     if (Date.now() - revisoArchivos < CADA_INFO) return {}
     revisoArchivos = Date.now()
-    return { memorias: notasNuevas(), paginas: paginasNuevas() }
+    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos() }
   }
 
   async function ciclo() {
@@ -656,6 +762,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       // Por si el servidor se reinició y lo perdió.
       notasEnviadas.clear()
       paginasEnviadas.clear()
+      tablerosEnviados.clear()
     }
     // Cada 10 vueltas manda todo de nuevo (por si el servidor se reinició y lo perdió).
     if (++vueltas % 10 === 0) ultimo.clear()
@@ -706,6 +813,19 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
       if (o.tipo === 'relevo') {
         pedidosRelevo.add(String(o.pane))
+        continue
+      }
+      if (o.tipo === 'tablero') {
+        const v = ventanas.find((x) => x.pane === String(o.pane))
+        try {
+          if (!v) throw new Error('esa ventana ya no existe')
+          if (!fs.existsSync(archivoTablero(v.carpeta))) iniciarMemoria(v.carpeta) // instrucciones y permisos para Claude
+          cambiarTablero(v.carpeta, o.cambio || {})
+          tablerosEnviados.delete(v.carpeta)
+          revisoArchivos = 0 // que el tablero nuevo vaya en la siguiente vuelta
+        } catch (e) {
+          aviso = `No pude cambiar el tablero: ${e.message}`
+        }
         continue
       }
       if (o.tipo === 'pagina_pedir') {
@@ -766,7 +886,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

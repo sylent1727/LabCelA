@@ -76,7 +76,7 @@ export function respuestaTrivial(texto, nombre = '') {
   const primero = String(nombre || '').trim().split(/\s+/)[0]
   if (SALUDO.test(t)) return `¡Hola${primero ? `, ${primero}` : ''}! ¿En qué te ayudo?`
   if (GRACIAS.test(t)) return '¡De nada! Aquí estoy si necesitas algo más.'
-  if (VISTO.test(t)) return '👍'
+  if (VISTO.test(t)) return 'De acuerdo.'
   return null
 }
 
@@ -368,7 +368,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     // Ahorro para ESTA pregunta: el ajuste general, salvo que la persona pida «A fondo».
     const ahorro = ahorroActivo() && !fondo
-    const marca = adjuntos.length ? `\n\n📎 ${adjuntos.map((a) => a.nombre).join(', ')}` : ''
+    const marca = adjuntos.length ? `\n\nAdjuntos: ${adjuntos.map((a) => a.nombre).join(', ')}` : ''
     const guardarPregunta = () => {
       db.prepare('INSERT INTO mensajes (conversacion_id, rol, texto) VALUES (?, ?, ?)').run(conv.id, 'user', texto + marca)
       for (const a of adjuntos) db.prepare('UPDATE adjuntos SET conversacion_id = ? WHERE id = ? AND usuario_id = ?').run(conv.id, a.id, usuario.id)

@@ -180,7 +180,7 @@ a { color: var(--acento); }
 .vt-lista button.vt-ventana { display: block; width: 100%; text-align: left; margin: .2rem 0; padding: .4rem .5rem; }
 .vt-lista button.vt-ventana.activa { border-color: var(--acento); }
 .vt-lista small { display: block; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vt-vista { display: flex; flex-direction: column; gap: .5rem; min-height: 0; }
+.vt-vista { display: flex; flex-direction: column; gap: .5rem; min-height: 0; min-width: 0; }
 .vt-pantalla { flex: 1; min-height: 280px; margin: 0; overflow: auto; background: #111; color: #e5e5e5; border: 1px solid var(--borde); border-radius: var(--radio); padding: .6rem; font: 13px/1.25 ui-monospace, Consolas, "Cascadia Mono", Menlo, monospace; white-space: pre; outline: none; }
 .vt-pantalla.escribiendo { border-color: var(--acento); }
 .vt-marco { position: relative; flex: 1; display: flex; min-height: 0; }
@@ -189,7 +189,7 @@ a { color: var(--acento); }
 .vt-teclas button { padding: .25rem .55rem; }
 #vt-form textarea { flex: 1; }
 .vt-titulo { align-items: center; flex-wrap: wrap; }
-.vt-modos { display: inline-flex; gap: .25rem; }
+.vt-modos { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
 .vt-modos button { padding: .2rem .6rem; }
 .vt-modos button.activa { border-color: var(--acento); color: var(--acento); }
 .vt-chat { flex: 1; min-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: .6rem; padding: .6rem; border: 1px solid var(--borde); border-radius: var(--radio); }
@@ -243,7 +243,30 @@ a { color: var(--acento); }
 .pagina-barra { flex-wrap: wrap; gap: .5rem; align-items: center; }
 .pagina-barra input[type=url] { flex: 1; min-width: 12rem; }
 .pagina-marco { flex: 1; width: 100%; min-height: 300px; border: 1px solid var(--borde, #ddd); border-radius: 8px; background: #fff; }
-.pagina-dialogo { width: min(1100px, 96vw); height: 90vh; padding: .6rem; border: 1px solid var(--borde, #ddd); border-radius: 10px; }
+.pagina-dialogo { width: min(1100px, 96vw); height: 90vh; padding: .8rem; border: 1px solid var(--borde, #ddd); border-radius: 10px; background: var(--panel); color: var(--texto); }
+.pagina-dialogo.ajustado { width: min(760px, 96vw); height: fit-content; max-height: 85vh; }
+.pagina-dialogo::backdrop { background: rgb(0 0 0 / .45); }
 .pagina-dialogo[open] { display: flex; flex-direction: column; gap: .5rem; }
 .pagina-dialogo #pagina-dialogo-cerrar { margin-left: auto; }
 .banda-asistente .enlace { margin-left: .4rem; }
+
+/* Pendientes del equipo (1.21) */
+.tablero { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: .7rem; padding: .5rem .1rem; }
+.tablero-nuevo { gap: .4rem; flex-wrap: wrap; }
+.tablero-nuevo input { flex: 1; min-width: 12rem; }
+.tablero-grupo h4 { margin: .2rem 0 .3rem; font-size: .95rem; }
+.tablero ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; }
+.pend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .45rem .6rem; border: 1px solid var(--borde, #ddd); border-left: 3px solid var(--borde, #ddd); border-radius: 6px; }
+.pend.en_curso { border-left-color: var(--acento, #c0582b); }
+.pend.hecho { opacity: .65; }
+.pend.hecho .pend-texto { text-decoration: line-through; }
+.pend-texto { flex: 1 1 14rem; }
+.pend select { font-size: .85rem; padding: .15rem .3rem; }
+.pend .lugar { font-size: .8rem; }
+.mis-pendientes { margin: .4rem 0; text-align: left; }
+.mis-pendientes .contador { float: right; background: var(--acento, #c0582b); color: #fff; border-radius: 999px; padding: 0 .5rem; font-size: .8rem; }
+
+/* Íconos de línea y etiquetas (interfaz sobria) */
+.ico { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
+.etiqueta { display: inline-block; font-size: .72em; padding: 0 .4em; border: 1px solid var(--borde, #ddd); border-radius: 4px; opacity: .8; vertical-align: .1em; }
+.nav-candado .ico { width: .95em; height: .95em; opacity: .7; }

@@ -292,6 +292,17 @@ CREATE TABLE IF NOT EXISTS paginas (
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, carpeta)
 );
+-- Pendientes del equipo de cada ventana (1.21): copia de <carpeta>/.labcel/tablero.json (lo editan Claude Code y el
+-- equipo desde LabCel; el archivo manda). «lista» = JSON [{ id, texto, quien, estado, actualizado, por }].
+CREATE TABLE IF NOT EXISTS tableros (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  sesion TEXT NOT NULL DEFAULT '',
+  lista TEXT NOT NULL DEFAULT '[]',
+  error TEXT NOT NULL DEFAULT '',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, carpeta)
+);
 -- Dirección de una página que ya existe en otro lado (p. ej. la web de un proyecto), por agente + sesión.
 CREATE TABLE IF NOT EXISTS paginas_enlaces (
   agente TEXT NOT NULL,

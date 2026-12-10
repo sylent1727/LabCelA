@@ -40,6 +40,7 @@
       <div class="marca">LabCel IA</div>
       <button id="nueva" class="primario ancho">+ Nueva conversación</button>
       <div id="asistentes-lateral" class="asistentes-lateral" hidden></div>
+      <button type="button" id="mis-pendientes" class="mis-pendientes" hidden>Mis pendientes <span class="contador"></span></button>
       <ul id="lista-conv" class="lista-conv"></ul>
       <div class="pie-lateral">
         <div id="quien" class="tenue"></div>
@@ -67,6 +68,7 @@
         <div id="banda-asistente" class="banda-asistente" hidden></div>
         <dialog id="pagina-dialogo" class="pagina-dialogo">
           <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>
+          <div id="pagina-dialogo-cuerpo" class="tablero" hidden></div>
           <iframe id="pagina-dialogo-marco" class="pagina-marco" referrerpolicy="no-referrer" title="Página del asistente"></iframe>
         </dialog>
         <div id="mensajes" class="mensajes">
@@ -75,7 +77,7 @@
         <div id="panel-camara" class="panel-camara" hidden>
           <video id="video-camara" autoplay muted playsinline></video>
           <div class="fila">
-            <button type="button" id="foto-camara" class="primario">📸 Tomar foto</button>
+            <button type="button" id="foto-camara" class="primario">Tomar foto</button>
             <button type="button" id="cerrar-camara">Cerrar cámara</button>
             <span class="tenue">En conversación por voz, cada vez que hablas se le manda una foto de este momento.</span>
           </div>
@@ -84,19 +86,19 @@
           <span class="punto"></span>
           <strong id="conv-estado">Escuchando…</strong>
           <span class="nivel"><span id="conv-nivel"></span></span>
-          <button type="button" id="conv-saltar" hidden>Saltar ⏭</button>
+          <button type="button" id="conv-saltar" hidden>Saltar</button>
           <button type="button" id="conv-fin" class="primario">Terminar</button>
         </div>
         <div id="adjuntos-chat" class="chips" hidden></div>
         <form id="form-chat" class="caja">
-          <button type="button" id="adjuntar" title="Adjuntar archivos o fotos: PDF, Word, Excel, PowerPoint, imágenes (también puedes arrastrarlos aquí o pegar una captura con Ctrl+V)">📎</button>
-          <button type="button" id="camara-btn" class="icono" title="Cámara: muéstrale algo y toma una foto para el asistente">📷</button>
-          <button type="button" id="dictar" class="icono" title="Dictar: clic, habla y clic otra vez; se escribe aquí y lo puedes corregir antes de enviar">🎤</button>
+          <button type="button" id="adjuntar" title="Adjuntar archivos o fotos: PDF, Word, Excel, PowerPoint, imágenes (también puedes arrastrarlos aquí o pegar una captura con Ctrl+V)" aria-label="Adjuntar" data-ico="clip"></button>
+          <button type="button" id="camara-btn" class="icono" title="Cámara: muéstrale algo y toma una foto para el asistente" aria-label="Cámara" data-ico="camara"></button>
+          <button type="button" id="dictar" class="icono" title="Dictar: clic, habla y clic otra vez; se escribe aquí y lo puedes corregir antes de enviar" aria-label="Dictar" data-ico="mic"></button>
           <input type="file" id="archivo-chat" multiple hidden>
           <textarea id="entrada" rows="2" placeholder="Pregunta o pide algo… (Enter envía, Shift+Enter salto de línea)"></textarea>
-          <button type="button" id="conversar" class="icono" title="Conversación por voz: hablas, contesta en voz alta y sigue escuchando">🗣️</button>
-          <button type="button" id="leer-voz" class="icono" title="Leer las respuestas en voz alta">🔇</button>
-          <button type="button" id="a-fondo" class="icono" aria-pressed="false" hidden title="A fondo: la siguiente pregunta la piensa Claude, con respuesta completa (cuesta más). Úsalo para lo difícil o importante.">🧠</button>
+          <button type="button" id="conversar" class="icono" title="Conversación por voz: hablas, contesta en voz alta y sigue escuchando" aria-label="Conversación por voz" data-ico="ondas"></button>
+          <button type="button" id="leer-voz" class="icono" title="Leer las respuestas en voz alta" aria-label="Leer en voz alta" data-ico="volumen-no"></button>
+          <button type="button" id="a-fondo" class="icono" aria-pressed="false" hidden title="A fondo: la siguiente pregunta la piensa Claude, con respuesta completa (cuesta más). Úsalo para lo difícil o importante." aria-label="A fondo" data-ico="foco"></button>
           <button class="primario" id="enviar">Enviar</button>
         </form>
       </section>
@@ -193,11 +195,12 @@
           </aside>
           <div class="vt-vista">
             <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong>
-              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">💬 Chat</button><button type="button" data-vt-modo="pantalla">🖥 Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">🧠 Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">🌐 Página</button></span>
+              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button></span>
               <span id="vt-estado" class="tenue"></span></div>
             <div id="vt-chat" class="vt-chat"><p class="tenue">Elige una ventana de la lista para ver su conversación.</p></div>
             <div id="vt-aviso" class="vt-aviso" hidden></div>
             <div id="vt-memoria" class="vt-memoria" hidden></div>
+            <div id="vt-pendientes" class="tablero" hidden></div>
             <div id="vt-pagina" class="vt-pagina" hidden><div id="vt-pagina-barra" class="fila pagina-barra"></div>
               <iframe id="vt-pagina-marco" class="pagina-marco" referrerpolicy="no-referrer" title="Página de la ventana"></iframe></div>
             <div id="vt-marco" class="vt-marco" hidden><pre id="vt-pantalla" class="vt-pantalla" aria-label="Ventana compartida: haz clic y escribe"></pre>
