@@ -14,7 +14,9 @@ jobs:
       # Si falla un sistema, el otro sigue (antes una falla en Mac cancelaba también el de Windows).
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # Mac en Intel: los Mac M de GitHub se quedaban sin lugar («not acquired by Runner») y desde Intel salen
+        # igual los dos instaladores (arm64 y x64; no hay módulos nativos en Mac).
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
