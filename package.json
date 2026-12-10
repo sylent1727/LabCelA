@@ -1,6 +1,6 @@
 {
   "name": "labcel-ia",
-  "version": "1.17.1",
+  "version": "1.17.2",
   "description": "LabCel IA: asistente para el equipo. DeepSeek (vía OpenRouter) hace el trabajo; Claude decide solo lo difícil.",
   "main": "escritorio/main.cjs",
   "scripts": {

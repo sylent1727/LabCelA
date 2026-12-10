@@ -11,7 +11,7 @@ import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
-import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana } from './ventanas.js'
+import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -26,7 +26,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE estado = 'preparado' AND autorizacion_id IN (SELECT id FROM autorizaciones WHERE resultado = 'venció')").run()
   const publicoDir = path.join(RAIZ, 'public')
   const carpetaSkillsPropias = config.carpetasSkills[0]
-  const esAdmin = (u) => ['admin', 'dev', 'dueno', 'dueño', 'owner'].includes(String(u.rol || '').toLowerCase())
+  const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
   // Solo la casilla «puede autorizar» decide (también para admin y dev).
   const puedeAutorizar = (u) => !!u.puede_autorizar
 
@@ -105,6 +105,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       solo_consulta: ajustes.general().solo_consulta !== false,
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
+      ventanas: usaVentanas(db, u),
       version: VERSION,
     })
   })
@@ -404,15 +405,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
   })
-  ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => {
-    exigirAccesoVentana(db, u, p.agente, String(cuerpo.nombre || ''))
-    json(res, 200, ventanas.nueva(u, p.agente, cuerpo))
-  })
+  // Abrir una ventana nueva corre Claude Code en esa cuenta: solo admin/dev.
+  ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 
   // ---------- administración ----------
   ruta('GET', '/api/admin/ventanas-accesos', async (req, res) => {
     json(res, 200, {
-      usuarios: db.prepare('SELECT id, usuario, nombre, rol FROM usuarios ORDER BY nombre').all(),
+      usuarios: db.prepare("SELECT id, usuario, nombre, rol FROM usuarios WHERE rol != 'dev' ORDER BY nombre").all(),
       agentes: ventanas.lista(),
       accesos: db.prepare('SELECT usuario_id, agente_id, sesion, permitido FROM ventanas_accesos ORDER BY usuario_id, agente_id, sesion').all(),
     })
@@ -426,9 +425,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!Number.isInteger(agenteId) || !db.prepare('SELECT id FROM agentes_ventanas WHERE id = ?').get(agenteId)) throw error(400, 'Agente inválido')
     if (!sesion) throw error(400, 'Sesión inválida')
     const guardar = (uid, aid, nombre, valor) => db.prepare("INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido, actualizado_por) VALUES (?, ?, ?, ?, ?) ON CONFLICT(usuario_id, agente_id, sesion) DO UPDATE SET permitido = excluded.permitido, actualizado_por = excluded.actualizado_por, actualizado_en = datetime('now')").run(uid, aid, nombre, valor, u.usuario)
+    const persona = db.prepare('SELECT rol FROM usuarios WHERE id = ?').get(usuarioId)
     const administrada = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuarioId)
-    if (!administrada) {
-      // Al empezar a usar interruptores, conserva las ventanas actuales excepto la que se está cambiando.
+    if (!administrada && esAdmin(persona)) {
+      // Un admin sin reglas veía todas: al ponerle la primera regla conserva las demás abiertas. A los demás no se les
+      // abre nada que no se haya marcado.
       for (const a of ventanas.lista()) for (const v of a.ventanas) guardar(usuarioId, a.id, v.sesion, 1)
     }
     guardar(usuarioId, agenteId, sesion, permitir)

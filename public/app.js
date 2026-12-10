@@ -4,7 +4,7 @@ import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 const escritorio = window.labcel || null
-const esAdminRol = (r) => ['admin', 'dev', 'dueno', 'dueño', 'owner'].includes(String(r || '').toLowerCase())
+const esAdminRol = (r) => r === 'admin' || r === 'dev'
 const $ = (s, el = document) => el.querySelector(s)
 const $$ = (s, el = document) => [...el.querySelectorAll(s)]
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -86,7 +86,7 @@ async function refrescarYo() {
   $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
-  $('#pestana-ventanas').hidden = false
+  $('#pestana-ventanas').hidden = !yo.ventanas
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
@@ -169,10 +169,12 @@ async function abrirVentanas() {
 }
 async function pintarListaVentanas() {
   const agentes = await api('GET', '/api/ventanas')
-  if (esAdminRol(yo?.usuario?.rol)) await pintarAccesosVentanas()
+  const admin = esAdminRol(yo?.usuario?.rol)
   const caja = $('#vt-agentes')
   if (!agentes.length) {
-    caja.innerHTML = '<p class="tenue">No hay ventanas compartidas conectadas. En el servidor: <code>sudo node src/cli.js ventanas --cuenta … --usuario …</code> (ver docs/VPS.md).</p>'
+    caja.innerHTML = admin
+      ? '<p class="tenue">No hay ventanas compartidas conectadas. En el servidor: <code>sudo node src/cli.js ventanas --cuenta … --usuario …</code> (ver docs/VPS.md).</p>'
+      : '<p class="tenue">No tienes ventanas abiertas ahorita (o su equipo no está conectado). Pídeselo a un administrador.</p>'
     return
   }
   caja.innerHTML = agentes
@@ -183,7 +185,7 @@ async function pintarListaVentanas() {
           .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
             ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}</small></button>`)
           .join('')}
-        <details><summary class="tenue">Nueva ventana con Claude Code</summary>
+        <details ${admin ? '' : 'hidden'}><summary class="tenue">Nueva ventana con Claude Code</summary>
           <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
         </details></div>`,
     )
@@ -203,6 +205,7 @@ async function pintarListaVentanas() {
     }),
   )
 }
+$('#vt-accesos-admin').addEventListener('toggle', (ev) => ev.target.open && pintarAccesosVentanas().catch((e) => ($('#vt-accesos').innerHTML = `<p class="error">${esc(e.message)}</p>`)))
 async function pintarAccesosVentanas() {
   const caja = $('#vt-accesos')
   const { usuarios, agentes, accesos } = await api('GET', '/api/admin/ventanas-accesos')
@@ -220,7 +223,7 @@ async function pintarAccesosVentanas() {
   html += usuarios.map((u) => {
     let celdas = sesiones.map(({ agente, sesion }) => {
       const k = llave(u.id, agente.id, sesion)
-      const permitido = filasAcceso.has(k) ? filasAcceso.get(k) : !conReglas.has(u.id)
+      const permitido = filasAcceso.has(k) ? filasAcceso.get(k) : !conReglas.has(u.id) && esAdminRol(u.rol)
       return '<td><label class="vt-acceso"><input type="checkbox" data-vta-usuario="' + u.id + '" data-vta-agente="' + agente.id +
         '" data-vta-sesion="' + esc(sesion) + '" ' + (permitido ? 'checked' : '') + ' aria-label="' +
         (permitido ? 'Permitir' : 'Denegar') + ' ' + esc(agente.nombre) + ' ' + esc(sesion) + ' a ' + esc(u.nombre) + '"></label></td>'
@@ -235,6 +238,7 @@ async function pintarAccesosVentanas() {
         usuarioId: Number(input.dataset.vtaUsuario), agenteId: Number(input.dataset.vtaAgente),
         sesion: input.dataset.vtaSesion, permitido: input.checked,
       })
+      await pintarAccesosVentanas()
     } catch (e) {
       input.checked = !input.checked
       alert(e.message)

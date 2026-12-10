@@ -12,6 +12,8 @@
 //        conecta el Claude Code de esta misma máquina, sin la app (p. ej. el de los agentes en el VPS)
 //   sudo node src/cli.js ventanas --cuenta <cuenta-linux> --usuario <admin> [--solo a,b] [--quitar]
 //        comparte sus ventanas de tmux (Claude Code) en la pestaña «Ventanas»
+//   node src/cli.js ventanas-acceso abrir|cerrar <persona> <agente> <sesión>  |  ventanas-acceso listar [persona]
+//        abre o cierra a una persona una sesión compartida (fuera de admin/dev nadie ve ninguna hasta abrírsela)
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -134,7 +136,7 @@ try {
       break
     }
     default:
-      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
+      console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 17).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
   }
 } catch (e) {
   console.error('Error:', e.message)

@@ -87,22 +87,26 @@ export function agenteDeToken(db, token) {
   return u && ['admin', 'dev'].includes(u.rol) ? a : null
 }
 
-// El rol dev es la cuenta dueña creada en la primera instalación. El rol dueño también se reconoce
-// por compatibilidad con bases que lo expresen explícitamente.
-export function esDuenoVentanas(usuario) {
-  const rol = String(usuario?.rol || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  return rol === 'dev' || rol === 'dueno' || rol === 'owner'
-}
+// Escribir en una ventana es teclear con el poder de esa cuenta (Claude Code, comandos…). Por eso:
+// - dev: todas, siempre (es quien instala y administra el servidor);
+// - admin: todas, hasta que se le pongan reglas (entonces solo las que tenga abiertas);
+// - cualquier otra persona: NINGUNA, salvo las que un admin le abra una por una.
+export const esDuenoVentanas = (usuario) => usuario?.rol === 'dev'
+const esAdminVentanas = (usuario) => ['admin', 'dev'].includes(usuario?.rol)
 
 // Se consulta SQLite en cada petición: un cambio de permiso se aplica sin reiniciar el servidor.
 export function tieneAccesoVentana(db, usuario, agenteId, sesion) {
   if (esDuenoVentanas(usuario)) return true
   const tieneReglas = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuario.id)
-  if (!tieneReglas) return true
+  if (!tieneReglas) return esAdminVentanas(usuario)
   return !!db.prepare('SELECT permitido FROM ventanas_accesos WHERE usuario_id = ? AND agente_id = ? AND sesion = ?').get(
     usuario.id, Number(agenteId), String(sesion),
   )?.permitido
 }
+
+// ¿Tiene alguna ventana abierta? (para mostrarle la pestaña)
+export const usaVentanas = (db, usuario) =>
+  esAdminVentanas(usuario) || !!db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? AND permitido = 1 LIMIT 1').get(usuario.id)
 
 export function exigirAccesoVentana(db, usuario, agenteId, sesion) {
   if (!tieneAccesoVentana(db, usuario, agenteId, sesion)) {
