@@ -18,6 +18,9 @@ const { execFile } = require('child_process')
 const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
 const LINEAS_HISTORIA = 300
+const MAX_LEER = 2 * 1024 * 1024 // de la conversación de Claude Code se lee como mucho lo último (2 MB)
+const MAX_MENSAJES = 300
+const MAX_MENSAJE = 6000
 
 const anotar = (t) => {
   try {
@@ -36,12 +39,78 @@ function tmuxReal(socket) {
     })
 }
 
+// ---------- la conversación de Claude Code de una ventana (para verla como chat) ----------
+// Claude Code guarda cada sesión en ~/.claude/projects/<carpeta con todo lo que no es letra o número cambiado por «-»>/
+// <sesión>.jsonl. La de la ventana = la más reciente de la carpeta donde está la ventana.
+function archivoDeSesion(casa, carpeta) {
+  if (!carpeta) return null
+  const base = path.join(casa, '.claude', 'projects')
+  for (const nombre of new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])) {
+    let mejor = null
+    let archivos = []
+    try {
+      archivos = fs.readdirSync(path.join(base, nombre)).filter((a) => a.endsWith('.jsonl'))
+    } catch {
+      continue
+    }
+    for (const a of archivos) {
+      try {
+        const t = fs.statSync(path.join(base, nombre, a)).mtimeMs
+        if (!mejor || t > mejor.t) mejor = { ruta: path.join(base, nombre, a), t }
+      } catch {}
+    }
+    if (mejor) return mejor.ruta
+  }
+  return null
+}
+
+const corto = (t) => (t.length > MAX_MENSAJE ? `${t.slice(0, MAX_MENSAJE)}…` : t)
+function resumenHerramienta(entrada) {
+  const e = entrada && typeof entrada === 'object' ? entrada : {}
+  const v = e.description || e.command || e.file_path || e.pattern || e.url || e.query || e.path || e.prompt || ''
+  const t = String(v).replace(/\s+/g, ' ').trim()
+  return t ? `: ${t.slice(0, 200)}` : ''
+}
+// Una línea del .jsonl → mensajes { id, quien: persona | claude | herramienta, texto, hora }. Sin «pensamientos», sin
+// resultados de herramientas, sin avisos internos ni lo de los subagentes.
+function mensajesDeLinea(linea) {
+  let d
+  try {
+    d = JSON.parse(linea)
+  } catch {
+    return []
+  }
+  if (!d || d.isSidechain || d.isMeta || !d.message || !['user', 'assistant'].includes(d.type)) return []
+  const c = d.message.content
+  const bloques = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []
+  const hora = String(d.timestamp || '')
+  const salida = []
+  bloques.forEach((b, i) => {
+    const id = `${d.uuid || ''}:${i}`
+    if (d.type === 'user' && b.type === 'text' && typeof b.text === 'string') {
+      let t = b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+      const comando = t.match(/<command-name>([^<]*)<\/command-name>/)
+      if (comando) t = [comando[1], (t.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1]].filter(Boolean).join(' ').trim()
+      else if (/^<(local-command|command-|bash-|user-memory)/.test(t)) return
+      if (t) salida.push({ id, quien: 'persona', texto: corto(t), hora })
+    } else if (d.type === 'assistant' && b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+      salida.push({ id, quien: 'claude', texto: corto(b.text.trim()), hora })
+    } else if (d.type === 'assistant' && b.type === 'tool_use') {
+      salida.push({ id, quien: 'herramienta', texto: corto(`${b.name || 'herramienta'}${resumenHerramienta(b.input)}`), hora })
+    }
+  })
+  return salida
+}
+
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
 function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir() }) {
   servidor = String(servidor).replace(/\/+$/, '')
   let mirar = []
+  let conChat = [] // ventanas de las que alguien ve el chat
+  const chats = new Map() // pane → { ruta, pos } (hasta dónde se leyó)
+  const reiniciar = new Set()
   let ventanas = []
   const ultimo = new Map()
   let vueltas = 0
@@ -68,6 +137,46 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   }
 
   const capturar = async (pane) => (await tmux(['capture-pane', '-p', '-e', '-S', `-${LINEAS_HISTORIA}`, '-t', `%${pane}`])).replace(/\s+$/, '')
+
+  // Lo nuevo de la conversación de esa ventana (o todo, si es la primera vez / cambió de sesión). null = nada nuevo.
+  function leerChat(pane, deNuevo) {
+    const v = ventanas.find((x) => x.pane === pane)
+    const ruta = v && archivoDeSesion(casa, v.carpeta)
+    let c = chats.get(pane)
+    if (!ruta) {
+      chats.delete(pane)
+      return deNuevo || c ? { archivo: '', reinicio: true, mensajes: [] } : null
+    }
+    let tam
+    try {
+      tam = fs.statSync(ruta).size
+    } catch {
+      return null
+    }
+    let reinicio = deNuevo || !c || c.ruta !== ruta || tam < c.pos
+    if (reinicio) c = { ruta, pos: Math.max(0, tam - MAX_LEER) }
+    else if (tam === c.pos) return null
+    let desde = c.pos
+    if (tam - desde > MAX_LEER) {
+      desde = tam - MAX_LEER
+      reinicio = true
+    }
+    const buf = Buffer.alloc(tam - desde)
+    const fd = fs.openSync(ruta, 'r')
+    try {
+      fs.readSync(fd, buf, 0, buf.length, desde)
+    } finally {
+      fs.closeSync(fd)
+    }
+    const fin = buf.lastIndexOf(0x0a) // solo líneas completas: la última puede ir a medio escribir
+    let lineas = fin < 0 ? [] : buf.subarray(0, fin + 1).toString('utf8').split('\n')
+    if (reinicio && desde > 0) lineas = lineas.slice(1) // se empezó a media línea
+    c.pos = fin < 0 ? desde : desde + fin + 1
+    chats.set(pane, c)
+    const mensajes = lineas.filter(Boolean).flatMap(mensajesDeLinea).slice(-MAX_MENSAJES)
+    if (!reinicio && !mensajes.length) return null
+    return { archivo: path.basename(ruta, '.jsonl'), reinicio, mensajes }
+  }
 
   async function aplicar(o) {
     if (o.tipo === 'nueva') {
@@ -102,10 +211,21 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
         ultimo.set(pane, texto)
       } catch {}
     }
+    const chatsNuevos = {}
+    for (const pane of conChat) {
+      if (!ventanas.some((v) => v.pane === pane)) continue
+      try {
+        const c = leerChat(pane, reiniciar.has(pane))
+        reiniciar.delete(pane)
+        if (c) chatsNuevos[pane] = c
+      } catch (e) {
+        anotar(`no pude leer la conversación de %${pane}: ${e.message}`)
+      }
+    }
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, aviso }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
@@ -114,6 +234,10 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     const nuevas = (resp.mirar || []).filter((p) => !mirar.includes(p))
     for (const p of nuevas) ultimo.delete(p)
     mirar = resp.mirar || []
+    const chatNuevos = (resp.chat || []).filter((p) => !conChat.includes(p))
+    for (const p of [...chatNuevos, ...(resp.reiniciarChat || [])]) reiniciar.add(p)
+    conChat = resp.chat || []
+    for (const p of chats.keys()) if (!conChat.includes(p)) chats.delete(p)
     aviso = ''
     for (const o of resp.ordenes || []) {
       try {
@@ -124,7 +248,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     // Si alguien empezó a mirar una ventana o se tecleó algo, la siguiente vuelta va enseguida.
-    return { mirando: mirar.length > 0, pronto: nuevas.length > 0 || (resp.ordenes || []).length > 0 }
+    return { mirando: mirar.length > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 }
   }
 
   async function correr() {
@@ -145,7 +269,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

@@ -23,6 +23,45 @@ export const TECLAS = new Set([
   'M-Enter', 'S-Enter',
 ])
 const NOMBRE_VENTANA = /^[\w.-]{1,40}$/
+const MAX_MENSAJES = 300
+const QUIEN = new Set(['persona', 'claude', 'herramienta'])
+
+// Lo que se ve al final de la pantalla de Claude Code: ¿está trabajando? ¿pregunta algo con opciones (permiso, elegir)?
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][\w]|\x1b[=>]/g
+const BORDES = /[│┃|╭╮╰╯─━┌┐└┘]/g
+const OPCION = /^\s*(❯|›|>)?\s*(\d)\.\s+(.+)$/
+export function estadoDePantalla(texto) {
+  const lineas = String(texto || '')
+    .replace(ANSI, '')
+    .split('\n')
+    .map((l) => l.replace(BORDES, ' ').replace(/\s+$/, ''))
+    .filter((l) => l.trim())
+    .slice(-30)
+  const trabajando = lineas.slice(-8).some((l) => /esc to interrupt|esc para interrumpir/i.test(l))
+  // Opciones «1. …», «2. …» seguidas cerca del final.
+  let fin = -1
+  for (let i = lineas.length - 1; i >= Math.max(0, lineas.length - 8); i--) if (OPCION.test(lineas[i])) {
+    fin = i
+    break
+  }
+  let pregunta = null
+  if (!trabajando && fin >= 0) {
+    const opciones = []
+    let i = fin
+    while (i >= 0 && OPCION.test(lineas[i])) {
+      const [, marca, n, t] = lineas[i].match(OPCION)
+      opciones.unshift({ n: Number(n), texto: t.trim().slice(0, 200), elegida: !!marca })
+      i--
+    }
+    const seguidas = opciones.length >= 2 && opciones.every((o, k) => o.n === k + 1)
+    if (seguidas) {
+      const arriba = lineas.slice(Math.max(0, i - 3), i + 1).map((l) => l.trim()).filter((l) => !/^[-=_.\s]*$/.test(l))
+      if (!opciones.some((o) => o.elegida)) opciones[0].elegida = true
+      pregunta = { texto: arriba.join('\n').slice(-600), opciones }
+    }
+  }
+  return { trabajando, pregunta }
+}
 
 // ---------- llaves de los agentes ----------
 export function crearAgenteVentanas(db, { nombre, usuarioId }) {
@@ -54,7 +93,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
   const de = (a) => {
     let e = agentes.get(a.id)
     if (!e) {
-      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [] }
+      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map() }
       agentes.set(a.id, e)
     }
     e.nombre = a.nombre
@@ -95,13 +134,33 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         if (previa?.texto === texto) continue
         e.pantallas.set(pane, { texto, version: (previa?.version || 0) + 1, cuando: ahora() })
       }
+      // La conversación de Claude Code de las ventanas que se ven como chat: «reinicio» = todo de nuevo; si no, lo nuevo.
+      for (const [pane, c] of Object.entries(cuerpo.chats || {})) {
+        if (!c || !Array.isArray(c.mensajes)) continue
+        const previo = e.chats.get(pane)
+        if (!c.reinicio && !previo) continue // se perdió (servidor reiniciado): se pide todo abajo
+        const mensajes = c.mensajes.slice(-MAX_MENSAJES).map((m) => ({
+          id: String(m?.id || '').slice(0, 80),
+          quien: QUIEN.has(m?.quien) ? m.quien : 'claude',
+          texto: String(m?.texto || '').slice(0, MAX_TEXTO),
+          hora: String(m?.hora || '').slice(0, 40),
+        }))
+        e.chats.set(pane, {
+          archivo: c.reinicio ? String(c.archivo || '').slice(0, 100) : previo.archivo,
+          mensajes: (c.reinicio ? mensajes : previo.mensajes.concat(mensajes)).slice(-MAX_MENSAJES),
+          version: (previo?.version || 0) + 1,
+        })
+      }
       // Ventanas que ya no existen: fuera.
       const existen = new Set(e.ventanas.map((v) => v.pane))
-      for (const pane of e.pantallas.keys()) if (!existen.has(pane)) e.pantallas.delete(pane)
+      for (const mapa of [e.pantallas, e.chats, e.enviados]) for (const pane of mapa.keys()) if (!existen.has(pane)) mapa.delete(pane)
       const limite = ahora() - MIRANDO_MS
       const mirar = [...e.mirando].filter(([pane, t]) => t > limite && existen.has(pane)).map(([pane]) => pane)
+      const chat = [...e.mirandoChat].filter(([pane, t]) => t > limite && existen.has(pane)).map(([pane]) => pane)
+      for (const pane of e.chats.keys()) if (!chat.includes(pane)) e.chats.delete(pane) // nadie la ve: se suelta
+      const reiniciarChat = chat.filter((pane) => !e.chats.has(pane))
       const ordenes = e.cola.splice(0)
-      return { mirar, ordenes }
+      return { mirar, chat, reiniciarChat, ordenes }
     },
 
     // Lado app: ¿qué agentes y ventanas hay?
@@ -128,6 +187,29 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       return { version: p.version, texto: p.texto }
     },
 
+    // Lado app: la ventana como chat. c = versión del chat que ya se tiene, p = versión de la pantalla (de ella sale si
+    // Claude está trabajando o pregunta algo). null si nada cambió. Pedirla la marca como «mirando» (pantalla y chat).
+    chat(agenteId, pane, { c = 0, p = 0 } = {}) {
+      const { e } = buscar(agenteId, pane)
+      pane = String(pane)
+      e.mirando.set(pane, ahora())
+      e.mirandoChat.set(pane, ahora())
+      const ch = e.chats.get(pane)
+      const pa = e.pantallas.get(pane)
+      if (!ch) return { c: 0, p: 0, cargando: true }
+      const pv = pa?.version || 0
+      if (Number(c) === ch.version && Number(p) === pv) return null
+      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto) }
+      if (Number(c) !== ch.version) {
+        // ¿Quién escribió cada mensaje? Si se mandó desde LabCel, quien lo mandó; si no, el dueño de la cuenta.
+        const enviados = e.enviados.get(pane) || []
+        const limpio = (t) => String(t).replace(/\s+/g, ' ').trim()
+        r.sinChat = !ch.archivo
+        r.mensajes = ch.mensajes.map((m) => (m.quien === 'persona' ? { ...m, autor: enviados.find((x) => x.texto === limpio(m.texto))?.autor || e.cuenta || 'en la ventana' } : m))
+      }
+      return r
+    },
+
     // Lado app: escribir texto o mandar una tecla especial. Queda en la bitácora.
     teclear(usuario, agenteId, pane, { texto, tecla } = {}) {
       const { e, v } = buscar(agenteId, pane)
@@ -137,6 +219,11 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       else throw Object.assign(new Error('Nada que mandar (o tecla no permitida)'), { codigo: 400 })
       e.cola.push(orden)
       e.mirando.set(v.pane, ahora())
+      if (orden.tipo === 'texto' && orden.valor.trim().length > 1) {
+        const lista = e.enviados.get(v.pane) || []
+        lista.unshift({ texto: orden.valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario })
+        e.enviados.set(v.pane, lista.slice(0, 40))
+      }
       registrar(db, usuario.id, 'ventana_escribir', `${e.nombre} › ${v.sesion}:${v.ventana} › ${orden.tipo === 'tecla' ? `[${orden.valor}]` : taparSecretos(orden.valor)}`)
       return { ok: true }
     },

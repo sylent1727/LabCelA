@@ -384,6 +384,14 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
     json(res, 200, r)
   }, { admin: true })
+  ruta('GET', '/api/ventanas/:agente/:pane/chat', async (req, res, { p, url }) => {
+    const r = ventanas.chat(p.agente, p.pane, { c: url.searchParams.get('c'), p: url.searchParams.get('p') })
+    if (!r) {
+      res.writeHead(204)
+      return res.end()
+    }
+    json(res, 200, r)
+  }, { admin: true })
   ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo)), { admin: true })
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 

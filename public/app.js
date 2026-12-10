@@ -157,7 +157,7 @@ $$('.pestanas button').forEach((b) =>
 )
 
 // ---------- ventanas compartidas (tmux: Claude Code y agentes de otra cuenta o máquina) ----------
-const vt = { agente: null, pane: null, version: 0, ciclo: 0, cola: Promise.resolve(), texto: '', temporizador: null }
+const vt = { agente: null, pane: null, version: 0, ciclo: 0, cola: Promise.resolve(), texto: '', temporizador: null, modo: 'chat', c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null }
 const vtVisible = () => !$('#p-ventanas').hidden
 async function abrirVentanas() {
   const ciclo = ++vt.ciclo
@@ -202,18 +202,28 @@ async function pintarListaVentanas() {
   )
 }
 async function elegirVentana(agente, pane, titulo) {
-  Object.assign(vt, { agente, pane, version: 0 })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null })
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
   $('#vt-nombre').textContent = titulo
-  const pre = $('#vt-pantalla')
-  pre.innerHTML = '<span style="opacity:.6">Conectando…</span>'
-  vtEnfocar()
+  $('#vt-pantalla').innerHTML = '<span style="opacity:.6">Conectando…</span>'
+  $('#vt-chat').innerHTML = '<p class="tenue">Cargando la conversación…</p>'
+  $('#vt-aviso').hidden = true
+  if (vt.modo === 'pantalla') vtEnfocar()
+  else $('#vt-texto').focus()
   while (vt.agente === agente && vt.pane === pane && vtVisible()) {
+    if (vt.modo === 'chat') await vtLeerChat(agente, pane)
+    else await vtLeerPantalla(agente, pane)
+    await new Promise((ok) => setTimeout(ok, 350))
+  }
+}
+async function vtLeerPantalla(agente, pane) {
+  const pre = $('#vt-pantalla')
+  {
     try {
       const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}?desde=${vt.version}`, { credentials: 'same-origin' })
       if (r.status === 200) {
         const d = await r.json()
-        if (vt.agente !== agente || vt.pane !== pane) break
+        if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'pantalla') return
         $('#vt-estado').textContent = ''
         if (d.texto !== undefined) {
           const abajo = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40
@@ -228,9 +238,104 @@ async function elegirVentana(agente, pane, titulo) {
     } catch {
       $('#vt-estado').textContent = 'Sin conexión con el servidor…'
     }
-    await new Promise((ok) => setTimeout(ok, 350))
   }
 }
+
+// ---------- la ventana como chat (la conversación de Claude Code) ----------
+async function vtLeerChat(agente, pane) {
+  try {
+    const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}/chat?c=${vt.c}&p=${vt.p}`, { credentials: 'same-origin' })
+    if (r.status === 204) return
+    if (r.status !== 200) {
+      $('#vt-estado').textContent = ((await r.json().catch(() => ({}))).error) || `Error ${r.status}`
+      return new Promise((ok) => setTimeout(ok, 2000))
+    }
+    const d = await r.json()
+    if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'chat') return
+    $('#vt-estado').textContent = ''
+    if (d.cargando) return
+    vt.c = d.c
+    vt.p = d.p
+    if (d.mensajes) {
+      vt.sinChat = d.sinChat
+      vt.mensajes = d.mensajes
+      const ya = new Set(d.mensajes.filter((m) => m.quien === 'persona').map((m) => m.texto.replace(/\s+/g, ' ').trim()))
+      vt.pendientes = vt.pendientes.filter((p) => !ya.has(p.texto.replace(/\s+/g, ' ').trim()) && Date.now() - p.cuando < 30000)
+      vtPintarChat()
+    }
+    vtPintarAviso(d)
+  } catch {
+    $('#vt-estado').textContent = 'Sin conexión con el servidor…'
+  }
+}
+const vtHora = (h) => {
+  const d = new Date(h)
+  return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+function vtPintarChat() {
+  const caja = $('#vt-chat')
+  const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 60
+  if (vt.sinChat) {
+    caja.innerHTML = '<p class="tenue">Esta ventana no tiene una conversación de Claude Code (o todavía no empieza). Lo que escribas aquí le llega igual; para ver la terminal tal cual, usa «🖥 Pantalla».</p>'
+    return
+  }
+  // Pasos de herramientas seguidos se juntan en una línea que se abre.
+  const grupos = []
+  for (const m of vt.mensajes) {
+    const ultimo = grupos[grupos.length - 1]
+    if (m.quien === 'herramienta' && ultimo?.quien === 'herramienta') ultimo.pasos.push(m)
+    else grupos.push(m.quien === 'herramienta' ? { quien: 'herramienta', pasos: [m] } : m)
+  }
+  const persona = (autor, texto, hora, extra = '') => `<div class="msj user${extra}"><small class="vt-autor">${esc(autor)}${hora ? ` · ${esc(hora)}` : ''}</small><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`
+  caja.innerHTML =
+    (grupos.length ? '' : '<p class="tenue">Todavía no hay mensajes en esta conversación.</p>') +
+    grupos
+      .map((g) => {
+        if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora))
+        if (g.quien === 'claude') return `<div class="msj assistant"><small class="vt-autor">Claude · ${esc(vtHora(g.hora))}</small>${md(g.texto)}</div>`
+        if (g.pasos.length === 1) return `<div class="vt-herr">🔧 ${esc(g.pasos[0].texto)}</div>`
+        return `<details class="vt-herr"><summary>🔧 ${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
+      })
+      .join('') +
+    vt.pendientes.map((p) => persona(`${yo?.usuario?.nombre || 'Tú'} · enviando…`, p.texto, '', ' pendiente')).join('')
+  if (abajo || vt.pendientes.length) caja.scrollTop = caja.scrollHeight
+}
+// Abajo del chat: si Claude está trabajando (con botón para detenerlo) o si pregunta algo con opciones (permiso, elegir).
+function vtPintarAviso({ trabajando, pregunta }) {
+  const caja = $('#vt-aviso')
+  // El aviso le quita espacio al chat: si estaba hasta abajo, que siga hasta abajo.
+  const chat = $('#vt-chat')
+  const abajo = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60
+  vt.pregunta = pregunta || null
+  if (pregunta) {
+    caja.innerHTML = `<strong>Claude pregunta:</strong><pre>${esc(pregunta.texto)}</pre><div class="fila">${pregunta.opciones
+      .map((o) => `<button type="button" data-vt-opcion="${o.n}" class="${o.elegida ? 'primario' : ''}">${o.n}. ${esc(o.texto)}</button>`)
+      .join('')}<button type="button" data-vt-esc>Cancelar (Esc)</button></div>`
+  } else if (trabajando) caja.innerHTML = '<div class="fila"><span>⏳ Claude está trabajando…</span><button type="button" data-vt-esc>Detenerlo (Esc)</button></div>'
+  caja.hidden = !pregunta && !trabajando
+  if (abajo) chat.scrollTop = chat.scrollHeight
+  $$('[data-vt-opcion]', caja).forEach((b) =>
+    b.addEventListener('click', () => {
+      // Se mueve con flechas hasta esa opción y Enter (lo mismo que haría el dueño con el teclado).
+      const elegida = vt.pregunta?.opciones.find((o) => o.elegida)?.n || 1
+      const n = Number(b.dataset.vtOpcion)
+      for (let i = 0; i < Math.abs(n - elegida); i++) vtMandar({ tecla: n > elegida ? 'Down' : 'Up' })
+      vtMandar({ tecla: 'Enter' })
+      caja.hidden = true
+    }),
+  )
+  $$('[data-vt-esc]', caja).forEach((b) => b.addEventListener('click', () => vtMandar({ tecla: 'Escape' })))
+}
+function vtModo(modo) {
+  vt.modo = modo
+  Object.assign(vt, { version: 0, c: 0, p: 0 })
+  $$('[data-vt-modo]').forEach((b) => b.classList.toggle('activa', b.dataset.vtModo === modo))
+  $('#vt-chat').hidden = modo !== 'chat'
+  $('#vt-marco').hidden = $('#vt-teclas').hidden = modo !== 'pantalla'
+  if (modo !== 'chat') $('#vt-aviso').hidden = true
+  if (modo === 'pantalla' && vt.agente !== null) vtEnfocar()
+}
+$$('[data-vt-modo]').forEach((b) => b.addEventListener('click', () => vtModo(b.dataset.vtModo)))
 // Manda en orden (texto juntado en lotes pequeños para no hacer una petición por letra).
 function vtMandar(cuerpo) {
   if (vt.agente === null) return
@@ -283,6 +388,16 @@ $('#vt-form').addEventListener('submit', (ev) => {
   vtMandar({ texto })
   vtMandar({ tecla: 'Enter' })
   $('#vt-texto').value = ''
+  if (vt.modo === 'chat') {
+    vt.pendientes.push({ texto, cuando: Date.now() })
+    vtPintarChat()
+  }
+})
+$('#vt-texto').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault()
+    $('#vt-form').requestSubmit()
+  }
 })
 
 // ---------- conversaciones ----------

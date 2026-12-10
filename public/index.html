@@ -181,16 +181,20 @@
             <div id="vt-agentes"><p class="tenue">Buscando ventanas…</p></div>
           </aside>
           <div class="vt-vista">
-            <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong><span id="vt-estado" class="tenue"></span></div>
-            <div class="vt-marco"><pre id="vt-pantalla" class="vt-pantalla" aria-label="Ventana compartida: haz clic y escribe"></pre>
+            <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong>
+              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">💬 Chat</button><button type="button" data-vt-modo="pantalla">🖥 Pantalla</button></span>
+              <span id="vt-estado" class="tenue"></span></div>
+            <div id="vt-chat" class="vt-chat"><p class="tenue">Elige una ventana de la lista para ver su conversación.</p></div>
+            <div id="vt-aviso" class="vt-aviso" hidden></div>
+            <div id="vt-marco" class="vt-marco" hidden><pre id="vt-pantalla" class="vt-pantalla" aria-label="Ventana compartida: haz clic y escribe"></pre>
               <textarea id="vt-teclado" class="vt-teclado" aria-label="Escribir en la ventana" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></div>
-            <div class="fila vt-teclas">
+            <div id="vt-teclas" class="fila vt-teclas" hidden>
               <button data-vt-tecla="Enter">Enter ⏎</button><button data-vt-tecla="Escape">Esc</button><button data-vt-tecla="C-c">Ctrl+C</button>
               <button data-vt-tecla="Up">↑</button><button data-vt-tecla="Down">↓</button><button data-vt-tecla="Tab">Tab</button>
               <button data-vt-tecla="BTab">Shift+Tab</button><button data-vt-tecla="BSpace">⌫</button>
             </div>
-            <form id="vt-form" class="fila"><textarea id="vt-texto" rows="2" placeholder="O escribe aquí un mensaje largo y dale Mandar (se pega completo y luego Enter)"></textarea><button class="primario">Mandar</button></form>
-            <p class="tenue">Haz clic en la ventana y escribe como si fuera tu teclado. Lo que mandas le llega a esa ventana como si lo tecleara su dueño, y queda registrado con tu nombre en la bitácora.</p>
+            <form id="vt-form" class="fila"><textarea id="vt-texto" rows="2" placeholder="Escribe a Claude… (Enter manda, Shift+Enter = otra línea)"></textarea><button class="primario">Mandar</button></form>
+            <p class="tenue">Lo que mandas le llega a esa ventana como si lo tecleara su dueño, y queda registrado con tu nombre en la bitácora. En «Pantalla» ves la terminal tal cual y puedes teclear directo en ella.</p>
           </div>
         </div>
       </section>
