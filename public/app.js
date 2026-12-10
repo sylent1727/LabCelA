@@ -526,7 +526,7 @@ function pintarTablero(caja, d, { mandar, puede, agregar = true }) {
     ${d.error ? `<p class="error">El tablero de esta ventana tiene un error: ${esc(d.error)}. Pídele a la ventana que lo arregle.</p>` : ''}
     ${grupos.size
       ? [...grupos].map(([quien, ps]) => `<section class="tablero-grupo"><h4>${esc(quien)} <small class="tenue">${ps.length}</small></h4><ul>${ps.map(fila).join('')}</ul></section>`).join('')
-      : '<p class="tenue">No hay pendientes abiertos. Agrega uno arriba; la ventana también anota aquí lo que reparte a personas y ayudantes.</p>'}
+      : '<p class="tenue">No hay pendientes abiertos. Se anotan solos conforme avanza la conversación de la ventana; también puedes agregar uno arriba.</p>'}
     ${hechos.length ? `<details class="hechos" ${verHechos ? 'open' : ''}><summary>Hechos (${hechos.length})</summary><ul>${hechos.map(fila).join('')}</ul></details>` : ''}
     ${d.actualizado ? `<small class="tenue">Actualizado ${esc(hace(d.actualizado))}</small>` : ''}`
   caja.querySelector('.tablero-nuevo')?.addEventListener('submit', (ev) => {
@@ -544,6 +544,43 @@ function pintarTablero(caja, d, { mandar, puede, agregar = true }) {
     }),
   )
 }
+// Llenado automático (1.23): LabCel lee la conversación de la ventana y anota lo nuevo, lo que empezó y lo que terminó.
+function pintarAuto(caja, auto, admin, base) {
+  if (!auto) return
+  let linea = caja.querySelector('.tablero-auto')
+  if (!linea) {
+    linea = document.createElement('div')
+    linea.className = 'tablero-auto'
+    caja.prepend(linea)
+  }
+  const texto = auto.activo
+    ? `Se llena solo con IA${auto.revisado ? ` · revisado ${hace(auto.revisado)}` : ' · todavía no se revisa'}`
+    : 'Llenado automático apagado: solo se anota a mano o lo que escriba la ventana.'
+  const clave = JSON.stringify([auto, admin, linea.dataset.ocupado || ''])
+  if (linea.dataset.clave === clave) return
+  linea.dataset.clave = clave
+  linea.title = 'LabCel lee la conversación de la ventana (con el modelo barato, no con Claude) y anota lo nuevo, lo que empezó y lo que se terminó. Revisa cuando la conversación avanza, como máximo cada 10 minutos.'
+  linea.innerHTML = `<span class="ico-texto">${icono('foco')}<span>${esc(texto)}</span></span>
+    ${auto.error ? `<small class="error">La última revisión no se pudo: ${esc(auto.error)}</small>` : ''}
+    ${admin ? `<span class="fila">${auto.activo ? '<button type="button" class="enlace" data-auto-ya>Revisar ahora</button>' : ''}<button type="button" class="enlace" data-auto-activo="${auto.activo ? 'no' : 'si'}">${auto.activo ? 'Apagar' : 'Encender'}</button></span>` : ''}`
+  const mandar = async (cuerpo, boton) => {
+    boton.disabled = true
+    linea.dataset.ocupado = '1'
+    if (cuerpo.ahora) boton.textContent = 'Revisando…'
+    try {
+      const r = await api('POST', `${base}/auto`, cuerpo)
+      if (cuerpo.ahora) alert(r.nuevos ? `Listo: ${r.nuevos} cambio${r.nuevos === 1 ? '' : 's'} en el tablero.` : 'Listo: no había nada nuevo que anotar.')
+    } catch (e) {
+      alert(e.message)
+    } finally {
+      linea.dataset.ocupado = ''
+      vt.tablero = null
+      caja.dataset.clave = ''
+    }
+  }
+  linea.querySelector('[data-auto-ya]')?.addEventListener('click', (ev) => mandar({ ahora: true }, ev.target))
+  linea.querySelector('[data-auto-activo]')?.addEventListener('click', (ev) => mandar({ activo: ev.target.dataset.autoActivo === 'si' }, ev.target))
+}
 async function vtLeerPendientes(agente, pane) {
   if (vt.tablero && Date.now() - vt.tablero.cuando < 3000) return
   vt.tablero = { cuando: Date.now() }
@@ -557,6 +594,7 @@ async function vtLeerPendientes(agente, pane) {
       mandar: (c) => api('POST', base, c).then(() => ((vt.tablero = null), (caja.dataset.clave = ''))).catch((e) => alert(e.message)),
       puede: (p, accion) => accion !== 'borrar' || admin,
     })
+    pintarAuto(caja, d.auto, admin, base)
   } catch (e) {
     caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
     caja.dataset.clave = ''

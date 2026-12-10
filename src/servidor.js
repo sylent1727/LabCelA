@@ -18,7 +18,7 @@ import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } fro
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -499,8 +499,15 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // Pendientes del equipo de la ventana (1.21): verlos y cambiarlos, quien ve la ventana (borrar: admin/dev).
   ruta('GET', '/api/ventanas/:agente/:pane/pendientes', async (req, res, { u, p }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
-    json(res, 200, ventanas.tablero(p.agente, p.pane))
+    const t = ventanas.tablero(p.agente, p.pane)
+    const { e } = ventanas.buscarVentana(p.agente, p.pane)
+    json(res, 200, { ...t, auto: autotablero ? autotablero.estado(e.nombre, t.carpeta) : null })
   })
+  // Llenado automático (1.23): encender/apagar o revisar ahora. Solo admin/dev.
+  ruta('POST', '/api/ventanas/:agente/:pane/pendientes/auto', async (req, res, { u, p, cuerpo }) => {
+    if (!autotablero) throw Object.assign(new Error('No disponible en este servidor'), { codigo: 400 })
+    json(res, 200, await autotablero.ajustar(u, p.agente, p.pane, { activo: typeof cuerpo.activo === 'boolean' ? cuerpo.activo : undefined, ahora: cuerpo.ahora === true }))
+  }, { admin: true })
   ruta('POST', '/api/ventanas/:agente/:pane/pendientes', async (req, res, { u, p, cuerpo }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.cambiarTablero(u, p.agente, p.pane, cuerpo))

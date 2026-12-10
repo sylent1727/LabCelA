@@ -303,6 +303,18 @@ CREATE TABLE IF NOT EXISTS tableros (
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, carpeta)
 );
+-- Pendientes que se llenan solos (1.23): por carpeta, si está encendido y hasta dónde se revisó su conversación.
+CREATE TABLE IF NOT EXISTS tableros_auto (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  activo INTEGER NOT NULL DEFAULT 1,
+  visto INTEGER NOT NULL DEFAULT 0,
+  ultimo INTEGER NOT NULL DEFAULT 0,
+  revisado TEXT,
+  error TEXT NOT NULL DEFAULT '',
+  cambios INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (agente, carpeta)
+);
 -- Consumo de las ventanas de Claude Code (1.22): tokens por hora UTC («2026-12-10T19») y modelo, por carpeta.
 CREATE TABLE IF NOT EXISTS consumo_ventanas (
   agente TEXT NOT NULL,

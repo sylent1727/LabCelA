@@ -294,3 +294,7 @@ a { color: var(--acento); }
 .tabla-ancha { overflow-x: auto; }
 .dias-barras span { line-height: 1.2; }
 .vt-consumo > * { flex-shrink: 0; }
+/* Llenado automático de pendientes (1.23) */
+.tablero-auto { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; font-size: .85rem; color: var(--tenue); border: 1px solid var(--borde); border-radius: 8px; padding: .4rem .6rem; }
+.tablero-auto .ico-texto { display: inline-flex; align-items: center; gap: .4rem; flex: 1; min-width: 14rem; }
+.tablero-auto .fila { gap: .6rem; }

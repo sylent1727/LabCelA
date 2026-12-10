@@ -275,6 +275,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           contexto: Math.max(0, Math.round(Number(v.contexto) || 0)), // tokens de su conversación de Claude Code (0 = no se sabe)
           memoria: v.memoria === true, // tiene .labcel/memoria
           relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
+          actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
         })).filter((v) => v.pane)
       }
       // Notas de memoria que cambiaron (por carpeta).
@@ -518,9 +519,18 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       ).run(e.nombre, v.carpeta, v.sesion, JSON.stringify(nueva))
       const { texto, ...resto } = c
       e.cola.push({ tipo: 'tablero', pane: v.pane, cambio: c.accion === 'agregar' ? c : resto })
-      registrar(db, usuario.id, `pendiente_${c.accion}`, `${e.nombre} › ${v.sesion} › ${c.accion === 'estado' ? `[${c.estado}] ` : ''}${taparSecretos(texto || '')}${c.quien ? ` → ${c.quien}` : ''}`)
+      registrar(db, usuario.id, `pendiente_${usuario.bitacora === 'auto' ? 'auto_' : ''}${c.accion}`, `${e.nombre} › ${v.sesion} › ${c.accion === 'estado' ? `[${c.estado}] ` : ''}${taparSecretos(texto || '')}${c.quien ? ` → ${c.quien}` : ''}`)
       return { ok: true, id: c.id }
     },
+    // Llenado automático (1.23): lo que el obrero sacó de la conversación (sin revisar permisos de persona).
+    cambioAutomatico(usuario, e, v, cambio) {
+      return this._cambiarTablero(usuario, e, v, cambio)
+    },
+    // Todas las ventanas de los agentes conectados.
+    vivas() {
+      return [...agentes.values()].filter(vivo).flatMap((e) => e.ventanas.map((v) => ({ e, v })))
+    },
+    buscarVentana: (agenteId, pane) => buscar(agenteId, pane),
     // Desde la ventana (quien tiene acceso). Borrar: solo admin/dev.
     cambiarTablero(usuario, agenteId, pane, cambio) {
       const { e, v } = buscar(agenteId, pane)

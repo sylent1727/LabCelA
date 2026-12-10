@@ -723,7 +723,11 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       const i = info.get(v.pane)
       if (i && i.carpeta === v.carpeta && ahora - i.cuando < CADA_INFO) continue
       const archivo = archivoDeSesion(casa, v.carpeta)
-      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo })
+      let actividad = 0
+      try {
+        if (archivo) actividad = Math.round(fs.statSync(archivo).mtimeMs)
+      } catch {}
+      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad })
     }
     for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
   }
@@ -894,6 +898,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const v of ventanas) {
       const i = info.get(v.pane)
       v.contexto = i?.tokens || 0
+      v.actividad = i?.actividad || 0 // última vez que se movió su conversación (ms)
       v.memoria = !!i?.memoria
       v.relevo = relevos.get(v.pane)?.fase || ''
     }
