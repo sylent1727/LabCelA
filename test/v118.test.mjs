@@ -116,7 +116,7 @@ test('asistentes: quién los ve, respuesta con su conversación, «a fondo» con
     assert.deepEqual((await (await dePedro('GET', '/api/yo')).json()).asistentes, [])
     assert.equal((await dePedro('POST', '/api/conversaciones', { asistente_id: id })).status, 403)
     const lista = await (await deJulio('GET', '/api/asistentes')).json()
-    assert.deepEqual(lista, [{ id, nombre: 'Asistente', descripcion: 'Pendientes de la oficina', conectado: true, fondo: true, tareas: false }])
+    assert.deepEqual(lista, [{ id, nombre: 'Asistente', descripcion: 'Pendientes de la oficina', conectado: true, fondo: true, tareas: false, pagina: false }])
 
     // 1) Barato: con su conversación reciente. No toca su ventana ni a Claude Code.
     const conv = (await (await deJulio('POST', '/api/conversaciones', { asistente_id: id })).json()).id

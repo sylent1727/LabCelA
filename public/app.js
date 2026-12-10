@@ -251,7 +251,8 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null })
+  $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
   $('#vt-nombre').textContent = titulo
   $('#vt-pantalla').innerHTML = '<span style="opacity:.6">Conectando…</span>'
@@ -262,6 +263,7 @@ async function elegirVentana(agente, pane, titulo) {
   while (vt.agente === agente && vt.pane === pane && vtVisible()) {
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
+    else if (vt.modo === 'pagina') await vtLeerPagina(agente, pane)
     else await vtLeerPantalla(agente, pane)
     await new Promise((ok) => setTimeout(ok, 350))
   }
@@ -343,6 +345,74 @@ async function vtLeerMemoria(agente, pane) {
       .catch((e) => alert(e.message)),
   )
 }
+
+// ---------- página de la ventana (1.20) ----------
+// La arma Claude Code en su carpeta (.labcel/pagina/index.html) y el equipo la consulta aquí sin preguntarle: no gasta.
+// Va en un iframe aislado por la cabecera CSP «sandbox» del servidor (origen propio): no puede leer ni tocar LabCel.
+// Sin el atributo sandbox en el iframe: algunos navegadores con bloqueadores no cargan esos marcos.
+const hace = (fecha) => {
+  if (!fecha) return ''
+  const min = Math.round((Date.now() - new Date(fecha.replace(' ', 'T') + 'Z')) / 60000)
+  return min < 1 ? 'hace un momento' : min < 60 ? `hace ${min} min` : min < 1440 ? `hace ${Math.round(min / 60)} h` : `hace ${Math.round(min / 1440)} días`
+}
+async function vtLeerPagina(agente, pane) {
+  if (vt.pagina && Date.now() - vt.pagina.cuando < 5000) return
+  const base = `/api/ventanas/${agente}/${encodeURIComponent(pane)}/pagina`
+  let d
+  try {
+    d = await api('GET', base)
+  } catch (e) {
+    $('#vt-pagina-barra').innerHTML = `<p class="error">${esc(e.message)}</p>`
+    vt.pagina = { cuando: Date.now(), clave: '' }
+    return
+  }
+  if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'pagina') return
+  const clave = JSON.stringify(d)
+  if (vt.pagina?.clave === clave) return void (vt.pagina.cuando = Date.now())
+  if ($('#vt-pagina-barra').contains(document.activeElement) && document.activeElement.matches('input')) return
+  const recargar = vt.pagina?.actualizado !== d.actualizado || !vt.pagina
+  vt.pagina = { cuando: Date.now(), clave, actualizado: d.actualizado }
+  const admin = esAdminRol(yo?.usuario?.rol)
+  $('#vt-pagina-barra').innerHTML = `
+    <span>${d.tiene ? `🌐 Actualizada ${esc(hace(d.actualizado))}` : d.error ? `<span class="error">⚠️ ${esc(d.error)}</span>` : '<span class="tenue">Esta ventana todavía no tiene página.</span>'}</span>
+    ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">↗ Abrir su página web</a>` : ''}
+    ${admin ? `<button type="button" id="vt-pagina-pedir" title="Le escribe a la ventana que arme o ponga al día su página (gasta una vez; luego todos la consultan gratis)">${d.tiene ? '🔄 Pedir que la actualice' : '✨ Pedir que la arme'}</button>
+      <input type="url" id="vt-pagina-url" placeholder="¿Ya tiene página web? Pega su dirección (https://…)" value="${esc(d.url || '')}">
+      <button type="button" id="vt-pagina-guardar">Guardar dirección</button>` : ''}`
+  if (recargar) $('#vt-pagina-marco').src = d.tiene || d.error ? `${base}/ver?v=${encodeURIComponent(d.actualizado || '')}` : 'about:blank'
+  $('#vt-pagina-marco').hidden = !(d.tiene || d.error)
+  $('#vt-pagina-pedir')?.addEventListener('click', () => {
+    if (!confirm('¿Pedirle a esta ventana que arme o actualice su página? Se escribe la petición en su conversación (como si la tecleara alguien). Hazlo cuando no esté trabajando en otra cosa.')) return
+    api('POST', base, { pedir: true })
+      .then(() => alert('Listo: se lo pedí. La página aparece aquí sola cuando la termine.'))
+      .catch((e) => alert(e.message))
+  })
+  $('#vt-pagina-guardar')?.addEventListener('click', () =>
+    api('POST', base, { url: $('#vt-pagina-url').value })
+      .then(() => (vt.pagina = null))
+      .catch((e) => alert(e.message)),
+  )
+}
+// La página de un asistente, desde el Chat (para quien puede usar el asistente).
+async function verPaginaAsistente(a) {
+  const dlg = $('#pagina-dialogo')
+  $('#pagina-dialogo-titulo').textContent = `🌐 Página de «${a.nombre}»`
+  $('#pagina-dialogo-info').textContent = 'Cargando…'
+  const marco = $('#pagina-dialogo-marco')
+  marco.src = 'about:blank'
+  dlg.showModal()
+  try {
+    const d = await api('GET', `/api/asistentes/${a.id}/pagina`)
+    $('#pagina-dialogo-info').innerHTML = `${d.tiene ? `Actualizada ${esc(hace(d.actualizado))}. Consultarla no gasta.` : d.error ? esc(d.error) : 'Todavía no tiene página.'}
+      ${d.url ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">↗ Abrir su página web</a>` : ''}`
+    marco.hidden = !(d.tiene || d.error)
+    if (d.tiene || d.error) marco.src = `/api/asistentes/${a.id}/pagina/ver?v=${encodeURIComponent(d.actualizado || '')}`
+  } catch (e) {
+    $('#pagina-dialogo-info').textContent = e.message
+  }
+}
+$('#pagina-dialogo-cerrar').addEventListener('click', () => $('#pagina-dialogo').close())
+$('#pagina-dialogo').addEventListener('close', () => ($('#pagina-dialogo-marco').src = 'about:blank'))
 
 // ---------- la ventana como chat (la conversación de Claude Code) ----------
 async function vtLeerChat(agente, pane) {
@@ -435,7 +505,9 @@ function vtModo(modo) {
   $$('[data-vt-modo]').forEach((b) => b.classList.toggle('activa', b.dataset.vtModo === modo))
   $('#vt-chat').hidden = modo !== 'chat'
   $('#vt-memoria').hidden = modo !== 'memoria'
-  vt.memoria = null
+  $('#vt-pagina').hidden = modo !== 'pagina'
+  vt.memoria = vt.pagina = null
+  if (modo !== 'pagina') $('#vt-pagina-marco').src = 'about:blank'
   $('#vt-marco').hidden = $('#vt-teclas').hidden = modo !== 'pantalla'
   if (modo !== 'chat') $('#vt-aviso').hidden = true
   if (modo === 'pantalla' && vt.agente !== null) vtEnfocar()
@@ -542,8 +614,11 @@ function ponerModoAsistente(a) {
   $('#form-chat').classList.toggle('con-asistente', !!a)
   if (a) {
     if (aFondo) ponerAFondo(false)
+    const conPagina = asistentePorId(a.id)?.pagina ?? a.pagina
     banda.innerHTML = `<strong>🤖 Hablando con «${esc(a.nombre)}»</strong>${a.descripcion ? ` · ${esc(a.descripcion)}` : ''}
-      <small class="tenue">LabCel contesta con lo que el asistente lleva en su conversación de trabajo. No se escribe nada en su ventana.</small>`
+      ${conPagina ? '<button type="button" class="enlace" id="ver-pagina-asistente" title="Consulta su página sin preguntarle (no gasta)">🌐 Ver su página</button>' : ''}
+      <small class="tenue">LabCel contesta con lo que el asistente lleva en su conversación de trabajo. No se escribe nada en su ventana.${conPagina ? ' Muchas cosas ya están en su página: revísala primero.' : ''}</small>`
+    $('#ver-pagina-asistente')?.addEventListener('click', () => verPaginaAsistente(a))
     $('#entrada').placeholder = `Pregúntale a «${a.nombre}»… (Enter envía)`
   } else ponerAFondo(aFondo)
   $$('#asistentes-lateral button').forEach((b) => b.classList.toggle('activo', !!a && b.textContent === `🤖 ${a.nombre}`))

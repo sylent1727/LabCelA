@@ -147,16 +147,40 @@ const PLANTILLAS = {
   reglas: '# Reglas\n\nReglas de este proyecto que siempre hay que seguir.\n',
 }
 const MARCA_BLOQUE = '<!-- LabCel: memoria del proyecto -->'
+const FIN_BLOQUE = '<!-- /LabCel -->'
 const BLOQUE = [
   MARCA_BLOQUE,
   '## Memoria del proyecto (LabCel)',
   'Estas notas son tu memoria entre conversaciones. Léelas antes de empezar. Al terminar algo importante, actualízalas (breve: no copies la conversación). En pendientes.md, «EN CURSO» dice qué estabas haciendo y el siguiente paso exacto.',
   ...NOTAS.map((n) => `@.labcel/memoria/${n}.md`),
-  '<!-- /LabCel -->',
+  '',
+  '## Página de esta ventana (LabCel)',
+  'El equipo consulta .labcel/pagina/index.html en LabCel para no tener que preguntarte todo (no gasta tokens). Un solo archivo HTML, sin recursos externos, en español y que se lea bien en celular. Cuando cambie algo que el equipo pregunta seguido (avance, pendientes por persona, datos clave), actualízala. Nunca pongas llaves, contraseñas ni datos privados de clientes.',
+  FIN_BLOQUE,
   '',
 ].join('\n')
 const MARCA_LISTA = 'MEMORIA_LISTA'
-const PERMISOS_MEMORIA = ['Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)']
+const PERMISOS_MEMORIA = ['Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)', 'Edit(./.labcel/pagina/**)', 'Write(./.labcel/pagina/**)', 'Read(./.labcel/pagina/**)']
+// ---------- página de la ventana (1.20) ----------
+const MAX_PAGINA = 1.5 * 1024 * 1024
+const PROMPT_PAGINA =
+  '[LabCel · página] Arma o actualiza la página de esta ventana para el equipo en .labcel/pagina/index.html: un solo archivo HTML sin recursos externos (estilos y scripts dentro, sin CDN ni fuentes de internet), en español, claro y que se lea bien en celular. Pon lo que el equipo te pregunta seguido: en qué va, pendientes por persona, datos clave, enlaces útiles y cómo pedirte cosas. Nada de llaves, contraseñas ni datos privados de clientes. No hagas nada más. Al terminar responde solo: PAGINA_LISTA'
+// La página que la ventana tiene para el equipo: .labcel/pagina/index.html (o index.md). null si no tiene.
+function leerPagina(carpeta) {
+  for (const [nombre, tipo] of [['index.html', 'html'], ['index.md', 'md']]) {
+    const archivo = path.join(carpeta, '.labcel', 'pagina', nombre)
+    let st
+    try {
+      st = fs.statSync(archivo)
+    } catch {
+      continue
+    }
+    if (!st.isFile()) continue
+    if (st.size > MAX_PAGINA) return { tipo, error: `La página pesa ${Math.round(st.size / 1024)} KB (máximo ${MAX_PAGINA / 1024} KB): quítale imágenes pesadas.`, marca: `${st.mtimeMs}:${st.size}` }
+    return { tipo, contenido: fs.readFileSync(archivo, 'utf8'), marca: `${st.mtimeMs}:${st.size}` }
+  }
+  return null
+}
 const PROMPT_GUARDAR =
   '[LabCel · relevo] Tu conversación ya es larga y la voy a limpiar. Antes, actualiza tus notas en .labcel/memoria/: contexto.md (qué es el proyecto y cómo está ahora), decisiones.md (agrega lo que se decidió y por qué), pendientes.md (arriba, en «EN CURSO», lo que estabas haciendo y el siguiente paso exacto; abajo lo que falta) y reglas.md (solo si hay una regla nueva). Breve y concreto; no borres lo que sigue vigente. No hagas nada más. Al terminar responde solo: ' + MARCA_LISTA
 const PROMPT_RETOMAR =
@@ -187,6 +211,15 @@ function iniciarMemoria(carpeta) {
   const local = path.join(carpeta, 'CLAUDE.local.md')
   const previo = fs.existsSync(local) ? fs.readFileSync(local, 'utf8') : ''
   if (!previo.includes(MARCA_BLOQUE)) fs.writeFileSync(local, (previo && !previo.endsWith('\n') ? previo + '\n\n' : previo ? previo + '\n' : '') + BLOQUE)
+  else {
+    // Bloque de una versión anterior: se cambia por el de ahora (lo demás del archivo no se toca).
+    const ini = previo.indexOf(MARCA_BLOQUE)
+    const fin = previo.indexOf(FIN_BLOQUE, ini)
+    if (fin > ini) {
+      const actual = previo.slice(ini, fin + FIN_BLOQUE.length) + '\n'
+      if (actual !== BLOQUE) fs.writeFileSync(local, previo.slice(0, ini) + BLOQUE + previo.slice(fin + FIN_BLOQUE.length).replace(/^\n/, ''))
+    }
+  }
   // Que pueda actualizar SUS notas sin pedir permiso cada vez (si no, el relevo se queda esperando un «sí»). Solo esa
   // carpeta, en los ajustes locales del proyecto (Claude Code no los sube a git). Si el archivo no es JSON válido, no se toca.
   const ajustes = path.join(carpeta, '.claude', 'settings.local.json')
@@ -277,6 +310,8 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   const PAUSA_RELEVO = ritmo.pausa ?? 10 * 60000 // entre un relevo automático y otro de la misma ventana
   const info = new Map() // pane → { cuando, tokens, memoria, carpeta }
   const notasEnviadas = new Map() // carpeta → texto de las notas ya mandado
+  const paginasEnviadas = new Map() // carpeta → marca (fecha:tamaño) de la página ya mandada
+  let revisoArchivos = 0
   let reglasRelevo = new Map() // pane → umbral (tokens)
   const pedidosRelevo = new Set() // panes con «relevar ahora»
   const relevos = new Map() // pane → { fase, desde, archivo, tam, libres, ultimo }
@@ -482,6 +517,31 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
   }
+  // Páginas (.labcel/pagina) que cambiaron desde la última vez, por carpeta. Se revisan cada CADA_INFO.
+  function paginasNuevas() {
+    const r = {}
+    let peso = 0
+    for (const carpeta of new Set(ventanas.map((v) => v.carpeta).filter(Boolean))) {
+      let p = null
+      try {
+        p = leerPagina(carpeta)
+      } catch (e) {
+        p = { tipo: 'html', error: e.message, marca: 'error' }
+      }
+      const marca = p ? p.marca : ''
+      const antes = paginasEnviadas.get(carpeta)
+      if (antes === marca || (antes === undefined && !p)) {
+        paginasEnviadas.set(carpeta, marca) // igual que antes, o nunca tuvo
+        continue
+      }
+      const tam = p?.contenido?.length || 0
+      if (peso && peso + tam > 3 * 1024 * 1024) continue // va en la siguiente vuelta (el servidor acepta hasta 8 MB)
+      peso += tam
+      paginasEnviadas.set(carpeta, marca)
+      r[carpeta] = p ? { tipo: p.tipo, contenido: p.contenido || '', error: p.error || '' } : { borrada: true }
+    }
+    return r
+  }
   // Notas que cambiaron desde la última vez (por carpeta).
   function notasNuevas() {
     const r = {}
@@ -571,6 +631,13 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const p of relevos.keys()) if (!ventanas.some((v) => v.pane === p)) relevos.delete(p)
   }
 
+  // Notas y páginas: cada CADA_INFO (no en cada vuelta rápida de 0.3 s).
+  function archivosNuevos() {
+    if (Date.now() - revisoArchivos < CADA_INFO) return {}
+    revisoArchivos = Date.now()
+    return { memorias: notasNuevas(), paginas: paginasNuevas() }
+  }
+
   async function ciclo() {
     ventanas = await listar()
     actualizarInfo()
@@ -585,7 +652,11 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       v.memoria = !!i?.memoria
       v.relevo = relevos.get(v.pane)?.fase || ''
     }
-    if (vueltas % 100 === 0) notasEnviadas.clear() // por si el servidor se reinició
+    if (vueltas % 100 === 0) {
+      // Por si el servidor se reinició y lo perdió.
+      notasEnviadas.clear()
+      paginasEnviadas.clear()
+    }
     // Cada 10 vueltas manda todo de nuevo (por si el servidor se reinició y lo perdió).
     if (++vueltas % 10 === 0) ultimo.clear()
     const pantallas = {}
@@ -612,7 +683,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, memorias: notasNuevas(), fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
@@ -635,6 +706,19 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
       if (o.tipo === 'relevo') {
         pedidosRelevo.add(String(o.pane))
+        continue
+      }
+      if (o.tipo === 'pagina_pedir') {
+        const v = ventanas.find((x) => x.pane === String(o.pane))
+        try {
+          if (!v) throw new Error('esa ventana ya no existe')
+          iniciarMemoria(v.carpeta) // permisos para escribir .labcel/pagina e instrucciones al día
+          fs.mkdirSync(path.join(v.carpeta, '.labcel', 'pagina'), { recursive: true })
+          await escribir(v.pane, PROMPT_PAGINA)
+          anotar(`página pedida en %${v.pane}`)
+        } catch (e) {
+          aviso = `No pude pedir la página: ${e.message}`
+        }
         continue
       }
       if (o.tipo === 'memoria_iniciar') {
@@ -682,7 +766,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, PROMPT_GUARDAR, PROMPT_RETOMAR }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

@@ -12,7 +12,7 @@ import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
 import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
-import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas } from './ventanas.js'
+import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -42,6 +42,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const json = (res, codigo, datos) => {
     res.writeHead(codigo, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     res.end(JSON.stringify(datos))
+  }
+  // Página de una ventana o asistente: aislada con CSP (ver CSP_PAGINA), nunca en la misma página de LabCel.
+  const mandarPagina = (res, pg) => {
+    const html = pg.html || `<!doctype html><meta charset="utf-8"><p style="font:15px system-ui;padding:16px">${pg.error ? 'La página tiene un problema: ' + pg.error.replace(/[<>&]/g, '') : 'Esta ventana todavía no tiene página.'}</p>`
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': CSP_PAGINA, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
+    res.end(html)
   }
   // crudo = true: devuelve los bytes tal cual (p. ej. una sesión comprimida), sin leerlos como JSON.
   const leerCuerpo = (req, max = 2 * 1024 * 1024, crudo = false) =>
@@ -107,7 +113,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       ventanas: usaVentanas(db, u),
-      asistentes: asistentesDe(db, u).map((a) => ({ id: a.id, nombre: a.nombre, descripcion: a.descripcion })),
+      asistentes: asistentesDe(db, u).map((a) => {
+        const pg = ventanas.paginaAsistente(a.agente, a.sesion)
+        return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url }
+      }),
       version: VERSION,
     })
   })
@@ -144,7 +153,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       } catch {
         conectado = false
       }
-      return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, conectado, fondo: a.fondo && ventanas.fondoDisponible(a.agente), tareas: a.tareas }
+      const pg = ventanas.paginaAsistente(a.agente, a.sesion)
+      return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, conectado, fondo: a.fondo && ventanas.fondoDisponible(a.agente), tareas: a.tareas, pagina: pg.tiene || !!pg.url }
     }))
   })
   // «Pasárselo al asistente»: la tarea se escribe en su ventana (solo si el admin lo permitió para ese asistente).
@@ -152,6 +162,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const a = asistentePara(db, u, p.id)
     if (!a.tareas) throw error(403, `A «${a.nombre}» no se le pueden pasar tareas desde LabCel (lo enciende un administrador)`)
     json(res, 200, ventanas.mandarASesion(u, a.agente, a.sesion, cuerpo.texto))
+  })
+  // La página del asistente: la consulta quien puede usar el asistente, sin preguntarle (no gasta).
+  ruta('GET', '/api/asistentes/:id/pagina', async (req, res, { u, p }) => {
+    const a = asistentePara(db, u, p.id)
+    const { html, ...info } = ventanas.paginaAsistente(a.agente, a.sesion)
+    json(res, 200, { ...info, nombre: a.nombre })
+  })
+  ruta('GET', '/api/asistentes/:id/pagina/ver', async (req, res, { u, p }) => {
+    const a = asistentePara(db, u, p.id)
+    mandarPagina(res, ventanas.paginaAsistente(a.agente, a.sesion))
   })
   ruta('DELETE', '/api/conversaciones/:id', async (req, res, { u, p }) => {
     db.prepare('DELETE FROM conversaciones WHERE id = ? AND usuario_id = ?').run(p.id, u.id)
@@ -400,7 +420,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const a = agenteDeToken(db, llaveDe(req))
     if (!a) throw error(401, 'Llave de ventanas inválida o quitada')
     json(res, 200, ventanas.sync(a, cuerpo))
-  }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
+  }, { publica: true, sinCsrf: true, max: 8 * 1024 * 1024 })
   ruta('GET', '/api/ventanas', async (req, res, { u }) => {
     const lista = ventanas.lista().map((a) => ({
       ...a,
@@ -438,6 +458,20 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/ventanas/:agente/:pane/memoria', async (req, res, { u, p }) => json(res, 200, ventanas.iniciarMemoria(u, p.agente, p.pane)), { admin: true })
   ruta('POST', '/api/ventanas/:agente/:pane/relevo', async (req, res, { u, p, cuerpo }) =>
     json(res, 200, ventanas.ponerRelevo(u, p.agente, p.pane, { activo: cuerpo.activo, umbral: cuerpo.umbral, ahora: cuerpo.ahora === true })), { admin: true })
+  // Página de la ventana (1.20): la ve quien ve la ventana; pedirla a Claude y poner un enlace, solo admin/dev.
+  ruta('GET', '/api/ventanas/:agente/:pane/pagina', async (req, res, { u, p }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    const { html, ...info } = ventanas.pagina(p.agente, p.pane)
+    json(res, 200, info)
+  })
+  ruta('GET', '/api/ventanas/:agente/:pane/pagina/ver', async (req, res, { u, p }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    mandarPagina(res, ventanas.pagina(p.agente, p.pane))
+  })
+  ruta('POST', '/api/ventanas/:agente/:pane/pagina', async (req, res, { u, p, cuerpo }) => {
+    if (cuerpo.pedir === true) return json(res, 200, ventanas.pedirPagina(u, p.agente, p.pane))
+    json(res, 200, ventanas.ponerEnlace(u, p.agente, p.pane, cuerpo.url))
+  }, { admin: true })
   // Abrir una ventana nueva corre Claude Code en esa cuenta: solo admin/dev.
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 

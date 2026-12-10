@@ -237,3 +237,13 @@ a { color: var(--acento); }
 .vt-medidor { height: 8px; border-radius: 4px; background: var(--borde, #ddd); overflow: hidden; }
 .vt-medidor span { display: block; height: 100%; background: var(--acento, #c0582b); }
 .vt-memoria .fila { flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+/* Página de cada ventana (1.20): va en un iframe aislado */
+.vt-pagina { flex: 1; display: flex; flex-direction: column; gap: .5rem; min-height: 0; padding-top: .4rem; }
+.pagina-barra { flex-wrap: wrap; gap: .5rem; align-items: center; }
+.pagina-barra input[type=url] { flex: 1; min-width: 12rem; }
+.pagina-marco { flex: 1; width: 100%; min-height: 300px; border: 1px solid var(--borde, #ddd); border-radius: 8px; background: #fff; }
+.pagina-dialogo { width: min(1100px, 96vw); height: 90vh; padding: .6rem; border: 1px solid var(--borde, #ddd); border-radius: 10px; }
+.pagina-dialogo[open] { display: flex; flex-direction: column; gap: .5rem; }
+.pagina-dialogo #pagina-dialogo-cerrar { margin-left: auto; }
+.banda-asistente .enlace { margin-left: .4rem; }

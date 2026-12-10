@@ -279,6 +279,27 @@ CREATE TABLE IF NOT EXISTS relevos (
   actualizado_por TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (agente, sesion)
 );
+-- Página de cada ventana (1.20): la arma Claude Code en <carpeta>/.labcel/pagina/index.html (o .md) y el agente la
+-- sube cuando cambia. El equipo la consulta sin preguntarle a la ventana (cero tokens). «sesion» = la última sesión de
+-- tmux vista con esa carpeta (para encontrarla aunque el agente esté desconectado).
+CREATE TABLE IF NOT EXISTS paginas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  sesion TEXT NOT NULL DEFAULT '',
+  tipo TEXT NOT NULL DEFAULT 'html',
+  contenido TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, carpeta)
+);
+-- Dirección de una página que ya existe en otro lado (p. ej. la web de un proyecto), por agente + sesión.
+CREATE TABLE IF NOT EXISTS paginas_enlaces (
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  url TEXT NOT NULL,
+  actualizado_por TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (agente, sesion)
+);
 
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (

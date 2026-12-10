@@ -19,6 +19,60 @@ const MAX_TEXTO = 8000
 export const NOTAS = ['contexto', 'decisiones', 'pendientes', 'reglas']
 const MAX_NOTA = 20000
 export const UMBRAL_RELEVO = { min: 30000, normal: 100000, max: 180000 } // tokens de la conversación
+export const MAX_PAGINA = 1.5 * 1024 * 1024
+const escapar = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+// Markdown sencillo → HTML (títulos, negritas, listas, código y párrafos). Todo escapado antes.
+export function mdAHtml(md) {
+  const enLinea = (t) => escapar(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>')
+  const out = []
+  let lista = false
+  let codigo = null
+  for (const l of String(md).split(/\r?\n/)) {
+    if (codigo !== null) {
+      if (/^```/.test(l)) {
+        out.push(`<pre>${escapar(codigo.join('\n'))}</pre>`)
+        codigo = null
+      } else codigo.push(l)
+      continue
+    }
+    if (/^```/.test(l)) {
+      codigo = []
+      continue
+    }
+    const item = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(l)
+    if (item && !lista) {
+      out.push('<ul>')
+      lista = true
+    }
+    if (!item && lista) {
+      out.push('</ul>')
+      lista = false
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(l)
+    if (h) out.push(`<h${Math.min(h[1].length, 3)}>${enLinea(h[2])}</h${Math.min(h[1].length, 3)}>`)
+    else if (item) out.push(`<li>${enLinea(item[1])}</li>`)
+    else if (l.trim()) out.push(`<p>${enLinea(l)}</p>`)
+  }
+  if (lista) out.push('</ul>')
+  if (codigo) out.push(`<pre>${escapar(codigo.join('\n'))}</pre>`)
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:15px/1.5 system-ui,sans-serif;max-width:860px;margin:0 auto;padding:16px;color:#1f2328}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto}code{background:#f4f4f5;padding:1px 4px;border-radius:4px}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#1b1b1f}pre,code{background:#2a2a30}}</style>${out.join('\n')}`
+}
+// La página va aislada: origen propio (sandbox sin allow-same-origin), sin pedir nada a ningún servidor (ni a LabCel)
+// y sin poder cambiar la pantalla de LabCel. Sus enlaces se abren aparte.
+export const CSP_PAGINA = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: https:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
+// Solo direcciones http(s) normales para el enlace de una página que ya existe.
+export function limpiarUrl(url) {
+  const t = String(url ?? '').trim()
+  if (!t) return ''
+  let u
+  try {
+    u = new URL(t)
+  } catch {
+    throw Object.assign(new Error('Esa dirección no es válida (debe empezar con https://)'), { codigo: 400 })
+  }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password || t.length > 500) throw Object.assign(new Error('Solo direcciones http(s) sin usuario ni contraseña'), { codigo: 400 })
+  return u.href
+}
 // Teclas especiales que se pueden mandar (nombres de tmux send-keys). Nada más.
 export const TECLAS = new Set([
   'Enter', 'Escape', 'Tab', 'BTab', 'BSpace', 'DC', 'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PPage', 'NPage',
@@ -180,6 +234,23 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
              pendientes = excluded.pendientes, reglas = excluded.reglas, actualizado = datetime('now')`,
         ).run(e.nombre, String(carpeta).slice(0, 300), ...t)
       }
+      // Páginas que cambiaron (por carpeta): { tipo, contenido, error } o { borrada: true }.
+      for (const [carpeta, pg] of Object.entries(cuerpo.paginas || {}).slice(0, 20)) {
+        if (!pg || typeof pg !== 'object') continue
+        const c = String(carpeta).slice(0, 300)
+        if (pg.borrada === true) {
+          db.prepare('DELETE FROM paginas WHERE agente = ? AND carpeta = ?').run(e.nombre, c)
+          continue
+        }
+        const sesion = e.ventanas.find((v) => v.carpeta === c)?.sesion || ''
+        const contenido = String(pg.contenido || '')
+        const error = String(pg.error || '').slice(0, 300) || (contenido.length > MAX_PAGINA ? 'La página es demasiado grande' : '')
+        db.prepare(
+          `INSERT INTO paginas (agente, carpeta, sesion, tipo, contenido, error) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(agente, carpeta) DO UPDATE SET sesion = CASE WHEN excluded.sesion = '' THEN paginas.sesion ELSE excluded.sesion END,
+             tipo = excluded.tipo, contenido = excluded.contenido, error = excluded.error, actualizado = datetime('now')`,
+        ).run(e.nombre, c, sesion, pg.tipo === 'md' ? 'md' : 'html', error ? '' : taparSecretos(contenido), error)
+      }
       for (const [pane, p] of Object.entries(cuerpo.pantallas || {})) {
         if (!p || typeof p.texto !== 'string') continue
         const previa = e.pantallas.get(pane)
@@ -270,6 +341,48 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         registrar(db, usuario.id, 'relevo_ahora', `${e.nombre} › ${v.sesion}`)
       }
       return { ok: true }
+    },
+
+    // ---------- página de la ventana (1.20) ----------
+    // La página de una carpeta + el enlace de la sesión. Sin la ventana viva se busca la última de esa sesión.
+    paginaPorSesion(agente, sesion, carpeta) {
+      const fila = carpeta
+        ? db.prepare('SELECT * FROM paginas WHERE agente = ? AND carpeta = ?').get(agente, carpeta)
+        : db.prepare('SELECT * FROM paginas WHERE agente = ? AND sesion = ? ORDER BY actualizado DESC LIMIT 1').get(agente, sesion)
+      const enlace = db.prepare('SELECT url FROM paginas_enlaces WHERE agente = ? AND sesion = ?').get(agente, sesion)?.url || ''
+      return {
+        tiene: !!fila && !fila.error,
+        tipo: fila?.tipo || '',
+        error: fila?.error || '',
+        actualizado: fila?.actualizado || null,
+        url: enlace,
+        html: fila && !fila.error ? (fila.tipo === 'md' ? mdAHtml(fila.contenido) : fila.contenido) : '',
+      }
+    },
+    pagina(agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      return { ...this.paginaPorSesion(e.nombre, v.sesion, v.carpeta), carpeta: v.carpeta }
+    },
+    // La de un asistente (agente y sesión por nombre); funciona aunque su servidor no esté conectado.
+    paginaAsistente(agente, sesion) {
+      const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))
+      const v = e?.ventanas.find((x) => x.sesion === sesion)
+      return this.paginaPorSesion(agente, sesion, v?.carpeta)
+    },
+    // Pedirle a Claude Code que arme o actualice la página (se escribe en su ventana).
+    pedirPagina(usuario, agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      e.cola.push({ tipo: 'pagina_pedir', pane: v.pane })
+      registrar(db, usuario.id, 'pagina_pedir', `${e.nombre} › ${v.sesion} › ${v.carpeta}`)
+      return { ok: true }
+    },
+    ponerEnlace(usuario, agenteId, pane, url) {
+      const { e, v } = buscar(agenteId, pane)
+      const u = limpiarUrl(url)
+      if (u) db.prepare('INSERT INTO paginas_enlaces (agente, sesion, url, actualizado_por) VALUES (?, ?, ?, ?) ON CONFLICT(agente, sesion) DO UPDATE SET url = excluded.url, actualizado_por = excluded.actualizado_por').run(e.nombre, v.sesion, u, usuario.usuario)
+      else db.prepare('DELETE FROM paginas_enlaces WHERE agente = ? AND sesion = ?').run(e.nombre, v.sesion)
+      registrar(db, usuario.id, 'pagina_enlace', `${e.nombre} › ${v.sesion} › ${u || 'quitado'}`)
+      return { ok: true, url: u }
     },
 
     // ---------- para los asistentes (por nombre de agente y de sesión de tmux) ----------
