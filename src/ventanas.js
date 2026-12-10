@@ -16,6 +16,9 @@ const MIRANDO_MS = 6000 // una ventana se sigue mandando hasta 6 s después de l
 const VIVO_MS = 15000 // agente sin llamar en 15 s = desconectado
 const MAX_PANTALLA = 400 * 1024
 const MAX_TEXTO = 8000
+export const NOTAS = ['contexto', 'decisiones', 'pendientes', 'reglas']
+const MAX_NOTA = 20000
+export const UMBRAL_RELEVO = { min: 30000, normal: 100000, max: 180000 } // tokens de la conversación
 // Teclas especiales que se pueden mandar (nombres de tmux send-keys). Nada más.
 export const TECLAS = new Set([
   'Enter', 'Escape', 'Tab', 'BTab', 'BSpace', 'DC', 'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PPage', 'NPage',
@@ -162,7 +165,20 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           programa: String(v.programa || '').slice(0, 40),
           ancho: Number(v.ancho) || 0,
           alto: Number(v.alto) || 0,
+          contexto: Math.max(0, Math.round(Number(v.contexto) || 0)), // tokens de su conversación de Claude Code (0 = no se sabe)
+          memoria: v.memoria === true, // tiene .labcel/memoria
+          relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
         })).filter((v) => v.pane)
+      }
+      // Notas de memoria que cambiaron (por carpeta).
+      for (const [carpeta, m] of Object.entries(cuerpo.memorias || {}).slice(0, 50)) {
+        if (!m || typeof m !== 'object') continue
+        const t = NOTAS.map((n) => taparSecretos(String(m[n] || '').slice(0, MAX_NOTA)))
+        db.prepare(
+          `INSERT INTO memorias (agente, carpeta, contexto, decisiones, pendientes, reglas) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(agente, carpeta) DO UPDATE SET contexto = excluded.contexto, decisiones = excluded.decisiones,
+             pendientes = excluded.pendientes, reglas = excluded.reglas, actualizado = datetime('now')`,
+        ).run(e.nombre, String(carpeta).slice(0, 300), ...t)
       }
       for (const [pane, p] of Object.entries(cuerpo.pantallas || {})) {
         if (!p || typeof p.texto !== 'string') continue
@@ -197,7 +213,10 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       for (const pane of e.chats.keys()) if (!chat.includes(pane)) e.chats.delete(pane) // nadie la ve: se suelta
       const reiniciarChat = chat.filter((pane) => !e.chats.has(pane))
       const ordenes = e.cola.splice(0)
-      return { mirar, chat, reiniciarChat, ordenes }
+      // Ventanas con relevo automático encendido (por sesión de tmux).
+      const reglas = new Map(db.prepare('SELECT sesion, umbral FROM relevos WHERE agente = ? AND activo = 1').all(e.nombre).map((r) => [r.sesion, r.umbral]))
+      const relevo = e.ventanas.filter((v) => reglas.has(v.sesion)).map((v) => ({ pane: v.pane, umbral: reglas.get(v.sesion) }))
+      return { mirar, chat, reiniciarChat, ordenes, relevo }
     },
 
     // Lado app: ¿qué agentes y ventanas hay?
@@ -209,10 +228,48 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           nombre: e.nombre,
           equipo: e.equipo,
           cuenta: e.cuenta,
-          ventanas: e.ventanas,
+          ventanas: e.ventanas.map((v) => {
+            const r = db.prepare('SELECT umbral, activo FROM relevos WHERE agente = ? AND sesion = ?').get(e.nombre, v.sesion)
+            return { ...v, relevoActivo: !!r?.activo, umbral: r?.umbral || UMBRAL_RELEVO.normal }
+          }),
           aviso: e.aviso && ahora() - e.aviso.cuando < 60000 ? e.aviso.texto : '',
           fondo: e.fondo,
         }))
+    },
+
+    // ---------- memoria y relevo (1.19) ----------
+    // Notas guardadas de la carpeta de esa ventana (o null si todavía no tiene).
+    memoria(agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      const m = db.prepare('SELECT * FROM memorias WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
+      const r = db.prepare('SELECT umbral, activo FROM relevos WHERE agente = ? AND sesion = ?').get(e.nombre, v.sesion)
+      return { relevoActivo: !!r?.activo, umbral: r?.umbral || UMBRAL_RELEVO.normal, carpeta: v.carpeta, activa: v.memoria, contexto: v.contexto, relevo: v.relevo, notas: m ? Object.fromEntries(NOTAS.map((n) => [n, m[n]])) : null, actualizado: m?.actualizado || null }
+    },
+    // Crear .labcel/memoria en la carpeta de la ventana y enlazarla para que Claude Code la lea al empezar.
+    iniciarMemoria(usuario, agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      e.cola.push({ tipo: 'memoria_iniciar', pane: v.pane })
+      registrar(db, usuario.id, 'memoria_iniciar', `${e.nombre} › ${v.sesion} › ${v.carpeta}`)
+      return { ok: true }
+    },
+    // Relevo automático por sesión: { activo, umbral } y/o { ahora: true } para hacerlo ya.
+    ponerRelevo(usuario, agenteId, pane, { activo, umbral, ahora: ya } = {}) {
+      const { e, v } = buscar(agenteId, pane)
+      if (activo !== undefined || umbral !== undefined) {
+        const previo = db.prepare('SELECT umbral, activo FROM relevos WHERE agente = ? AND sesion = ?').get(e.nombre, v.sesion)
+        const u = Math.min(UMBRAL_RELEVO.max, Math.max(UMBRAL_RELEVO.min, Math.round(Number(umbral ?? previo?.umbral ?? UMBRAL_RELEVO.normal)) || UMBRAL_RELEVO.normal))
+        const a = activo === undefined ? (previo?.activo ?? 0) : activo ? 1 : 0 // cambiar solo el tope no lo enciende
+        db.prepare(
+          `INSERT INTO relevos (agente, sesion, umbral, activo, actualizado_por) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(agente, sesion) DO UPDATE SET umbral = excluded.umbral, activo = excluded.activo, actualizado_por = excluded.actualizado_por`,
+        ).run(e.nombre, v.sesion, u, a, usuario.usuario)
+        registrar(db, usuario.id, 'relevo_ajuste', `${e.nombre} › ${v.sesion} › ${a ? `encendido (${u} tokens)` : 'apagado'}`)
+      }
+      if (ya) {
+        e.cola.push({ tipo: 'relevo', pane: v.pane })
+        registrar(db, usuario.id, 'relevo_ahora', `${e.nombre} › ${v.sesion}`)
+      }
+      return { ok: true }
     },
 
     // ---------- para los asistentes (por nombre de agente y de sesión de tmux) ----------

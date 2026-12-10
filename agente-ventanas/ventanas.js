@@ -135,6 +135,120 @@ function textoDeLinea(linea) {
   return partes.join('\n')
 }
 
+// ---------- memoria del proyecto y relevo (1.19) ----------
+// Cada proyecto lleva 4 notas cortas en <carpeta>/.labcel/memoria/. CLAUDE.local.md las importa, así Claude Code las
+// tiene al empezar cada conversación. Cuando la conversación crece, el relevo le pide actualizarlas, la limpia (/clear)
+// y la hace seguir con lo EN CURSO: no se «atonta» con contexto largo y gasta menos (no relee todo el proyecto).
+const NOTAS = ['contexto', 'decisiones', 'pendientes', 'reglas']
+const PLANTILLAS = {
+  contexto: '# Contexto\n\nQué es este proyecto, cómo está armado y en qué estado está ahora (corto).\n',
+  decisiones: '# Decisiones\n\nQué se decidió y por qué. Lo más nuevo arriba.\n',
+  pendientes: '# Pendientes\n\n## EN CURSO\n\n(nada)\n\n## Por hacer\n\n',
+  reglas: '# Reglas\n\nReglas de este proyecto que siempre hay que seguir.\n',
+}
+const MARCA_BLOQUE = '<!-- LabCel: memoria del proyecto -->'
+const BLOQUE = [
+  MARCA_BLOQUE,
+  '## Memoria del proyecto (LabCel)',
+  'Estas notas son tu memoria entre conversaciones. Léelas antes de empezar. Al terminar algo importante, actualízalas (breve: no copies la conversación). En pendientes.md, «EN CURSO» dice qué estabas haciendo y el siguiente paso exacto.',
+  ...NOTAS.map((n) => `@.labcel/memoria/${n}.md`),
+  '<!-- /LabCel -->',
+  '',
+].join('\n')
+const MARCA_LISTA = 'MEMORIA_LISTA'
+const PERMISOS_MEMORIA = ['Edit(./.labcel/memoria/**)', 'Write(./.labcel/memoria/**)', 'Read(./.labcel/memoria/**)']
+const PROMPT_GUARDAR =
+  '[LabCel · relevo] Tu conversación ya es larga y la voy a limpiar. Antes, actualiza tus notas en .labcel/memoria/: contexto.md (qué es el proyecto y cómo está ahora), decisiones.md (agrega lo que se decidió y por qué), pendientes.md (arriba, en «EN CURSO», lo que estabas haciendo y el siguiente paso exacto; abajo lo que falta) y reglas.md (solo si hay una regla nueva). Breve y concreto; no borres lo que sigue vigente. No hagas nada más. Al terminar responde solo: ' + MARCA_LISTA
+const PROMPT_RETOMAR =
+  '[LabCel · relevo] Conversación nueva. Lee tus notas de .labcel/memoria/ (contexto, decisiones, pendientes, reglas). Si en pendientes.md hay algo «EN CURSO», síguelo desde el siguiente paso; si no, responde solo «Listo, memoria cargada» y espera.'
+
+const dirMemoria = (carpeta) => path.join(carpeta, '.labcel', 'memoria')
+function leerNotas(carpeta) {
+  const dir = dirMemoria(carpeta)
+  if (!fs.existsSync(dir)) return null
+  const notas = {}
+  for (const n of NOTAS) {
+    try {
+      notas[n] = fs.readFileSync(path.join(dir, `${n}.md`), 'utf8').slice(0, 20000)
+    } catch {
+      notas[n] = ''
+    }
+  }
+  return notas
+}
+// Crea las notas (sin pisar las que ya existen), las enlaza en CLAUDE.local.md y las deja fuera de git (solo local).
+function iniciarMemoria(carpeta) {
+  const dir = dirMemoria(carpeta)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const n of NOTAS) {
+    const archivo = path.join(dir, `${n}.md`)
+    if (!fs.existsSync(archivo)) fs.writeFileSync(archivo, PLANTILLAS[n])
+  }
+  const local = path.join(carpeta, 'CLAUDE.local.md')
+  const previo = fs.existsSync(local) ? fs.readFileSync(local, 'utf8') : ''
+  if (!previo.includes(MARCA_BLOQUE)) fs.writeFileSync(local, (previo && !previo.endsWith('\n') ? previo + '\n\n' : previo ? previo + '\n' : '') + BLOQUE)
+  // Que pueda actualizar SUS notas sin pedir permiso cada vez (si no, el relevo se queda esperando un «sí»). Solo esa
+  // carpeta, en los ajustes locales del proyecto (Claude Code no los sube a git). Si el archivo no es JSON válido, no se toca.
+  const ajustes = path.join(carpeta, '.claude', 'settings.local.json')
+  try {
+    const previo = fs.existsSync(ajustes) ? JSON.parse(fs.readFileSync(ajustes, 'utf8')) : {}
+    const permitir = (previo.permissions ||= {}).allow ||= []
+    const faltan = PERMISOS_MEMORIA.filter((p) => !permitir.includes(p))
+    if (faltan.length) {
+      permitir.push(...faltan)
+      fs.mkdirSync(path.dirname(ajustes), { recursive: true })
+      fs.writeFileSync(ajustes, JSON.stringify(previo, null, 2) + '\n')
+    }
+  } catch (e) {
+    anotar(`no pude agregar el permiso de las notas en ${ajustes}: ${e.message}`)
+  }
+  const excluir = path.join(carpeta, '.git', 'info', 'exclude')
+  if (fs.existsSync(path.join(carpeta, '.git'))) {
+    fs.mkdirSync(path.dirname(excluir), { recursive: true })
+    const ya = fs.existsSync(excluir) ? fs.readFileSync(excluir, 'utf8') : ''
+    const faltan = ['.labcel/', 'CLAUDE.local.md'].filter((l) => !ya.split(/\r?\n/).includes(l))
+    if (faltan.length) fs.appendFileSync(excluir, (ya && !ya.endsWith('\n') ? '\n' : '') + faltan.join('\n') + '\n')
+  }
+}
+// Tamaño aproximado de la conversación (tokens): lo que entró a la última respuesta de Claude, más lo que escribió.
+function tokensDe(archivo) {
+  let fd
+  try {
+    const tam = fs.statSync(archivo).size
+    const n = Math.min(tam, 512 * 1024)
+    const buf = Buffer.alloc(n)
+    fd = fs.openSync(archivo, 'r')
+    fs.readSync(fd, buf, 0, n, tam - n)
+    const lineas = buf.toString('utf8').split('\n')
+    for (let i = lineas.length - 1; i >= 0; i--) {
+      if (!lineas[i].includes('"usage"')) continue
+      let d
+      try {
+        d = JSON.parse(lineas[i])
+      } catch {
+        continue
+      }
+      const u = d?.type === 'assistant' && !d.isSidechain && d.message?.usage
+      if (u) return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0)
+    }
+  } catch {
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+  return 0
+}
+// ¿La ventana está libre? (sin trabajar, sin pregunta en pantalla y sin texto a medio escribir)
+function ventanaLibre(texto) {
+  const lineas = String(texto).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\n').map((l) => l.replace(/[│┃|]/g, ' ').trimEnd()).filter((l) => l.trim())
+  const fin = lineas.slice(-12)
+  if (fin.some((l) => /esc to interrupt/i.test(l))) return false
+  if (fin.filter((l) => /^\s*(❯|>)?\s*\d+\.\s+\S/.test(l)).length >= 2) return false
+  const prompt = [...fin].reverse().find((l) => /^\s*[>❯](\s|$)/.test(l))
+  if (!prompt) return false
+  const escrito = prompt.replace(/^\s*[>❯]\s?/, '').trim()
+  return !escrito || /^Try "/.test(escrito)
+}
+
 // Correr Claude Code (bash de inicio de sesión: así encuentra «claude» como cuando lo abre su dueño).
 function claudeReal({ cwd, args, entrada, ms }) {
   return new Promise((resolve) => {
@@ -156,8 +270,17 @@ function claudeReal({ cwd, args, entrada, ms }) {
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal }) {
+function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, ritmo = {} }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
+  const CADA_INFO = ritmo.info ?? 10000 // tokens y notas de cada ventana
+  const CADA_RELEVO = ritmo.relevo ?? 2000 // revisar el relevo
+  const PAUSA_RELEVO = ritmo.pausa ?? 10 * 60000 // entre un relevo automático y otro de la misma ventana
+  const info = new Map() // pane → { cuando, tokens, memoria, carpeta }
+  const notasEnviadas = new Map() // carpeta → texto de las notas ya mandado
+  let reglasRelevo = new Map() // pane → umbral (tokens)
+  const pedidosRelevo = new Set() // panes con «relevar ahora»
+  const relevos = new Map() // pane → { fase, desde, archivo, tam, libres, ultimo }
+  let revisoRelevo = 0
   let consultando = 0
   let fondoBloqueado = false
   servidor = String(servidor).replace(/\/+$/, '')
@@ -255,7 +378,10 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     let lineas = buf.toString('utf8').split('\n')
     if (desde > 0) lineas = lineas.slice(1)
-    const texto = lineas.map(textoDeLinea).filter(Boolean).join('\n').slice(-MAX_CONTEXTO)
+    const notas = leerNotas(v.carpeta)
+    const deNotas = notas ? NOTAS.map((n) => notas[n].trim()).filter(Boolean).join('\n\n').slice(0, 20000) : ''
+    const charla = lineas.map(textoDeLinea).filter(Boolean).join('\n').slice(-(MAX_CONTEXTO - deNotas.length))
+    const texto = deNotas ? `NOTAS DE MEMORIA DEL PROYECTO:\n${deNotas}\n\nCONVERSACIÓN RECIENTE:\n${charla}` : charla
     return { ok: true, texto, archivo: path.basename(archivo, '.jsonl'), carpeta: v.carpeta }
   }
 
@@ -345,8 +471,121 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     anotar(`${o.tipo} → ${destino}${o.tipo === 'tecla' ? ` ${o.valor}` : ` (${o.valor.length} caracteres)`}`)
   }
 
+  // Tokens de la conversación y si tiene memoria (cada CADA_INFO por ventana).
+  function actualizarInfo() {
+    const ahora = Date.now()
+    for (const v of ventanas) {
+      const i = info.get(v.pane)
+      if (i && i.carpeta === v.carpeta && ahora - i.cuando < CADA_INFO) continue
+      const archivo = archivoDeSesion(casa, v.carpeta)
+      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo })
+    }
+    for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
+  }
+  // Notas que cambiaron desde la última vez (por carpeta).
+  function notasNuevas() {
+    const r = {}
+    for (const carpeta of new Set([...info.values()].filter((i) => i.memoria).map((i) => i.carpeta))) {
+      const notas = leerNotas(carpeta)
+      if (!notas) continue
+      const texto = JSON.stringify(notas)
+      if (notasEnviadas.get(carpeta) === texto) continue
+      notasEnviadas.set(carpeta, texto)
+      r[carpeta] = notas
+    }
+    return r
+  }
+
+  const escribir = async (pane, texto) => {
+    await tmux(['send-keys', '-t', `%${pane}`, '-l', '--', texto])
+    await new Promise((ok) => setTimeout(ok, ritmo.tecla ?? 150))
+    await tmux(['send-keys', '-t', `%${pane}`, 'Enter'])
+  }
+  // ¿Lo que se agregó a la conversación desde «tam» trae la marca de que ya guardó?
+  function guardoMemoria(archivo, tam) {
+    try {
+      const actual = fs.statSync(archivo).size
+      if (actual <= tam) return false
+      const buf = Buffer.alloc(Math.min(actual - tam, 4 * MAX_LEER))
+      const fd = fs.openSync(archivo, 'r')
+      try {
+        fs.readSync(fd, buf, 0, buf.length, actual - buf.length)
+      } finally {
+        fs.closeSync(fd)
+      }
+      return buf
+        .toString('utf8')
+        .split('\n')
+        .some((l) => l.includes(MARCA_LISTA) && l.includes('"assistant"') && !l.includes(PROMPT_GUARDAR.slice(0, 40)))
+    } catch {
+      return false
+    }
+  }
+  // Relevo: guardar notas → /clear → seguir. Solo con la ventana libre; si algo no sale como se espera, se cancela.
+  async function avanzarRelevos() {
+    const ahora = Date.now()
+    if (ahora - revisoRelevo < CADA_RELEVO) return
+    revisoRelevo = ahora
+    for (const v of ventanas) {
+      const r = relevos.get(v.pane) || { fase: '', libres: 0, ultimo: 0 }
+      relevos.set(v.pane, r)
+      const i = info.get(v.pane)
+      const umbral = reglasRelevo.get(v.pane)
+      const quiere = pedidosRelevo.has(v.pane) || (umbral && i?.tokens >= umbral && ahora - r.ultimo > PAUSA_RELEVO)
+      if (!r.fase && !quiere) continue
+      if (!i?.archivo) {
+        pedidosRelevo.delete(v.pane)
+        continue
+      }
+      let libre = false
+      try {
+        libre = ventanaLibre(await tmux(['capture-pane', '-p', '-t', `%${v.pane}`]))
+      } catch {}
+      r.libres = libre ? r.libres + 1 : 0
+      const cancelar = (motivo) => {
+        anotar(`relevo cancelado en %${v.pane}: ${motivo}`)
+        aviso = `Relevo cancelado en «${v.sesion}»: ${motivo}`
+        Object.assign(r, { fase: '', libres: 0, ultimo: ahora })
+      }
+      if (!r.fase) {
+        if (r.libres < 2) continue
+        pedidosRelevo.delete(v.pane)
+        if (!i.memoria) iniciarMemoria(v.carpeta)
+        Object.assign(r, { fase: 'guardando', desde: ahora, archivo: i.archivo, tam: fs.statSync(i.archivo).size, libres: 0 })
+        await escribir(v.pane, PROMPT_GUARDAR)
+        anotar(`relevo %${v.pane} (${i.tokens} tokens): guardando notas`)
+      } else if (r.fase === 'guardando') {
+        if (ahora - r.desde > 15 * 60000) cancelar('tardó demasiado en guardar las notas')
+        else if (r.libres >= 2 && guardoMemoria(r.archivo, r.tam)) {
+          Object.assign(r, { fase: 'limpiando', desde: ahora, libres: 0 })
+          await escribir(v.pane, '/clear')
+          anotar(`relevo %${v.pane}: /clear`)
+        } else if (r.libres >= 30) cancelar('no confirmó que guardó las notas')
+      } else if (r.fase === 'limpiando' && r.libres >= 2) {
+        Object.assign(r, { fase: '', libres: 0, ultimo: ahora })
+        info.delete(v.pane) // que vuelva a medir con la conversación nueva
+        await escribir(v.pane, PROMPT_RETOMAR)
+        anotar(`relevo %${v.pane}: sigue con su memoria`)
+      }
+    }
+    for (const p of relevos.keys()) if (!ventanas.some((v) => v.pane === p)) relevos.delete(p)
+  }
+
   async function ciclo() {
     ventanas = await listar()
+    actualizarInfo()
+    try {
+      await avanzarRelevos()
+    } catch (e) {
+      anotar(`relevo: ${e.message}`)
+    }
+    for (const v of ventanas) {
+      const i = info.get(v.pane)
+      v.contexto = i?.tokens || 0
+      v.memoria = !!i?.memoria
+      v.relevo = relevos.get(v.pane)?.fase || ''
+    }
+    if (vueltas % 100 === 0) notasEnviadas.clear() // por si el servidor se reinició
     // Cada 10 vueltas manda todo de nuevo (por si el servidor se reinició y lo perdió).
     if (++vueltas % 10 === 0) ultimo.clear()
     const pantallas = {}
@@ -373,13 +612,14 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, memorias: notasNuevas(), fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
     if (!r.ok) throw new Error(`El servidor respondió ${r.status}`)
     for (const id of listas) delete respuestas[id] // ya llegaron
     const resp = await r.json()
+    reglasRelevo = new Map((resp.relevo || []).map((x) => [String(x.pane), Number(x.umbral) || 0]))
     const nuevas = (resp.mirar || []).filter((p) => !mirar.includes(p))
     for (const p of nuevas) ultimo.delete(p)
     mirar = resp.mirar || []
@@ -391,6 +631,22 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const o of resp.ordenes || []) {
       if (o.tipo === 'contexto' || o.tipo === 'consulta') {
         atender(o)
+        continue
+      }
+      if (o.tipo === 'relevo') {
+        pedidosRelevo.add(String(o.pane))
+        continue
+      }
+      if (o.tipo === 'memoria_iniciar') {
+        const v = ventanas.find((x) => x.pane === String(o.pane))
+        try {
+          if (!v) throw new Error('esa ventana ya no existe')
+          iniciarMemoria(v.carpeta)
+          info.delete(v.pane)
+          anotar(`memoria creada en ${v.carpeta}`)
+        } catch (e) {
+          aviso = `No pude crear la memoria: ${e.message}`
+        }
         continue
       }
       try {
@@ -426,7 +682,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, PROMPT_GUARDAR, PROMPT_RETOMAR }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

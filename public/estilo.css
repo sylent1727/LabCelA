@@ -229,3 +229,11 @@ a { color: var(--acento); }
 .asis-form label { display: grid; gap: .2rem; }
 .asis-form .chequeo { display: flex; gap: .4rem; align-items: center; }
 .asis-lista li { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .4rem 0; border-bottom: 1px solid var(--borde, #eee); }
+
+/* Memoria del proyecto y relevo (1.19) */
+.vt-memoria { flex: 1; overflow: auto; padding: .6rem .2rem; display: flex; flex-direction: column; gap: .6rem; }
+.vt-memoria details { border: 1px solid var(--borde, #ddd); border-radius: 8px; padding: .4rem .7rem; }
+.vt-memoria summary { cursor: pointer; font-weight: 600; }
+.vt-medidor { height: 8px; border-radius: 4px; background: var(--borde, #ddd); overflow: hidden; }
+.vt-medidor span { display: block; height: 100%; background: var(--acento, #c0582b); }
+.vt-memoria .fila { flex-wrap: wrap; gap: .5rem; align-items: center; }

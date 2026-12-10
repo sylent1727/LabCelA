@@ -18,6 +18,7 @@ function md(texto) {
       return esc(p)
         .replace(/`([^`]+)`/g, '<code>$1</code>')
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>') // títulos de markdown
         .split(/\n{2,}/)
         .map((b) => (/^\s*[-*] /m.test(b) ? `<ul>${b.split('\n').map((l) => `<li>${l.replace(/^\s*[-*] /, '')}</li>`).join('')}</ul>` : `<p>${b.replace(/\n/g, '<br>')}</p>`))
         .join('')
@@ -184,7 +185,7 @@ async function pintarListaVentanas() {
         ${a.ventanas.length ? '' : '<p class="tenue">Sin ventanas de tmux abiertas.</p>'}
         ${a.ventanas
           .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
-            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}</small></button>`)
+            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · 🔁 relevo' : v.memoria ? ' · 🧠' : ''}</small></button>`)
           .join('')}
         <details ${admin ? '' : 'hidden'}><summary class="tenue">Nueva ventana con Claude Code</summary>
           <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
@@ -260,6 +261,7 @@ async function elegirVentana(agente, pane, titulo) {
   else $('#vt-texto').focus()
   while (vt.agente === agente && vt.pane === pane && vtVisible()) {
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
+    else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
     else await vtLeerPantalla(agente, pane)
     await new Promise((ok) => setTimeout(ok, 350))
   }
@@ -287,6 +289,59 @@ async function vtLeerPantalla(agente, pane) {
       $('#vt-estado').textContent = 'Sin conexión con el servidor…'
     }
   }
+}
+
+// ---------- memoria del proyecto y relevo (1.19) ----------
+const NOMBRES_NOTAS = { contexto: '📘 Contexto', decisiones: '⚖️ Decisiones', pendientes: '📋 Pendientes', reglas: '📏 Reglas' }
+const FASES_RELEVO = { guardando: 'guardando sus notas…', limpiando: 'empezando conversación nueva…' }
+async function vtLeerMemoria(agente, pane) {
+  if (vt.memoria && Date.now() - vt.memoria.cuando < 3000) return
+  let d
+  try {
+    d = await api('GET', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/memoria`)
+  } catch (e) {
+    $('#vt-memoria').innerHTML = `<p class="error">${esc(e.message)}</p>`
+    vt.memoria = { cuando: Date.now(), clave: '' }
+    return
+  }
+  if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'memoria') return
+  const clave = JSON.stringify(d)
+  if (vt.memoria?.clave === clave) return void (vt.memoria.cuando = Date.now())
+  // No repintar mientras la persona usa un control (se cerraría la lista que está eligiendo).
+  if ($('#vt-memoria').contains(document.activeElement) && document.activeElement.matches('select, input')) return
+  vt.memoria = { cuando: Date.now(), clave }
+  const admin = esAdminRol(yo?.usuario?.rol)
+  const k = (n) => `${Math.round(n / 1000)}k`
+  const pct = Math.min(100, Math.round(((d.contexto || 0) / (d.umbral || 100000)) * 100))
+  const abiertas = new Set($$('#vt-memoria details[open]').map((x) => x.dataset.nota))
+  $('#vt-memoria').innerHTML = `
+    <div><strong>Conversación de esta ventana:</strong> ${d.contexto ? `~${k(d.contexto)} tokens` : 'no se sabe todavía'}
+      ${d.relevo ? ` · <strong>🔁 Relevo: ${esc(FASES_RELEVO[d.relevo] || d.relevo)}</strong>` : ''}
+      <div class="vt-medidor" title="Qué tan cerca está del relevo"><span style="width:${pct}%"></span></div>
+      <small class="tenue">Entre más larga la conversación, más lenta, más cara y más se confunde. El relevo guarda lo importante en las notas, la limpia y sigue.</small></div>
+    ${admin ? `<div class="fila">
+        <label class="chequeo"><input type="checkbox" id="vt-relevo-activo" ${d.relevoActivo ? 'checked' : ''}> Relevo automático al llegar a</label>
+        <select id="vt-relevo-umbral">${[60000, 100000, 150000].map((n) => `<option value="${n}" ${n === d.umbral ? 'selected' : ''}>${k(n)} tokens</option>`).join('')}</select>
+        <button type="button" id="vt-relevo-ya" ${d.relevo ? 'disabled' : ''}>🔁 Relevar ahora</button>
+        ${d.activa ? '' : '<button type="button" id="vt-memoria-crear" class="primario">🧠 Crear memoria</button>'}
+      </div>` : ''}
+    ${d.notas && d.activa !== false
+      ? Object.entries(NOMBRES_NOTAS).map(([n, t]) => `<details data-nota="${n}" ${abiertas.has(n) || (!abiertas.size && n === 'pendientes') ? 'open' : ''}><summary>${t}</summary>${md(d.notas[n] || '(vacía)')}</details>`).join('') + `<small class="tenue">Notas de ${esc(d.carpeta)}/.labcel/memoria · actualizadas ${esc(d.actualizado || '')}</small>`
+      : `<p class="tenue">${d.activa ? 'Leyendo las notas…' : 'Esta ventana todavía no tiene memoria. Con «Crear memoria» se hacen 4 notas en su carpeta (.labcel/memoria) que Claude Code lee al empezar cada conversación.'}</p>`}`
+  const relevo = (cuerpo) =>
+    api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/relevo`, cuerpo)
+      .then(() => (vt.memoria = null))
+      .catch((e) => alert(e.message))
+  $('#vt-relevo-activo')?.addEventListener('change', (ev) => relevo({ activo: ev.target.checked, umbral: Number($('#vt-relevo-umbral').value) }))
+  $('#vt-relevo-umbral')?.addEventListener('change', (ev) => relevo({ umbral: Number(ev.target.value) }))
+  $('#vt-relevo-ya')?.addEventListener('click', () => {
+    if (confirm('¿Relevar ahora? Le pediré a esta ventana que guarde sus notas, luego limpiaré su conversación (/clear) y la haré seguir con lo que estaba en curso. Solo pasa cuando la ventana esté libre.')) relevo({ ahora: true })
+  })
+  $('#vt-memoria-crear')?.addEventListener('click', () =>
+    api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/memoria`, {})
+      .then(() => (vt.memoria = null))
+      .catch((e) => alert(e.message)),
+  )
 }
 
 // ---------- la ventana como chat (la conversación de Claude Code) ----------
@@ -379,6 +434,8 @@ function vtModo(modo) {
   Object.assign(vt, { version: 0, c: 0, p: 0 })
   $$('[data-vt-modo]').forEach((b) => b.classList.toggle('activa', b.dataset.vtModo === modo))
   $('#vt-chat').hidden = modo !== 'chat'
+  $('#vt-memoria').hidden = modo !== 'memoria'
+  vt.memoria = null
   $('#vt-marco').hidden = $('#vt-teclas').hidden = modo !== 'pantalla'
   if (modo !== 'chat') $('#vt-aviso').hidden = true
   if (modo === 'pantalla' && vt.agente !== null) vtEnfocar()

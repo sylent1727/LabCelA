@@ -255,6 +255,31 @@ CREATE TABLE IF NOT EXISTS puesto_asistentes (
   PRIMARY KEY (puesto_id, asistente_id)
 );
 
+-- Memoria de proyecto (1.19): las notas que cada Claude Code del servidor lleva en <carpeta>/.labcel/memoria/
+-- (contexto, decisiones, pendientes, reglas). El agente de ventanas las manda cuando cambian; aquí quedan para verlas
+-- desde LabCel y para que los asistentes contesten con ellas aunque el agente no esté conectado.
+CREATE TABLE IF NOT EXISTS memorias (
+  id INTEGER PRIMARY KEY,
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  contexto TEXT NOT NULL DEFAULT '',
+  decisiones TEXT NOT NULL DEFAULT '',
+  pendientes TEXT NOT NULL DEFAULT '',
+  reglas TEXT NOT NULL DEFAULT '',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (agente, carpeta)
+);
+-- Relevo automático por ventana (agente por nombre + sesión de tmux): cuando su conversación pasa de «umbral» tokens,
+-- el agente le pide guardar sus notas, la limpia (/clear) y la hace seguir con lo que estaba EN CURSO.
+CREATE TABLE IF NOT EXISTS relevos (
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  umbral INTEGER NOT NULL DEFAULT 100000,
+  activo INTEGER NOT NULL DEFAULT 1,
+  actualizado_por TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (agente, sesion)
+);
+
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,

@@ -430,6 +430,14 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
   })
+  // Memoria del proyecto de esa ventana (lo ve quien ve la ventana); crearla y el relevo, solo admin/dev.
+  ruta('GET', '/api/ventanas/:agente/:pane/memoria', async (req, res, { u, p }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.memoria(p.agente, p.pane))
+  })
+  ruta('POST', '/api/ventanas/:agente/:pane/memoria', async (req, res, { u, p }) => json(res, 200, ventanas.iniciarMemoria(u, p.agente, p.pane)), { admin: true })
+  ruta('POST', '/api/ventanas/:agente/:pane/relevo', async (req, res, { u, p, cuerpo }) =>
+    json(res, 200, ventanas.ponerRelevo(u, p.agente, p.pane, { activo: cuerpo.activo, umbral: cuerpo.umbral, ahora: cuerpo.ahora === true })), { admin: true })
   // Abrir una ventana nueva corre Claude Code en esa cuenta: solo admin/dev.
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 
