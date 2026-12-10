@@ -298,3 +298,15 @@ a { color: var(--acento); }
 .tablero-auto { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; font-size: .85rem; color: var(--tenue); border: 1px solid var(--borde); border-radius: 8px; padding: .4rem .6rem; }
 .tablero-auto .ico-texto { display: inline-flex; align-items: center; gap: .4rem; flex: 1; min-width: 14rem; }
 .tablero-auto .fila { gap: .6rem; }
+/* Recordatorios por WhatsApp (1.24) */
+.rec-ajustes { flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .9rem; }
+.rec { border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .7rem; display: flex; flex-direction: column; gap: .4rem; }
+.rec.enviado, .rec.descartado, .rec.vencido { opacity: .7; }
+.rec-cabeza { flex-wrap: wrap; align-items: baseline; gap: .5rem; }
+.rec-cabeza .etiqueta { margin-left: auto; }
+.rec textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.rec-acciones { flex-wrap: wrap; align-items: center; gap: .5rem; }
+.rec-acciones input { flex: 1; min-width: 12rem; }
+a.boton { display: inline-block; padding: .4rem .9rem; border-radius: 6px; text-decoration: none; }
+a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
+.rec-texto { white-space: pre-wrap; font: inherit; margin: .3rem 0 0; }

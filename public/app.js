@@ -105,6 +105,7 @@ async function refrescarYo() {
   $('#pestana-ventanas').hidden = !yo.ventanas
   pintarAsistentesLateral()
   actualizarMisPendientes()
+  pintarBotonRecordatorios(yo.recordatorios)
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('[data-vt-modo="consumo"]').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
@@ -678,6 +679,87 @@ function verMisPendientes() {
 }
 $('#mis-pendientes').addEventListener('click', verMisPendientes)
 setInterval(() => yo && actualizarMisPendientes(), 60000)
+
+// ---------- recordatorios por WhatsApp (1.24, admin/dev) ----------
+// Se preparan solos cada día con los pendientes de cada persona; aquí se revisan y se mandan con un toque
+// (WhatsApp se abre con el mensaje escrito y la persona da «Enviar»). LabCel nunca los manda solo.
+function pintarBotonRecordatorios(n) {
+  const b = $('#recordatorios-btn')
+  b.hidden = n === null || n === undefined
+  $('.contador', b).textContent = n || ''
+}
+const ligaWhatsApp = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`
+const ESTADO_REC = { listo: 'Listo para mandar', enviado: 'Enviado', descartado: 'Descartado', vencido: 'Vencido' }
+async function verRecordatorios() {
+  abrirPanel('Recordatorios por WhatsApp')
+  $('#pagina-dialogo-info').textContent = 'Se preparan solos con los pendientes de cada persona. Tú los mandas con un toque.'
+  const caja = $('#pagina-dialogo-cuerpo')
+  const pintar = async () => {
+    let d
+    try {
+      d = await api('GET', '/api/recordatorios')
+    } catch (e) {
+      caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
+      return
+    }
+    pintarBotonRecordatorios(d.recordatorios.filter((r) => r.estado === 'listo').length)
+    caja.innerHTML = `
+      <form class="fila rec-ajustes">
+        <label><input type="checkbox" name="activo" ${d.activo ? 'checked' : ''}> Prepararlos solos cada día a las</label>
+        <input type="time" name="hora" value="${esc(d.hora)}">
+        <span class="tenue">(lunes a sábado)</span>
+        <button type="button" class="enlace" data-preparar>Preparar ahora</button>
+      </form>
+      ${d.recordatorios.length
+        ? d.recordatorios.map((r) => `<section class="rec ${r.estado}" data-id="${r.id}" data-usuario="${r.usuario_id}">
+            <div class="fila rec-cabeza"><strong>${esc(r.nombre)}</strong><small class="tenue">${r.pendientes} pendiente${r.pendientes === 1 ? '' : 's'}${r.whatsapp ? ` · ${esc(r.whatsapp)}` : ''}</small>
+              <span class="etiqueta">${ESTADO_REC[r.estado] || esc(r.estado)}${r.atendio && r.estado !== 'listo' ? ` · ${esc(r.atendio)} ${esc(hace(r.atendido))}` : ''}</span></div>
+            ${r.estado === 'listo'
+              ? `<textarea rows="5" data-texto>${esc(r.texto)}</textarea>
+                <div class="fila rec-acciones">
+                  ${r.whatsapp
+                    ? `<a class="boton primario" data-mandar target="_blank" rel="noopener noreferrer" href="${esc(ligaWhatsApp(r.whatsapp, r.texto))}">Abrir en WhatsApp</a>`
+                    : `<input data-numero placeholder="WhatsApp con lada (p. ej. 5218112345678)" inputmode="tel"><button type="button" data-guardar-numero>Guardar número</button>`}
+                  <button type="button" class="enlace" data-descartar>Descartar</button>
+                </div>`
+              : `<details><summary class="tenue">Ver mensaje</summary><pre class="rec-texto">${esc(r.texto)}</pre></details>`}
+          </section>`).join('')
+        : `<p class="tenue">${d.preparado ? 'Hoy nadie tiene pendientes abiertos.' : `Todavía no se preparan los de hoy (se hacen solos a las ${esc(d.hora)}).`}</p>`}`
+    const form = $('.rec-ajustes', caja)
+    const guardarAjustes = () => api('POST', '/api/recordatorios/ajustes', { activo: form.activo.checked, hora: form.hora.value }).catch((e) => alert(e.message))
+    form.activo.addEventListener('change', guardarAjustes)
+    form.hora.addEventListener('change', guardarAjustes)
+    $('[data-preparar]', caja).addEventListener('click', async (ev) => {
+      ev.target.disabled = true
+      try {
+        await api('POST', '/api/recordatorios/preparar', {})
+      } catch (e) {
+        alert(e.message)
+      }
+      pintar()
+    })
+    caja.querySelectorAll('section.rec').forEach((s) => {
+      const id = s.dataset.id
+      const texto = $('[data-texto]', s)
+      const liga = $('[data-mandar]', s)
+      if (texto && liga) texto.addEventListener('input', () => (liga.href = ligaWhatsApp(liga.href.match(/wa\.me\/(\d+)/)[1], texto.value)))
+      // Abrir WhatsApp es el «sí» de la persona: se marca como enviado con el texto que llevaba.
+      liga?.addEventListener('click', () => setTimeout(() => api('POST', `/api/recordatorios/${id}`, { estado: 'enviado', texto: texto.value }).then(pintar).catch((e) => alert(e.message)), 300))
+      $('[data-descartar]', s)?.addEventListener('click', () => api('POST', `/api/recordatorios/${id}`, { estado: 'descartado' }).then(pintar).catch((e) => alert(e.message)))
+      $('[data-guardar-numero]', s)?.addEventListener('click', async () => {
+        try {
+          await api('PATCH', `/api/admin/usuarios/${s.dataset.usuario}`, { whatsapp: $('[data-numero]', s).value })
+          pintar()
+        } catch (e) {
+          alert(e.message)
+        }
+      })
+    })
+  }
+  caja.innerHTML = '<p class="tenue">Cargando…</p>'
+  await pintar()
+}
+$('#recordatorios-btn').addEventListener('click', verRecordatorios)
 
 // La página de un asistente, desde el Chat (para quien puede usar el asistente).
 async function verPaginaAsistente(a) {
@@ -1867,7 +1949,8 @@ async function adminUsuarios(c) {
       <tbody>${usuarios
         .map(
           (u) => `<tr data-id="${u.id}">
-          <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)} · ${esc(u.rol)}</small><br><button class="enlace" data-borrar>borrar</button></td>
+          <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)} · ${esc(u.rol)}</small><br>
+            <input data-wa value="${esc(u.whatsapp || '')}" placeholder="WhatsApp con lada" inputmode="tel" title="Para sus recordatorios de pendientes (p. ej. 5218112345678)" style="width:11rem"><br><button class="enlace" data-borrar>borrar</button></td>
           <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
           <td>${u.gasto_hoy}</td>
           <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
@@ -1891,6 +1974,7 @@ async function adminUsuarios(c) {
   $$('tr[data-id]', c).forEach((tr) => {
     const id = tr.dataset.id
     $('[data-tope]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { tope: e.target.value }))
+    $('[data-wa]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { whatsapp: e.target.value }).catch((er) => alert(er.message)))
     $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))
     $('[data-pc]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { pc: e.target.checked }))
     $('[data-autorizar]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { autorizar: e.target.checked }))

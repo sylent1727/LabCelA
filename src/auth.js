@@ -86,5 +86,6 @@ export function publico(u) {
     puede_pc: !!u.puede_pc,
     puede_navegador: !!u.puede_navegador,
     puede_autorizar: !!u.puede_autorizar,
+    whatsapp: u.whatsapp || '',
   }
 }

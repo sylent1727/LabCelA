@@ -20,6 +20,7 @@ import { crearLector } from './archivos.js'
 import { crearVoz } from './voz.js'
 import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
+import { crearRecordatorios } from './recordatorios.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -88,8 +89,11 @@ export function armar(config, sobrescribir = {}) {
   // Pendientes que se llenan solos con el obrero. Con modelos falsos inyectados, solo si config.pendientes_auto.
   const autotablero = crearAutoTablero({ db, ventanas, obrero, precios: config.precios })
   if (sobrescribir.cabeza ? config.pendientes_auto : true) autotablero.iniciar()
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero })
-  return { ventanas, autotablero, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+  // Recordatorios por WhatsApp: se preparan solos a la hora del ajuste (con modelos falsos, solo si config.recordatorios).
+  const recordatorios = crearRecordatorios({ db, ventanas })
+  if (sobrescribir.cabeza ? config.recordatorios : true) recordatorios.iniciar()
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios })
+  return { ventanas, autotablero, recordatorios, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

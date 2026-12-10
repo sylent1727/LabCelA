@@ -12,13 +12,14 @@ import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
 import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
+import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -113,6 +114,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       ventanas: usaVentanas(db, u),
+      recordatorios: recordatorios && ['admin', 'dev'].includes(u.rol) ? recordatorios.cuantosListos() : null,
       asistentes: asistentesDe(db, u).map((a) => {
         const pg = ventanas.paginaAsistente(a.agente, a.sesion)
         return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url }
@@ -490,6 +492,19 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (cuerpo.pedir === true) return json(res, 200, ventanas.pedirPagina(u, p.agente, p.pane))
     json(res, 200, ventanas.ponerEnlace(u, p.agente, p.pane, cuerpo.url))
   }, { admin: true })
+  // Recordatorios por WhatsApp (1.24): se preparan solos; se mandan a mano (wa.me). Solo admin/dev.
+  const conRecordatorios = () => {
+    if (!recordatorios) throw error(400, 'No disponible en este servidor')
+    return recordatorios
+  }
+  ruta('GET', '/api/recordatorios', async (req, res) => json(res, 200, conRecordatorios().lista()), { admin: true })
+  ruta('POST', '/api/recordatorios/preparar', async (req, res, { u }) => {
+    const n = conRecordatorios().preparar()
+    registrar(db, u.id, 'recordatorios_preparar', String(n))
+    json(res, 200, { ok: true, listos: n })
+  }, { admin: true })
+  ruta('POST', '/api/recordatorios/ajustes', async (req, res, { u, cuerpo }) => json(res, 200, conRecordatorios().cambiarAjustes(u, cuerpo)), { admin: true })
+  ruta('POST', '/api/recordatorios/:id', async (req, res, { u, p, cuerpo }) => json(res, 200, conRecordatorios().marcar(u, p.id, cuerpo)), { admin: true })
   // Consumo de las ventanas (1.22): costo equivalente en la API. Solo admin/dev.
   ruta('GET', '/api/ventanas/consumo', async (req, res) => {
     const dias = Math.min(31, Math.max(1, Number(new URL(req.url, 'http://x').searchParams.get('dias')) || 7))
@@ -582,13 +597,14 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { id })
   }, { admin: true })
   ruta('PATCH', '/api/admin/usuarios/:id', async (req, res, { u, cuerpo, p }) => {
-    const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', autorizar: 'puede_autorizar', nombre: 'nombre' }
+    const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', autorizar: 'puede_autorizar', nombre: 'nombre', whatsapp: 'whatsapp' }
     for (const [k, col] of Object.entries(campos)) {
       if (cuerpo[k] === undefined) continue
       let v = cuerpo[k]
       if (k === 'rol' && !['admin', 'miembro', ...(u.rol === 'dev' ? ['dev'] : [])].includes(v)) throw error(400, 'rol inválido')
       if (k === 'pc' || k === 'navegador' || k === 'autorizar') v = v ? 1 : 0
       if (k === 'tope') v = Number(v)
+      if (k === 'whatsapp') v = limpiarNumero(v)
       db.prepare(`UPDATE usuarios SET ${col} = ? WHERE id = ?`).run(v, p.id)
     }
     if (cuerpo.clave) {

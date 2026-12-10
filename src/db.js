@@ -303,6 +303,19 @@ CREATE TABLE IF NOT EXISTS tableros (
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, carpeta)
 );
+-- Recordatorios por WhatsApp (1.24): uno por persona y día; se preparan solos y una persona los manda.
+CREATE TABLE IF NOT EXISTS recordatorios (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  dia TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  pendientes INTEGER NOT NULL DEFAULT 0,
+  estado TEXT NOT NULL DEFAULT 'listo', -- listo | enviado | descartado | vencido
+  atendio_id INTEGER,
+  atendido TEXT,
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (usuario_id, dia)
+);
 -- Pendientes que se llenan solos (1.23): por carpeta, si está encendido y hasta dónde se revisó su conversación.
 CREATE TABLE IF NOT EXISTS tableros_auto (
   agente TEXT NOT NULL,
@@ -371,6 +384,7 @@ export const COLUMNAS_NUEVAS = [
   ['puestos', 'chat_autorizaciones', "TEXT NOT NULL DEFAULT ''"],
   ['documentos', 'texto', "TEXT NOT NULL DEFAULT ''"],
   ['conversaciones', 'asistente_id', 'INTEGER'], // conversación con un asistente (null = con LabCel IA)
+  ['usuarios', 'whatsapp', "TEXT NOT NULL DEFAULT ''"], // número con lada, solo dígitos (recordatorios, 1.24)
 ]
 
 export function abrirBase(ruta) {
