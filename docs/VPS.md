@@ -208,6 +208,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now labcel-ventanas@mesa
   - En el Chat, el asistente tiene el botón **Pendientes**: quien lo usa ve el tablero y marca **los suyos**. **Mis pendientes** (en la barra de la izquierda, con contador) junta lo de cada persona en todas las ventanas.
   - Los asistentes contestan también con el tablero («¿qué le falta a Vanessa?»), sin gastar a Claude.
   - Si Claude deja el archivo con un error, LabCel lo avisa y no lo toca hasta que se arregle.
+- **Consumo (1.22, solo admin/dev):** cuánto gasta cada ventana de Claude Code. Arriba de la lista de Ventanas sale el total de hoy y de 7 días (**Ver por ventana** las ordena de la que más gasta a la que menos), cada ventana muestra «hoy $…», y la pestaña **Consumo** de una ventana trae el costo por día, los tokens (entrada, caché leída y escrita, salida) y el costo por modelo.
+  - Es el **costo equivalente** si se pagara la API de Claude por uso, con los precios oficiales de cada modelo. Con un plan de Claude no se cobra por token, pero sirve para comparar ventanas y decidir qué trabajo pasar a ayudantes más baratos (p. ej. Codex).
+  - El agente lo saca de las conversaciones de Claude Code de la carpeta (también las de sus subagentes) cada minuto, sin volver a leer lo ya leído. Cuenta lo de los últimos 8 días desde que se actualiza el agente; en LabCel se guarda 90 días.
+  - Gran parte del costo suele ser «caché leída»: en cada respuesta Claude vuelve a leer toda la conversación. Entre más larga, más cuesta cada respuesta; el relevo de **Memoria** la mantiene corta.
 - El agente necesita Node 18+. Si el `node` del sistema es más viejo: `sudo systemctl edit labcel-ventanas@mesa` y pon `[Service]`, `ExecStart=` (vacío) y `ExecStart=<ruta del Node de LabCel> /opt/labcel-ia/agente-ventanas/ventanas.js`.
 
 Las direcciones y llaves de las conexiones son privadas: quien las tenga puede leer y guardar en el conocimiento. Si una se filtra, quítala en esa misma pantalla (**quitar**) y crea otra.

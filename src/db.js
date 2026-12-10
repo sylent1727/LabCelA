@@ -303,6 +303,26 @@ CREATE TABLE IF NOT EXISTS tableros (
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, carpeta)
 );
+-- Consumo de las ventanas de Claude Code (1.22): tokens por hora UTC («2026-12-10T19») y modelo, por carpeta.
+CREATE TABLE IF NOT EXISTS consumo_ventanas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  hora TEXT NOT NULL,
+  modelo TEXT NOT NULL,
+  entrada INTEGER NOT NULL DEFAULT 0,
+  cache_lee INTEGER NOT NULL DEFAULT 0,
+  cache_5m INTEGER NOT NULL DEFAULT 0,
+  cache_1h INTEGER NOT NULL DEFAULT 0,
+  salida INTEGER NOT NULL DEFAULT 0,
+  mensajes INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (agente, carpeta, hora, modelo)
+);
+CREATE TABLE IF NOT EXISTS consumo_carpetas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  sesion TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (agente, carpeta)
+);
 -- Dirección de una página que ya existe en otro lado (p. ej. la web de un proyecto), por agente + sesión.
 CREATE TABLE IF NOT EXISTS paginas_enlaces (
   agente TEXT NOT NULL,

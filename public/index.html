@@ -66,11 +66,6 @@
         <div id="aprobaciones-pendientes" class="aprobaciones-pendientes" hidden></div>
         <div id="resumen-wa" class="resumen-wa" hidden></div>
         <div id="banda-asistente" class="banda-asistente" hidden></div>
-        <dialog id="pagina-dialogo" class="pagina-dialogo">
-          <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>
-          <div id="pagina-dialogo-cuerpo" class="tablero" hidden></div>
-          <iframe id="pagina-dialogo-marco" class="pagina-marco" referrerpolicy="no-referrer" title="Página del asistente"></iframe>
-        </dialog>
         <div id="mensajes" class="mensajes">
           <div class="vacio">Escribe tu pregunta. La cabeza (Claude) decide; los obreros (DeepSeek) trabajan.</div>
         </div>
@@ -191,16 +186,18 @@
         </details>
         <div class="ventanas">
           <aside class="vt-lista">
+            <div id="vt-consumo-resumen" class="vt-consumo-resumen" hidden></div>
             <div id="vt-agentes"><p class="tenue">Buscando ventanas…</p></div>
           </aside>
           <div class="vt-vista">
             <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong>
-              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button></span>
+              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button><button type="button" data-vt-modo="consumo" title="Cuánto consume esta ventana (costo equivalente en la API)" hidden>Consumo</button></span>
               <span id="vt-estado" class="tenue"></span></div>
             <div id="vt-chat" class="vt-chat"><p class="tenue">Elige una ventana de la lista para ver su conversación.</p></div>
             <div id="vt-aviso" class="vt-aviso" hidden></div>
             <div id="vt-memoria" class="vt-memoria" hidden></div>
             <div id="vt-pendientes" class="tablero" hidden></div>
+            <div id="vt-consumo" class="vt-consumo" hidden></div>
             <div id="vt-pagina" class="vt-pagina" hidden><div id="vt-pagina-barra" class="fila pagina-barra"></div>
               <iframe id="vt-pagina-marco" class="pagina-marco" referrerpolicy="no-referrer" title="Página de la ventana"></iframe></div>
             <div id="vt-marco" class="vt-marco" hidden><pre id="vt-pantalla" class="vt-pantalla" aria-label="Ventana compartida: haz clic y escribe"></pre>
@@ -236,5 +233,11 @@
     </main>
   </div>
   <script src="/app.js" type="module"></script>
+  <!-- Panel de páginas, pendientes y consumo: fuera de las pestañas para abrirse desde cualquiera -->
+  <dialog id="pagina-dialogo" class="pagina-dialogo">
+    <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>
+    <div id="pagina-dialogo-cuerpo" class="tablero" hidden></div>
+    <iframe id="pagina-dialogo-marco" class="pagina-marco" referrerpolicy="no-referrer" title="Página del asistente"></iframe>
+  </dialog>
 </body>
 </html>

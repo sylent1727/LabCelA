@@ -270,3 +270,27 @@ a { color: var(--acento); }
 .ico { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
 .etiqueta { display: inline-block; font-size: .72em; padding: 0 .4em; border: 1px solid var(--borde, #ddd); border-radius: 4px; opacity: .8; vertical-align: .1em; }
 .nav-candado .ico { width: .95em; height: .95em; opacity: .7; }
+
+/* Consumo de las ventanas (1.22) */
+.vt-consumo { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: .8rem; padding: .5rem .1rem; }
+.vt-consumo-resumen { border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .6rem; font-size: .9rem; }
+.vt-consumo-resumen .cifras { display: flex; gap: 1rem; margin: .2rem 0; }
+.cifra small { display: block; color: var(--tenue); font-size: .75rem; }
+.cifra strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.cifras-grandes { display: flex; flex-wrap: wrap; gap: .6rem; }
+.cifras-grandes .cifra { border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .8rem; min-width: 8rem; }
+.cifras-grandes .cifra strong { font-size: 1.5rem; }
+.barras { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; gap: 2px; height: 140px; border-bottom: 1px solid var(--borde); padding-top: 1.2rem; }
+.barra { position: relative; display: flex; justify-content: center; align-items: flex-end; height: 100%; }
+.barra span { width: min(60%, 28px); min-height: 1px; background: var(--acento, #c0582b); border-radius: 4px 4px 0 0; }
+.barra b { position: absolute; margin-bottom: 2px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.barra:hover span { opacity: .8; }
+.dias-barras { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; font-size: .75rem; color: var(--tenue); text-align: center; }
+.tabla-consumo { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.tabla-consumo th, .tabla-consumo td { padding: .3rem .4rem; border-bottom: 1px solid var(--borde); text-align: right; }
+.tabla-consumo th:first-child, .tabla-consumo td:first-child { text-align: left; }
+.tabla-consumo .proporcion { display: block; height: 4px; border-radius: 2px; background: var(--acento, #c0582b); margin-top: 3px; }
+.vt-ventana .gasto { font-variant-numeric: tabular-nums; }
+.tabla-ancha { overflow-x: auto; }
+.dias-barras span { line-height: 1.2; }
+.vt-consumo > * { flex-shrink: 0; }

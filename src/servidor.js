@@ -490,6 +490,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (cuerpo.pedir === true) return json(res, 200, ventanas.pedirPagina(u, p.agente, p.pane))
     json(res, 200, ventanas.ponerEnlace(u, p.agente, p.pane, cuerpo.url))
   }, { admin: true })
+  // Consumo de las ventanas (1.22): costo equivalente en la API. Solo admin/dev.
+  ruta('GET', '/api/ventanas/consumo', async (req, res) => {
+    const dias = Math.min(31, Math.max(1, Number(new URL(req.url, 'http://x').searchParams.get('dias')) || 7))
+    json(res, 200, ventanas.consumo(dias))
+  }, { admin: true })
+  ruta('GET', '/api/ventanas/:agente/:pane/consumo', async (req, res, { p }) => json(res, 200, ventanas.consumoVentana(p.agente, p.pane)), { admin: true })
   // Pendientes del equipo de la ventana (1.21): verlos y cambiarlos, quien ve la ventana (borrar: admin/dev).
   ruta('GET', '/api/ventanas/:agente/:pane/pendientes', async (req, res, { u, p }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))

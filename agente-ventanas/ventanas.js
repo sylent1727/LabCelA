@@ -320,6 +320,119 @@ function iniciarMemoria(carpeta) {
   }
 }
 // Tamaño aproximado de la conversación (tokens): lo que entró a la última respuesta de Claude, más lo que escribió.
+// ---------- consumo de cada ventana (1.22) ----------
+// Cuánto usa cada carpeta de Claude Code, por hora (UTC) y modelo, leyendo el «usage» de sus .jsonl (también los de
+// sus subagentes). Cada respuesta se cuenta una vez (Claude Code repite el mismo usage en varias líneas del mismo id).
+const DIAS_CONSUMO = 8
+const CAMPOS_CONSUMO = ['entrada', 'cache_lee', 'cache_5m', 'cache_1h', 'salida', 'mensajes']
+const carpetasProyecto = (casa, carpeta) =>
+  [...new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])].map((n) => path.join(casa, '.claude', 'projects', n))
+function jsonlsDe(dir, desde, hondo = 0) {
+  let r = []
+  let nombres = []
+  try {
+    nombres = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return r
+  }
+  for (const n of nombres) {
+    const ruta = path.join(dir, n.name)
+    if (n.isDirectory() && hondo < 3) r = r.concat(jsonlsDe(ruta, desde, hondo + 1))
+    else if (n.isFile() && n.name.endsWith('.jsonl')) {
+      try {
+        const st = fs.statSync(ruta)
+        if (st.mtimeMs >= desde) r.push({ ruta, tam: st.size })
+      } catch {}
+    }
+  }
+  return r
+}
+// Suma una línea del .jsonl a «horas» (hora → modelo → campos). vistos = ids ya contados.
+function sumarLinea(linea, horas, vistos, desdeMs) {
+  if (!linea.includes('"usage"')) return
+  let o
+  try {
+    o = JSON.parse(linea)
+  } catch {
+    return
+  }
+  const m = o?.message
+  const u = m?.usage
+  if (o.type !== 'assistant' || !u || !m.model || m.model === '<synthetic>') return
+  const id = m.id || o.requestId || o.uuid
+  if (id) {
+    if (vistos.has(id)) return
+    vistos.add(id)
+  }
+  const t = Date.parse(o.timestamp)
+  if (!Number.isFinite(t) || t < desdeMs) return
+  const hora = new Date(t).toISOString().slice(0, 13)
+  const cw = u.cache_creation || {}
+  const cw1 = Number(cw.ephemeral_1h_input_tokens) || 0
+  const cw5 = cw.ephemeral_5m_input_tokens !== undefined ? Number(cw.ephemeral_5m_input_tokens) || 0 : Math.max(0, (Number(u.cache_creation_input_tokens) || 0) - cw1)
+  // Haiku 5.5 cobra distinto cuando la petición pasa de 100K tokens de entrada: se cuenta aparte.
+  const entrada = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + cw5 + cw1
+  const modelo = /^claude-haiku-5-5/.test(m.model) && entrada > 100000 ? 'claude-haiku-5-5 (>100K)' : m.model
+  const porModelo = (horas[hora] ||= {})
+  const c = (porModelo[modelo] ||= [0, 0, 0, 0, 0, 0])
+  c[0] += Number(u.input_tokens) || 0
+  c[1] += Number(u.cache_read_input_tokens) || 0
+  c[2] += cw5
+  c[3] += cw1
+  c[4] += Number(u.output_tokens) || 0
+  c[5] += 1
+}
+// Lleva la cuenta por carpeta sin volver a leer lo ya leído (offset por archivo).
+function crearContador({ casa }) {
+  const archivos = new Map() // ruta → { offset, vistos, carpeta }
+  const horasDe = new Map() // carpeta → { hora: { modelo: [..] } }
+  return {
+    // Lee lo nuevo de las carpetas; devuelve las carpetas que cambiaron.
+    leer(carpetas, ahora = Date.now()) {
+      const desdeMs = ahora - DIAS_CONSUMO * 86400000
+      const cambiaron = new Set()
+      for (const carpeta of carpetas) {
+        const horas = horasDe.get(carpeta) || {}
+        horasDe.set(carpeta, horas)
+        for (const dir of carpetasProyecto(casa, carpeta)) {
+          for (const { ruta, tam } of jsonlsDe(dir, desdeMs)) {
+            let a = archivos.get(ruta)
+            if (!a || tam < a.offset) archivos.set(ruta, (a = { offset: 0, vistos: new Set(), carpeta }))
+            if (tam === a.offset) continue
+            const antes = a.offset
+            const fd = fs.openSync(ruta, 'r')
+            try {
+              while (a.offset < tam) {
+                const buf = Buffer.alloc(Math.min(4 * 1024 * 1024, tam - a.offset))
+                const n = fs.readSync(fd, buf, 0, buf.length, a.offset)
+                if (!n) break
+                const texto = buf.subarray(0, n).toString('utf8')
+                const fin = texto.lastIndexOf('\n')
+                if (fin < 0) {
+                  if (n < buf.length || a.offset + n >= tam) break // línea a medias: en la siguiente vuelta
+                  a.offset += n // una sola línea gigante (> 4 MB): se salta
+                  continue
+                }
+                for (const linea of texto.slice(0, fin).split('\n')) sumarLinea(linea, horas, a.vistos, desdeMs)
+                a.offset += Buffer.byteLength(texto.slice(0, fin + 1))
+              }
+            } finally {
+              fs.closeSync(fd)
+            }
+            if (a.offset !== antes) cambiaron.add(carpeta)
+          }
+        }
+        // Fuera lo que ya pasó de los días que se llevan.
+        const corte = new Date(desdeMs).toISOString().slice(0, 13)
+        for (const h of Object.keys(horas)) if (h < corte) delete horas[h]
+      }
+      return cambiaron
+    },
+    horas: (carpeta) => horasDe.get(carpeta) || {},
+    desde: (ahora = Date.now()) => new Date(ahora - DIAS_CONSUMO * 86400000).toISOString().slice(0, 13),
+  }
+}
+
 function tokensDe(archivo) {
   let fd
   try {
@@ -382,6 +495,10 @@ const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_curr
 function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, ritmo = {} }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
   const CADA_INFO = ritmo.info ?? 10000 // tokens y notas de cada ventana
+  const CADA_CONSUMO = ritmo.consumo ?? 60000 // consumo (usage) de cada carpeta
+  const contador = crearContador({ casa })
+  const consumoEnviado = new Set() // carpetas cuyo consumo ya tiene el servidor (se vuelve a mandar si cambia)
+  let revisoConsumo = 0
   const CADA_RELEVO = ritmo.relevo ?? 2000 // revisar el relevo
   const PAUSA_RELEVO = ritmo.pausa ?? 10 * 60000 // entre un relevo automático y otro de la misma ventana
   const info = new Map() // pane → { cuando, tokens, memoria, carpeta }
@@ -737,11 +854,33 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const p of relevos.keys()) if (!ventanas.some((v) => v.pane === p)) relevos.delete(p)
   }
 
+  // Consumo: cada CADA_CONSUMO, las carpetas que cambiaron (o que el servidor no tiene), con sus horas de los últimos días.
+  function consumoNuevo() {
+    if (Date.now() - revisoConsumo < CADA_CONSUMO) return {}
+    revisoConsumo = Date.now()
+    const carpetas = [...new Set(ventanas.map((v) => v.carpeta).filter(Boolean))]
+    let cambiaron
+    try {
+      cambiaron = contador.leer(carpetas)
+    } catch (e) {
+      anotar(`consumo: ${e.message}`)
+      return {}
+    }
+    const r = {}
+    for (const c of carpetas) {
+      if (!cambiaron.has(c) && consumoEnviado.has(c)) continue
+      const horas = contador.horas(c)
+      if (!Object.keys(horas).length && !consumoEnviado.has(c) && !cambiaron.has(c)) continue
+      r[c] = horas
+      consumoEnviado.add(c)
+    }
+    return Object.keys(r).length ? { consumo: { desde: contador.desde(), carpetas: r } } : {}
+  }
   // Notas y páginas: cada CADA_INFO (no en cada vuelta rápida de 0.3 s).
   function archivosNuevos() {
     if (Date.now() - revisoArchivos < CADA_INFO) return {}
     revisoArchivos = Date.now()
-    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos() }
+    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos(), ...consumoNuevo() }
   }
 
   async function ciclo() {
@@ -763,6 +902,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       notasEnviadas.clear()
       paginasEnviadas.clear()
       tablerosEnviados.clear()
+      consumoEnviado.clear()
     }
     // Cada 10 vueltas manda todo de nuevo (por si el servidor se reinició y lo perdió).
     if (++vueltas % 10 === 0) ultimo.clear()
@@ -886,7 +1026,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

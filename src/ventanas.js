@@ -9,6 +9,7 @@ import crypto from 'node:crypto'
 import { tokenNuevo } from './auth.js'
 import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
+import { guardarConsumo, resumenConsumo, detalleConsumo } from './consumo.js'
 
 const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex')
 export const PREFIJO = 'vt_'
@@ -286,6 +287,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
              pendientes = excluded.pendientes, reglas = excluded.reglas, actualizado = datetime('now')`,
         ).run(e.nombre, String(carpeta).slice(0, 300), ...t)
       }
+      // Consumo (usage) de las carpetas que cambiaron.
+      if (cuerpo.consumo) guardarConsumo(db, e.nombre, cuerpo.consumo, (c) => e.ventanas.find((v) => v.carpeta === c)?.sesion || '')
       // Tableros de pendientes que cambiaron (por carpeta): { lista } | { error } | { borrado: true }.
       for (const [carpeta, t] of Object.entries(cuerpo.tableros || {}).slice(0, 50)) {
         if (!t || typeof t !== 'object') continue
@@ -451,6 +454,22 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       else db.prepare('DELETE FROM paginas_enlaces WHERE agente = ? AND sesion = ?').run(e.nombre, v.sesion)
       registrar(db, usuario.id, 'pagina_enlace', `${e.nombre} › ${v.sesion} › ${u || 'quitado'}`)
       return { ok: true, url: u }
+    },
+
+    // ---------- consumo (1.22) ----------
+    // Todas las ventanas (de agentes de este servidor), con el id del agente para abrirlas.
+    consumo(dias = 7) {
+      const r = resumenConsumo(db, dias)
+      for (const x of r.ventanas) {
+        const e = [...agentes.values()].find((a) => a.nombre === x.agente && vivo(a))
+        const v = e?.ventanas.find((w) => w.carpeta === x.carpeta)
+        Object.assign(x, { agenteId: e?.id ?? null, pane: v?.pane ?? null, sesion: v?.sesion || x.sesion })
+      }
+      return r
+    },
+    consumoVentana(agenteId, pane, dias = 7) {
+      const { e, v } = buscar(agenteId, pane)
+      return { ...detalleConsumo(db, e.nombre, v.carpeta, dias), carpeta: v.carpeta, sesion: v.sesion }
     },
 
     // ---------- pendientes del equipo (1.21) ----------

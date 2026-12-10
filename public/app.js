@@ -106,6 +106,7 @@ async function refrescarYo() {
   pintarAsistentesLateral()
   actualizarMisPendientes()
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
+  $('[data-vt-modo="consumo"]').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
@@ -185,9 +186,82 @@ async function abrirVentanas() {
     await new Promise((r) => setTimeout(r, 3000))
   }
 }
+// ---------- consumo de las ventanas (1.22): costo equivalente en la API, solo admin/dev ----------
+const usd = (n) => (n > 0 && n < 0.01 ? '<$0.01' : n >= 100 ? `$${Math.round(n).toLocaleString('es-MX')}` : `$${(n || 0).toFixed(2)}`)
+const miles = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n || 0))
+const diaCorto = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' })
+const NOTA_CONSUMO = 'Costo equivalente si se pagara la API de Claude por uso (precios oficiales por modelo). Con un plan de Claude no se cobra por token, pero sirve para ver qué ventanas pesan más y qué conviene pasar a ayudantes más baratos.'
+async function resumenConsumoVentanas() {
+  if (!esAdminRol(yo?.usuario?.rol)) return null
+  if (vt.resumen && Date.now() - vt.resumen.cuando < 30000) return vt.resumen.d
+  try {
+    vt.resumen = { cuando: Date.now(), d: await api('GET', '/api/ventanas/consumo') }
+  } catch {
+    vt.resumen = { cuando: Date.now(), d: null }
+  }
+  return vt.resumen.d
+}
+function pintarResumenConsumo(d) {
+  const caja = $('#vt-consumo-resumen')
+  caja.hidden = !d
+  if (!d) return
+  caja.innerHTML = `<small class="tenue" title="${NOTA_CONSUMO}">Consumo (equivalente en API)</small>
+    <div class="cifras"><span class="cifra"><small>Hoy</small><strong>${usd(d.totalHoy)}</strong></span><span class="cifra"><small>${d.dias.length} días</small><strong>${usd(d.total)}</strong></span></div>
+    <button type="button" class="enlace" id="vt-consumo-todas">Ver por ventana</button>`
+  $('#vt-consumo-todas').addEventListener('click', () => verConsumoTodas(d))
+}
+// Todas las ventanas de la que más consume a la que menos (tabla con barra de proporción).
+function verConsumoTodas(d) {
+  abrirPanel('Consumo por ventana')
+  $('#pagina-dialogo-info').textContent = `Últimos ${d.dias.length} días`
+  const max = Math.max(...d.ventanas.map((x) => x.total), 0)
+  const principal = (x) => Object.entries(x.modelos).sort((p, q) => q[1] - p[1])[0]?.[0] || ''
+  $('#pagina-dialogo-cuerpo').innerHTML = d.ventanas.length
+    ? `<table class="tabla-consumo"><thead><tr><th>Ventana</th><th>Hoy</th><th>${d.dias.length} días</th><th>Respuestas</th><th>Modelo principal</th></tr></thead><tbody>
+      ${d.ventanas.map((x) => `<tr><td>${esc(x.sesion || x.carpeta)}<small class="tenue"> · ${esc(x.agente)}</small><span class="proporcion" style="width:${max ? Math.max(2, (x.total / max) * 100) : 0}%"></span></td>
+        <td>${usd(x.hoy)}</td><td><strong>${usd(x.total)}</strong></td><td>${x.mensajes.toLocaleString('es-MX')}</td><td>${esc(principal(x))}</td></tr>`).join('')}
+      </tbody></table><p class="tenue">${NOTA_CONSUMO}${d.estimado ? ' Algunos modelos no están en la tabla de precios: su costo es aproximado.' : ''}</p>`
+    : '<p class="tenue">Todavía no hay consumo registrado.</p>'
+}
+// Detalle de una ventana: cifras, una barra por día y la tabla con los tokens.
+async function vtLeerConsumo(agente, pane) {
+  if (vt.consumo && Date.now() - vt.consumo.cuando < 30000) return
+  vt.consumo = { cuando: Date.now() }
+  const caja = $('#vt-consumo')
+  let d
+  try {
+    d = await api('GET', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/consumo`)
+  } catch (e) {
+    caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
+    return
+  }
+  if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'consumo') return
+  const max = Math.max(...d.dias.map((x) => x.usd), 0)
+  const mayor = d.dias.reduce((m, x) => (x.usd > m.usd ? x : m), d.dias[0])
+  const modelos = Object.entries(d.modelos).sort((p, q) => q[1] - p[1])
+  caja.innerHTML = `
+    <div class="cifras-grandes">
+      <span class="cifra"><small>Hoy</small><strong>${usd(d.hoy.usd)}</strong></span>
+      <span class="cifra"><small>Últimos ${d.dias.length} días</small><strong>${usd(d.total)}</strong></span>
+      <span class="cifra"><small>Respuestas hoy</small><strong>${d.hoy.mensajes.toLocaleString('es-MX')}</strong></span>
+    </div>
+    <div><strong>Costo por día</strong>
+      <div class="barras" role="img" aria-label="Costo por día de esta ventana">${d.dias.map((x) => `<div class="barra" title="${diaCorto(x.dia)}: ${usd(x.usd)} · ${x.mensajes} respuestas">
+        ${x.usd > 0 && (x === mayor || x.dia === d.hoy.dia) ? `<b style="bottom:${max ? (x.usd / max) * 100 : 0}%">${usd(x.usd)}</b>` : ''}<span style="height:${max ? (x.usd / max) * 100 : 0}%"></span></div>`).join('')}</div>
+      <div class="dias-barras">${d.dias.map((x) => { const [sem, num] = diaCorto(x.dia).split(' '); return `<span>${sem}<br>${num}</span>` }).join('')}</div></div>
+    <div class="tabla-ancha"><table class="tabla-consumo"><thead><tr><th>Día</th><th>Costo</th><th>Entrada</th><th>Caché leída</th><th>Caché escrita</th><th>Salida</th><th>Respuestas</th></tr></thead><tbody>
+      ${[...d.dias].reverse().map((x) => `<tr><td>${diaCorto(x.dia)}</td><td><strong>${usd(x.usd)}</strong></td><td>${miles(x.entrada)}</td><td>${miles(x.cache_lee)}</td><td>${miles(x.cache_5m + x.cache_1h)}</td><td>${miles(x.salida)}</td><td>${x.mensajes}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${modelos.length ? `<div><strong>Por modelo</strong> <span class="tenue">${modelos.map(([m, c]) => `${esc(m)}: ${usd(c)}`).join(' · ')}</span></div>` : ''}
+    <p class="tenue">${NOTA_CONSUMO} La caché leída es lo que se reutiliza de la conversación (cuesta una fracción); entre más larga la conversación, más se lee en cada respuesta: el relevo de «Memoria» la mantiene corta.${d.estimado ? ' Algún modelo no está en la tabla de precios: su costo es aproximado.' : ''}</p>`
+}
+
 async function pintarListaVentanas() {
   const agentes = await api('GET', '/api/ventanas')
   const admin = esAdminRol(yo?.usuario?.rol)
+  const resumen = await resumenConsumoVentanas()
+  pintarResumenConsumo(resumen)
+  const gastoDe = (a, v) => resumen?.ventanas.find((x) => x.agente === a.nombre && x.carpeta === v.carpeta)
   const caja = $('#vt-agentes')
   if (!agentes.length) {
     caja.innerHTML = admin
@@ -201,7 +275,7 @@ async function pintarListaVentanas() {
         ${a.ventanas.length ? '' : '<p class="tenue">Sin ventanas de tmux abiertas.</p>'}
         ${a.ventanas
           .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
-            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · relevo en curso' : v.memoria ? ' · con memoria' : ''}</small></button>`)
+            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)}${gastoDe(a, v)?.hoy > 0 ? ` · <span class="gasto">hoy ${usd(gastoDe(a, v).hoy)}</span>` : ''} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · relevo en curso' : v.memoria ? ' · con memoria' : ''}</small></button>`)
           .join('')}
         <details ${admin ? '' : 'hidden'}><summary class="tenue">Nueva ventana con Claude Code</summary>
           <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
@@ -267,7 +341,7 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null, tablero: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null, tablero: null, consumo: null })
   $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
@@ -282,6 +356,7 @@ async function elegirVentana(agente, pane, titulo) {
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
     else if (vt.modo === 'pagina') await vtLeerPagina(agente, pane)
     else if (vt.modo === 'pendientes') await vtLeerPendientes(agente, pane)
+    else if (vt.modo === 'consumo') await vtLeerConsumo(agente, pane)
     else await vtLeerPantalla(agente, pane)
     await new Promise((ok) => setTimeout(ok, 350))
   }
@@ -680,6 +755,8 @@ function vtModo(modo) {
   $('#vt-memoria').hidden = modo !== 'memoria'
   $('#vt-pagina').hidden = modo !== 'pagina'
   $('#vt-pendientes').hidden = modo !== 'pendientes'
+  $('#vt-consumo').hidden = modo !== 'consumo'
+  vt.consumo = null
   $('#vt-pendientes').dataset.clave = ''
   vt.memoria = vt.pagina = vt.tablero = null
   if (modo !== 'pagina') $('#vt-pagina-marco').src = 'about:blank'
