@@ -320,6 +320,55 @@ function iniciarMemoria(carpeta) {
   }
 }
 // Tamaño aproximado de la conversación (tokens): lo que entró a la última respuesta de Claude, más lo que escribió.
+// ---------- código de cada carpeta (1.25): repo, rama, últimos commits y cambios sin guardar ----------
+const gitReal = (args) =>
+  new Promise((resolve, reject) =>
+    execFile('git', args, { timeout: 5000, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } }, (e, out) => (e ? reject(e) : resolve(String(out)))),
+  )
+// Dirección del remoto sin usuario ni contraseña/token.
+function limpiarRemoto(r) {
+  const t = String(r || '').trim()
+  if (!t) return ''
+  try {
+    const u = new URL(t)
+    u.username = ''
+    u.password = ''
+    return u.href.replace(/\/$/, '')
+  } catch {
+    return t.replace(/\/\/[^@/]+@/, '//').slice(0, 200)
+  }
+}
+// null = no es un repositorio de git.
+async function repoDe(carpeta, git = gitReal) {
+  let estado
+  try {
+    estado = await git(['-C', carpeta, 'status', '--porcelain=v1', '-b', '--untracked-files=normal'])
+  } catch {
+    return null
+  }
+  const lineas = estado.split('\n').filter(Boolean)
+  const cab = (lineas[0] || '').startsWith('## ') ? lineas.shift().slice(3) : ''
+  const rama = cab.replace(/^No commits yet on /, '').split('...')[0].replace(/ \[.*$/, '').trim()
+  const adelante = Number(/ahead (\d+)/.exec(cab)?.[1] || 0)
+  const atras = Number(/behind (\d+)/.exec(cab)?.[1] || 0)
+  const cambios = lineas.map((l) => ({ estado: l.slice(0, 2).trim() || '?', archivo: l.slice(3).slice(0, 200) }))
+  let commits = []
+  try {
+    commits = (await git(['-C', carpeta, 'log', '-5', '--format=%h%x1f%s%x1f%an%x1f%cI']))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [hash, mensaje, autor, fecha] = l.split('\x1f')
+        return { hash, mensaje: String(mensaje || '').slice(0, 200), autor: String(autor || '').slice(0, 60), fecha }
+      })
+  } catch {}
+  let remoto = ''
+  try {
+    remoto = limpiarRemoto(await git(['-C', carpeta, 'remote', 'get-url', 'origin']))
+  } catch {}
+  return { rama, adelante, atras, totalCambios: cambios.length, cambios: cambios.slice(0, 30), commits, remoto }
+}
+
 // ---------- consumo de cada ventana (1.22) ----------
 // Cuánto usa cada carpeta de Claude Code, por hora (UTC) y modelo, leyendo el «usage» de sus .jsonl (también los de
 // sus subagentes). Cada respuesta se cuenta una vez (Claude Code repite el mismo usage en varias líneas del mismo id).
@@ -492,10 +541,36 @@ function claudeReal({ cwd, args, entrada, ms }) {
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, ritmo = {} }) {
+function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, ritmo = {} }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
   const CADA_INFO = ritmo.info ?? 10000 // tokens y notas de cada ventana
   const CADA_CONSUMO = ritmo.consumo ?? 60000 // consumo (usage) de cada carpeta
+  const CADA_REPO = ritmo.repo ?? 120000 // git de cada carpeta
+  const repos = new Map() // carpeta → { json, enviado }
+  let revisoRepos = 0
+  // Lee el git de cada carpeta (de una en una; si una tarda, las demás esperan a la siguiente vuelta).
+  async function refrescarRepos() {
+    if (Date.now() - revisoRepos < CADA_REPO) return
+    revisoRepos = Date.now()
+    for (const carpeta of new Set(ventanas.map((v) => v.carpeta).filter(Boolean))) {
+      let r = null
+      try {
+        r = await repoDe(carpeta, git)
+      } catch {}
+      const json = JSON.stringify(r)
+      const antes = repos.get(carpeta)
+      if (!antes || antes.json !== json) repos.set(carpeta, { json, enviado: false })
+    }
+  }
+  function reposNuevos() {
+    const r = {}
+    for (const [carpeta, x] of repos) {
+      if (x.enviado) continue
+      r[carpeta] = JSON.parse(x.json)
+      x.enviado = true
+    }
+    return Object.keys(r).length ? { repos: r } : {}
+  }
   const contador = crearContador({ casa })
   const consumoEnviado = new Set() // carpetas cuyo consumo ya tiene el servidor (se vuelve a mandar si cambia)
   let revisoConsumo = 0
@@ -884,12 +959,17 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   function archivosNuevos() {
     if (Date.now() - revisoArchivos < CADA_INFO) return {}
     revisoArchivos = Date.now()
-    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos(), ...consumoNuevo() }
+    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos(), ...consumoNuevo(), ...reposNuevos() }
   }
 
   async function ciclo() {
     ventanas = await listar()
     actualizarInfo()
+    try {
+      await refrescarRepos()
+    } catch (e) {
+      anotar(`git: ${e.message}`)
+    }
     try {
       await avanzarRelevos()
     } catch (e) {
@@ -908,6 +988,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       paginasEnviadas.clear()
       tablerosEnviados.clear()
       consumoEnviado.clear()
+      for (const x of repos.values()) x.enviado = false
     }
     // Cada 10 vueltas manda todo de nuevo (por si el servidor se reinició y lo perdió).
     if (++vueltas % 10 === 0) ultimo.clear()
@@ -1031,7 +1112,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

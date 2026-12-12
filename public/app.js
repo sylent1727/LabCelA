@@ -182,8 +182,10 @@ const vt = { agente: null, pane: null, version: 0, ciclo: 0, cola: Promise.resol
 const vtVisible = () => !$('#p-ventanas').hidden
 async function abrirVentanas() {
   const ciclo = ++vt.ciclo
+  if (vt.agente === null) mostrarMapa()
   while (ciclo === vt.ciclo && vtVisible()) {
     await pintarListaVentanas().catch((e) => ($('#vt-agentes').innerHTML = `<p class="error">${esc(e.message)}</p>`))
+    if (vt.verMapa && Date.now() - (vt.mapaCuando || 0) > 15000) await pintarMapa()
     await new Promise((r) => setTimeout(r, 3000))
   }
 }
@@ -342,6 +344,10 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
+  vt.verMapa = false
+  $('.vt-vista').hidden = false
+  $('#vt-mapa').hidden = true
+  $('#vt-ver-mapa').classList.remove('activa')
   Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null, tablero: null, consumo: null })
   $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
@@ -362,6 +368,124 @@ async function elegirVentana(agente, pane, titulo) {
     await new Promise((ok) => setTimeout(ok, 350))
   }
 }
+// ---------- mapa de ventanas (1.25) ----------
+// Una tarjeta por ventana: de qué se encarga, cómo va, qué decisiones espera, pendientes, código y gasto.
+const ESTADO_VT = { trabajando: 'Trabajando', esperando: 'Esperando una decisión', parada: 'Sin movimiento' }
+function mostrarMapa() {
+  vt.verMapa = true
+  vt.agente = null
+  vt.pane = null
+  $('.vt-vista').hidden = true
+  $('#vt-mapa').hidden = false
+  $('#vt-ver-mapa').classList.add('activa')
+  $$('.vt-ventana').forEach((b) => b.classList.remove('activa'))
+  vt.mapaCuando = 0
+  pintarMapa()
+}
+function abrirDesdeMapa(t) {
+  elegirVentana(t.agenteId, t.pane, `${t.agente} › ${t.sesion}:${t.ventana}`)
+}
+async function pintarMapa() {
+  const caja = $('#vt-mapa-cuerpo')
+  if (caja.contains(document.activeElement) && document.activeElement.matches('input, textarea')) return
+  vt.mapaCuando = Date.now()
+  let d
+  try {
+    d = await api('GET', '/api/ventanas/mapa')
+  } catch (e) {
+    caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
+    return
+  }
+  if (!vt.verMapa) return
+  $('#vt-mapa-info').textContent = d.total
+    ? `${d.total} ventana${d.total === 1 ? '' : 's'}${d.sinFicha ? ` · ${d.sinFicha} sin ficha todavía (se escribe sola cuando su conversación avanza)` : ''}`
+    : ''
+  const todas = d.areas.flatMap((a) => a.ventanas)
+  const clave = JSON.stringify(d)
+  if (caja.dataset.clave === clave) return
+  caja.dataset.clave = clave
+  const codigo = (r) => {
+    if (!r) return ''
+    const ult = r.commits?.[0]
+    return `<span>Código: rama <b>${esc(r.rama || '?')}</b>${r.totalCambios ? ` · ${r.totalCambios} archivo${r.totalCambios === 1 ? '' : 's'} sin commit` : ' · todo guardado'}${r.adelante ? ` · ${r.adelante} sin subir` : ''}${ult ? ` · último: «${esc(ult.mensaje)}» (${esc(ult.autor)}, ${esc(hace(ult.fecha))})` : ''}</span>`
+  }
+  const detalleCodigo = (r) =>
+    r && (r.cambios?.length || r.commits?.length)
+      ? `<details class="vt-codigo"><summary>Ver cambios y commits</summary>
+          ${r.remoto ? `<p class="tenue">Repositorio: ${esc(r.remoto)}</p>` : ''}
+          ${r.cambios?.length ? `<p><b>Sin commit:</b></p><ul>${r.cambios.map((c) => `<li><code>${esc(c.estado)}</code> ${esc(c.archivo)}</li>`).join('')}${r.totalCambios > r.cambios.length ? `<li class="tenue">…y ${r.totalCambios - r.cambios.length} más</li>` : ''}</ul>` : ''}
+          ${r.commits?.length ? `<p><b>Últimos commits:</b></p><ul>${r.commits.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.mensaje)} <span class="tenue">· ${esc(c.autor)}, ${esc(hace(c.fecha))}</span></li>`).join('')}</ul>` : ''}
+        </details>`
+      : ''
+  const tarjeta = (t) => `<article class="vt-tarjeta ${t.estado}">
+      <header class="fila"><button type="button" class="enlace vt-tarjeta-nombre" data-abrir="${todas.indexOf(t)}">${esc(t.sesion)}</button>
+        <span class="etiqueta">${ESTADO_VT[t.estado]}${t.actividad && t.estado !== 'trabajando' ? ` · ${esc(hace(new Date(t.actividad).toISOString()))}` : ''}</span></header>
+      <strong class="vt-tarjeta-proyecto">${esc(t.proyecto || 'Sin ficha todavía')}</strong>
+      ${t.resumen ? `<p>${esc(t.resumen)}</p>` : '<p class="tenue">La ficha se escribe sola la próxima vez que avance su conversación.</p>'}
+      ${t.esperando.length ? `<p class="vt-tarjeta-espera">Espera a ${t.esperando.map((x) => `<b>${esc(x.quien || 'alguien')}</b>`).join(', ')}</p>` : ''}
+      <div class="vt-tarjeta-datos tenue">
+        <span>Pendientes: ${t.pendientes.abiertos}${t.pendientes.enCurso ? ` (${t.pendientes.enCurso} en curso)` : ''}${t.pendientes.quienes.length ? ` · ${t.pendientes.quienes.map(esc).join(', ')}` : ''}</span>
+        ${codigo(t.repo)}
+        ${t.gastoHoy !== null && t.gastoHoy > 0 ? `<span>Gasto hoy: ${usd(t.gastoHoy)}</span>` : ''}
+        <span class="vt-tarjeta-carpeta">${esc(t.carpeta)}</span>
+      </div>
+      ${detalleCodigo(t.repo)}
+    </article>`
+  const decision = (x, i) => `<li class="vt-decision" data-d="${i}">
+      <div><button type="button" class="enlace" data-abrir-d="${i}">${esc(x.sesion)}</button> espera a <b>${esc(x.quien || 'alguien')}</b>: ${esc(x.pregunta)}</div>
+      <div class="fila vt-decision-opciones">${x.opciones.length
+        ? x.opciones.map((o, j) => `<button type="button" data-opcion="${j}">${esc(o.letra)}) ${esc(o.texto)}</button>`).join('')
+        : '<input data-libre placeholder="Tu respuesta…" maxlength="2000"><button type="button" data-responder>Responder</button>'}</div>
+    </li>`
+  caja.innerHTML = `
+    ${d.decisiones.length ? `<section class="vt-decisiones"><h3>Decisiones que esperan (${d.decisiones.length})</h3><ul>${d.decisiones.map(decision).join('')}</ul>
+      <p class="tenue">Tu respuesta se escribe en esa ventana (como si la teclearas tú) y queda en la bitácora con tu nombre.</p></section>` : ''}
+    ${d.areas.length
+      ? d.areas.map((a) => `<section class="vt-area"><h3>${esc(a.area || 'Sin área todavía')} <small class="tenue">${a.ventanas.length}</small></h3><div class="vt-tarjetas">${a.ventanas.map(tarjeta).join('')}</div></section>`).join('')
+      : '<p class="tenue">No hay ventanas conectadas que puedas ver.</p>'}`
+  caja.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => abrirDesdeMapa(todas[Number(b.dataset.abrir)])))
+  caja.querySelectorAll('.vt-decision').forEach((li) => {
+    const x = d.decisiones[Number(li.dataset.d)]
+    $('[data-abrir-d]', li).addEventListener('click', () => abrirDesdeMapa({ ...x, agente: todas.find((t) => t.agenteId === x.agenteId)?.agente || '', ventana: todas.find((t) => t.agenteId === x.agenteId && t.pane === x.pane)?.ventana || '' }))
+    const mandar = async (letra, texto) => {
+      if (!texto.trim()) return
+      if (!confirm(`¿Mandar a «${x.sesion}» esta respuesta?\n\n${letra ? `${letra}) ` : ''}${texto}`)) return
+      try {
+        await api('POST', `/api/ventanas/${x.agenteId}/${encodeURIComponent(x.pane)}/decision`, { pregunta: x.pregunta, letra, texto })
+        caja.dataset.clave = ''
+        vt.mapaCuando = 0
+        pintarMapa()
+      } catch (e) {
+        alert(e.message)
+      }
+    }
+    li.querySelectorAll('[data-opcion]').forEach((b) => b.addEventListener('click', () => {
+      const o = x.opciones[Number(b.dataset.opcion)]
+      mandar(o.letra, o.texto)
+    }))
+    $('[data-responder]', li)?.addEventListener('click', () => mandar('', $('[data-libre]', li).value))
+  })
+}
+$('#vt-ver-mapa').addEventListener('click', mostrarMapa)
+$('#vt-mapa-preguntar').addEventListener('submit', async (ev) => {
+  ev.preventDefault()
+  const f = ev.target
+  const pregunta = f.pregunta.value.trim()
+  if (!pregunta) return
+  const caja = $('#vt-mapa-respuesta')
+  caja.hidden = false
+  caja.innerHTML = '<p class="tenue">Revisando el mapa…</p>'
+  f.querySelector('button').disabled = true
+  try {
+    const r = await api('POST', '/api/ventanas/mapa/preguntar', { pregunta })
+    caja.innerHTML = `<p class="tenue">${esc(pregunta)}</p><div>${esc(r.texto).replace(/\n/g, '<br>')}</div>`
+  } catch (e) {
+    caja.innerHTML = `<p class="error">${esc(e.message)}</p>`
+  } finally {
+    f.querySelector('button').disabled = false
+  }
+})
+
 async function vtLeerPantalla(agente, pane) {
   const pre = $('#vt-pantalla')
   {

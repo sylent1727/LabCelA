@@ -120,11 +120,15 @@ test('llenado automático: anota lo nuevo, marca lo terminado, no repite y se pu
     assert.equal((await deJulio('POST', `/api/ventanas/${id}/2/pendientes/auto`, { ahora: true })).status, 403)
     const r = (await admin('POST', `/api/ventanas/${id}/2/pendientes/auto`, { ahora: true })).datos
     assert.equal(r.nuevos, 0, 'lo mismo con otras palabras no se repite')
-    // Apagado: no se revisa aunque se mueva.
+    // Apagado: se sigue leyendo (para la ficha del mapa) pero el tablero no se toca.
     assert.equal((await admin('POST', `/api/ventanas/${id}/2/pendientes/auto`, { activo: false })).datos.activo, false)
     db.prepare('UPDATE tableros_auto SET ultimo = 0, visto = 0').run()
-    assert.equal(autotablero.porRevisar().length, 0)
+    respuesta = { ficha: { proyecto: 'Cobranza de tiendas', area: 'Financiera', resumen: 'Revisa pagos', esperando: [] }, agregar: [{ texto: 'Llamar al banco por la conciliación', quien: '' }], estados: [] }
+    assert.equal(await autotablero.revisar(), 0)
+    assert.equal((await admin('GET', `/api/ventanas/${id}/2/pendientes`)).datos.lista.length, 3)
+    assert.equal(db.prepare('SELECT proyecto FROM fichas_ventanas').get().proyecto, 'Cobranza de tiendas')
     assert.equal((await admin('POST', `/api/ventanas/${id}/2/pendientes/auto`, { activo: true })).datos.activo, true)
+    db.prepare('UPDATE tableros_auto SET ultimo = 0, visto = 0').run()
     assert.equal(autotablero.porRevisar().length, 1)
     // Si el modelo falla, queda el error a la vista y no se rompe nada.
     respuesta = null

@@ -288,6 +288,19 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
              pendientes = excluded.pendientes, reglas = excluded.reglas, actualizado = datetime('now')`,
         ).run(e.nombre, String(carpeta).slice(0, 300), ...t)
       }
+      // Git de las carpetas que cambiaron (null = no es repositorio).
+      for (const [carpeta, r] of Object.entries(cuerpo.repos || {}).slice(0, 50)) {
+        const c = String(carpeta).slice(0, 300)
+        if (!r || typeof r !== 'object') {
+          db.prepare('DELETE FROM repos_ventanas WHERE agente = ? AND carpeta = ?').run(e.nombre, c)
+          continue
+        }
+        const datos = taparSecretos(JSON.stringify(r)).slice(0, 30000)
+        db.prepare(
+          `INSERT INTO repos_ventanas (agente, carpeta, datos) VALUES (?, ?, ?)
+           ON CONFLICT(agente, carpeta) DO UPDATE SET datos = excluded.datos, actualizado = datetime('now')`,
+        ).run(e.nombre, c, datos)
+      }
       // Consumo (usage) de las carpetas que cambiaron.
       if (cuerpo.consumo) guardarConsumo(db, e.nombre, cuerpo.consumo, (c) => e.ventanas.find((v) => v.carpeta === c)?.sesion || '')
       // Tableros de pendientes que cambiaron (por carpeta): { lista } | { error } | { borrado: true }.

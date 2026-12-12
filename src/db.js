@@ -303,6 +303,26 @@ CREATE TABLE IF NOT EXISTS tableros (
   actualizado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, carpeta)
 );
+-- Ficha de cada carpeta para el mapa de ventanas (1.25): la escribe el lector de ventanas (obrero).
+CREATE TABLE IF NOT EXISTS fichas_ventanas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  sesion TEXT NOT NULL DEFAULT '',
+  proyecto TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT '',
+  resumen TEXT NOT NULL DEFAULT '',
+  esperando TEXT NOT NULL DEFAULT '[]', -- [{ quien, pregunta, opciones: [{ letra, texto }] }]
+  actualizado TEXT,
+  PRIMARY KEY (agente, carpeta)
+);
+-- Código de cada carpeta (1.25): repo, rama, últimos commits y cambios sin guardar (lo manda el agente).
+CREATE TABLE IF NOT EXISTS repos_ventanas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  datos TEXT NOT NULL,
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, carpeta)
+);
 -- Recordatorios por WhatsApp (1.24): uno por persona y día; se preparan solos y una persona los manda.
 CREATE TABLE IF NOT EXISTS recordatorios (
   id INTEGER PRIMARY KEY,

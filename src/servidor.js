@@ -19,7 +19,7 @@ import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } fro
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -441,6 +441,18 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!a) throw error(401, 'Llave de ventanas inválida o quitada')
     json(res, 200, ventanas.sync(a, cuerpo))
   }, { publica: true, sinCsrf: true, max: 8 * 1024 * 1024 })
+  // Mapa de ventanas (1.25): las que esta persona puede ver, con su ficha, decisiones, pendientes, código y gasto.
+  const conMapa = (u) => {
+    if (!mapa) throw error(400, 'No disponible en este servidor')
+    if (!usaVentanas(db, u)) throw error(403, 'No tienes ventanas')
+    return mapa
+  }
+  ruta('GET', '/api/ventanas/mapa', async (req, res, { u }) => json(res, 200, conMapa(u).mapa(u)))
+  ruta('POST', '/api/ventanas/mapa/preguntar', async (req, res, { u, cuerpo }) => json(res, 200, await conMapa(u).preguntar(u, cuerpo.pregunta)))
+  ruta('POST', '/api/ventanas/:agente/:pane/decision', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, conMapa(u).responder(u, p.agente, p.pane, cuerpo))
+  })
   ruta('GET', '/api/ventanas', async (req, res, { u }) => {
     const lista = ventanas.lista().map((a) => ({
       ...a,

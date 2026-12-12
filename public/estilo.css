@@ -310,3 +310,29 @@ a { color: var(--acento); }
 a.boton { display: inline-block; padding: .4rem .9rem; border-radius: 6px; text-decoration: none; }
 a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .rec-texto { white-space: pre-wrap; font: inherit; margin: .3rem 0 0; }
+/* Mapa de ventanas (1.25) */
+.vt-ver-mapa { display: block; width: 100%; margin-bottom: .6rem; }
+.vt-ver-mapa.activa { border-color: var(--acento); }
+.vt-mapa { display: flex; flex-direction: column; gap: .7rem; min-height: 0; min-width: 0; overflow: auto; }
+.vt-mapa[hidden] { display: none; }
+.vt-mapa-titulo { align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+.vt-mapa-preguntar input { flex: 1; min-width: 12rem; }
+.vt-mapa-respuesta { border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .7rem; }
+.vt-mapa h3 { margin: .4rem 0; font-size: 1rem; }
+.vt-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: .6rem; }
+.vt-tarjeta { border: 1px solid var(--borde); border-radius: 8px; padding: .6rem .7rem; display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.vt-tarjeta.esperando { border-color: var(--acento, #c0582b); }
+.vt-tarjeta header { justify-content: space-between; align-items: baseline; gap: .5rem; }
+.vt-tarjeta-nombre { font-weight: 600; padding: 0; }
+.vt-tarjeta p { margin: 0; font-size: .9rem; }
+.vt-tarjeta-espera { color: var(--acento, #c0582b); }
+.vt-tarjeta-datos { display: flex; flex-direction: column; gap: .15rem; font-size: .8rem; }
+.vt-tarjeta-carpeta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-codigo { font-size: .8rem; }
+.vt-codigo ul { margin: .2rem 0; padding-left: 1.1rem; }
+.vt-codigo p { margin: .3rem 0 0; }
+.vt-decisiones { border: 1px solid var(--acento, #c0582b); border-radius: 8px; padding: .5rem .7rem; }
+.vt-decisiones ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
+.vt-decision-opciones { flex-wrap: wrap; gap: .4rem; margin-top: .3rem; }
+.vt-decision-opciones button { text-align: left; white-space: normal; }
+.vt-decision-opciones input { flex: 1; min-width: 12rem; }

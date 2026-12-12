@@ -21,6 +21,7 @@ import { crearVoz } from './voz.js'
 import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
 import { crearRecordatorios } from './recordatorios.js'
+import { crearMapa } from './mapa.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -92,8 +93,10 @@ export function armar(config, sobrescribir = {}) {
   // Recordatorios por WhatsApp: se preparan solos a la hora del ajuste (con modelos falsos, solo si config.recordatorios).
   const recordatorios = crearRecordatorios({ db, ventanas })
   if (sobrescribir.cabeza ? config.recordatorios : true) recordatorios.iniciar()
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios })
-  return { ventanas, autotablero, recordatorios, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+  // Mapa de ventanas (fichas, decisiones que esperan, código y preguntas a todas a la vez).
+  const mapa = crearMapa({ db, ventanas, obrero, precios: config.precios })
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa })
+  return { ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

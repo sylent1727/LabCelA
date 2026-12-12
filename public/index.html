@@ -187,6 +187,7 @@
         </details>
         <div class="ventanas">
           <aside class="vt-lista">
+            <button type="button" id="vt-ver-mapa" class="vt-ver-mapa">Mapa de ventanas</button>
             <div id="vt-consumo-resumen" class="vt-consumo-resumen" hidden></div>
             <div id="vt-agentes"><p class="tenue">Buscando ventanas…</p></div>
           </aside>
@@ -210,6 +211,15 @@
             </div>
             <form id="vt-form" class="fila"><textarea id="vt-texto" rows="2" placeholder="Escribe a Claude… (Enter manda, Shift+Enter = otra línea)"></textarea><button class="primario">Mandar</button></form>
             <p class="tenue">Lo que mandas le llega a esa ventana como si lo tecleara su dueño, y queda registrado con tu nombre en la bitácora. En «Pantalla» ves la terminal tal cual y puedes teclear directo en ella.</p>
+          </div>
+          <div id="vt-mapa" class="vt-mapa" hidden>
+            <div class="fila vt-mapa-titulo"><strong>Mapa de ventanas</strong><span id="vt-mapa-info" class="tenue"></span></div>
+            <form id="vt-mapa-preguntar" class="fila vt-mapa-preguntar">
+              <input name="pregunta" maxlength="1000" placeholder="Pregúntale a todas las ventanas (p. ej. ¿quién ve la compra de equipos?)" autocomplete="off">
+              <button class="primario">Preguntar</button>
+            </form>
+            <div id="vt-mapa-respuesta" class="vt-mapa-respuesta" hidden></div>
+            <div id="vt-mapa-cuerpo"><p class="tenue">Cargando el mapa…</p></div>
           </div>
         </div>
       </section>

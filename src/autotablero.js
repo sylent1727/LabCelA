@@ -1,12 +1,20 @@
-// Pendientes que se llenan solos (1.23): cuando la conversación de Claude Code de una ventana avanza, el obrero
-// (modelo barato) la lee con sus notas y el tablero, y anota lo nuevo y lo que empezó o terminó.
-// No escribe en la ventana ni gasta a Claude: solo cambia el tablero (.labcel/tablero.json, por el agente).
+// Lector de ventanas (1.23 pendientes, 1.25 ficha): cuando la conversación de Claude Code de una ventana avanza, el
+// obrero (modelo barato) la lee con sus notas y el tablero, y en UNA sola llamada:
+//  - anota en el tablero lo nuevo y lo que empezó o terminó (si el llenado automático está encendido);
+//  - escribe la ficha de la ventana para el mapa: proyecto, área, qué hace ahora y las decisiones que espera.
+// No escribe en la ventana ni gasta a Claude.
 import { costoUsd } from './llm.js'
 import { registrar } from './db.js'
 import { fechaHora, leerJson } from './orquestador.js'
 
 // Fijo (sin fechas ni nombres) para que la caché funcione.
-export const SYSTEM_AUTOTABLERO = `Llevas al día el tablero de pendientes de un equipo de trabajo. Lees la conversación reciente de su proyecto con Claude Code (y sus notas) y devuelves SOLO un objeto JSON con dos listas:
+export const SYSTEM_AUTOTABLERO = `Llevas al día el tablero de pendientes y la ficha de una ventana de trabajo de un equipo. Lees la conversación reciente de su proyecto con Claude Code (y sus notas) y devuelves SOLO un objeto JSON con "ficha", "agregar" y "estados":
+
+- "ficha": {"proyecto": "...", "area": "...", "resumen": "...", "esperando": [...]}
+  - proyecto: de qué se encarga esta ventana, máximo 8 palabras. Ej.: "Compra de equipos para tiendas".
+  - area: el área del negocio en 1 o 2 palabras. Ej.: "Bancos", "Financiera", "Distribución", "Infraestructura".
+  - resumen: en qué está ahora y qué sigue, máximo 35 palabras, en español sencillo.
+  - esperando: decisiones o respuestas que la ventana le pidió a una persona y que SIGUEN sin contestar al final de la conversación. Cada una: {"quien": "nombre", "pregunta": "corta y clara", "opciones": [{"letra": "a", "texto": "..."}]}. "opciones" vacía si es pregunta abierta. Si ya se contestó, no va.
 
 - "agregar": pendientes concretos que alguien tiene que hacer y que NO están ya en el tablero (aunque estén escritos distinto). Cada uno: {"texto": "...", "quien": "..."}.
   - texto: corto y claro (máximo 15 palabras), en español, empezando con un verbo. Ej.: "Mandar a Vanessa el reporte de cobranza".
@@ -22,11 +30,52 @@ Reglas:
 const ESQUEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['agregar', 'estados'],
+  required: ['ficha', 'agregar', 'estados'],
   properties: {
+    ficha: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['proyecto', 'area', 'resumen', 'esperando'],
+      properties: {
+        proyecto: { type: 'string' },
+        area: { type: 'string' },
+        resumen: { type: 'string' },
+        esperando: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['quien', 'pregunta', 'opciones'],
+            properties: {
+              quien: { type: 'string' },
+              pregunta: { type: 'string' },
+              opciones: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['letra', 'texto'], properties: { letra: { type: 'string' }, texto: { type: 'string' } } } },
+            },
+          },
+        },
+      },
+    },
     agregar: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['texto', 'quien'], properties: { texto: { type: 'string' }, quien: { type: 'string' } } } },
     estados: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'estado'], properties: { id: { type: 'string' }, estado: { type: 'string', enum: ['en_curso', 'hecho'] } } } },
   },
+}
+
+// Lo que devuelve el modelo, recortado y sin basura (es texto de la conversación: se muestra escapado en la pantalla).
+export function limpiarFicha(f) {
+  const t = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+  return {
+    proyecto: t(f?.proyecto, 80),
+    area: t(f?.area, 30),
+    resumen: t(f?.resumen, 400),
+    esperando: (Array.isArray(f?.esperando) ? f.esperando : [])
+      .slice(0, 5)
+      .map((e) => ({
+        quien: t(e?.quien, 40),
+        pregunta: t(e?.pregunta, 400),
+        opciones: (Array.isArray(e?.opciones) ? e.opciones : []).slice(0, 5).map((o, i) => ({ letra: t(o?.letra, 3) || String.fromCharCode(97 + i), texto: t(o?.texto, 300) })).filter((o) => o.texto),
+      }))
+      .filter((e) => e.pregunta),
+  }
 }
 
 export const ESPERA_AUTO = 10 * 60000 // mínimo entre dos revisiones de la misma carpeta
@@ -89,8 +138,17 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
         ).run(duenio, r.modelo || '', r.uso.entrada || 0, r.uso.salida || 0, r.uso.cache_lectura || 0, r.uso.cache_escritura || 0, usd)
       }
       const d = leerJson(r.texto)
+      if (d?.ficha && typeof d.ficha === 'object') {
+        const fi = limpiarFicha(d.ficha)
+        db.prepare(
+          `INSERT INTO fichas_ventanas (agente, carpeta, sesion, proyecto, area, resumen, esperando, actualizado) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(agente, carpeta) DO UPDATE SET sesion = excluded.sesion, proyecto = excluded.proyecto, area = excluded.area, resumen = excluded.resumen,
+             esperando = excluded.esperando, actualizado = excluded.actualizado`,
+        ).run(e.nombre, v.carpeta, v.sesion, fi.proyecto, fi.area, fi.resumen, JSON.stringify(fi.esperando))
+      }
       const quien = { id: duenio ?? null, usuario: 'LabCel IA', bitacora: 'auto' }
       let n = 0
+      if (fila(...clave)?.activo === 0) d.estados = d.agregar = [] // llenado automático apagado: solo la ficha
       // Estados: solo hacia adelante (pendiente → en curso → hecho); nunca reabre.
       for (const c of Array.isArray(d?.estados) ? d.estados.slice(0, 20) : []) {
         const p = t.lista.find((x) => x.id === String(c?.id))
@@ -127,7 +185,6 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
       if (!v.carpeta || !v.actividad || vistas.has(k)) continue
       vistas.add(k)
       const f = fila(e.nombre, v.carpeta)
-      if (f && !f.activo) continue
       if (ahora() - v.actividad > VIEJA) continue
       if (f && v.actividad <= f.visto) continue
       if (f && ahora() - f.ultimo < espera) continue
