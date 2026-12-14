@@ -190,7 +190,9 @@ test('PDF escaneado largo: se lee de 3 en 3 páginas, en orden, con tope de 60 y
   const db = abrirBase(':memory:')
   const vision = visionFalsa()
   const lector = crearLector({ db, vision, precios: {} })
-  const r = await lector.leer({ id: 1 }, 'contrato.pdf', await pdfEscaneado(10))
+  // El mismo archivo (pdf-lib pone la hora de creación: dos PDF hechos en segundos distintos no son iguales).
+  const contrato = await pdfEscaneado(10)
+  const r = await lector.leer({ id: 1 }, 'contrato.pdf', contrato)
   assert.equal(r.tipo, 'pdf escaneado')
   assert.equal(vision.llamadas.length, 4)
   assert.ok(vision.llamadas.every((l) => l.maxTokens === 4000 && l.mensajes[0].partes[0].tipo === 'pdf'))
@@ -201,7 +203,7 @@ test('PDF escaneado largo: se lee de 3 en 3 páginas, en orden, con tope de 60 y
   const tanda = await PDFDocument.load(Buffer.from(vision.llamadas[0].mensajes[0].partes[0].datos, 'base64'))
   assert.equal(tanda.getPageCount(), 3)
 
-  await lector.leer({ id: 1 }, 'contrato-copia.pdf', await pdfEscaneado(10))
+  await lector.leer({ id: 1 }, 'contrato-copia.pdf', Buffer.from(contrato))
   assert.equal(vision.llamadas.length, 4, 'el mismo PDF sale de la caché')
 
   const largo = await lector.leer({ id: 1 }, 'archivo-muerto.pdf', await pdfEscaneado(64))
