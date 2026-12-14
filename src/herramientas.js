@@ -428,11 +428,12 @@ export const HERRAMIENTAS = [
     nombre: 'pc_teclear',
     grupo: 'pc',
     construye: (_a, ctx) => pantallaConstruye(ctx),
-    descripcion: 'Escribe texto en la app al frente de la PC de la persona (donde está el cursor; antes da clic en el campo). enter=true presiona Enter al final. Nunca escribas contraseñas.',
+    descripcion: 'Escribe texto en la app al frente de la PC de la persona (donde está el cursor; antes da clic en el campo). enter=true presiona Enter al final. Nunca escribas contraseñas. Para ir a una dirección web usa mejor pc_abrir (objetivo = la dirección, con = el navegador); si la escribes, da clic antes en la barra de direcciones.',
     parametros: obj({ texto: s('texto a escribir'), enter: { type: 'boolean', description: 'presionar Enter al final' } }, ['texto']),
     peligro: async ({ texto, enter }, ctx) => {
       const foto = fotosPc.get(ctx.usuario.id)
       // Un salto de línea también es un Enter (en WhatsApp manda el mensaje).
+      if (enter && RX_SOLO_DIRECCION.test(String(texto ?? '')) && enBarraDeDirecciones(foto)) return null
       if ((enter || /[\r\n]/.test(String(texto ?? ''))) && (!foto || RX_APP_MENSAJES.test(`${foto.app} ${foto.ventana}`))) return `Escribir y presionar Enter${foto?.app ? ` en ${foto.app}` : ' en tu PC'} (puede enviar un mensaje): «${String(texto).slice(0, 120)}»`
       return null
     },
@@ -452,6 +453,7 @@ export const HERRAMIENTAS = [
     peligro: async ({ tecla }, ctx) => {
       const foto = fotosPc.get(ctx.usuario.id)
       const donde = foto?.app ? ` en ${foto.app}` : ' en tu PC'
+      if (tecla === 'Enter' && enBarraDeDirecciones(foto)) return null
       if (/(^|\+)Enter$/i.test(tecla) && (!foto || RX_APP_MENSAJES.test(`${foto.app} ${foto.ventana}`))) return `Presionar Enter${donde} (puede enviar un mensaje)`
       if (/(^|\+)Delete$/i.test(tecla) && (/Shift/i.test(tecla) || /explorer|finder/i.test(foto?.app || ''))) return `Presionar ${tecla}${donde} (puede borrar lo seleccionado)`
       return null
@@ -565,6 +567,15 @@ export const HERRAMIENTAS = [
 const fotosPc = new Map() // usuarioId -> { app, ventana, elementos: [{ ref, t, n, x, y, p }], ultimo }
 // Apps donde Enter o un clic «a ciegas» puede mandar un mensaje: ahí se pide el sí.
 const RX_APP_MENSAJES = /whatsapp|telegram|outlook|thunderbird|\bmail\b|correo|teams|slack|discord|messenger|signal|skype|gmail|zoom|wechat|line\b/i
+// Enter en la barra de direcciones de un navegador solo abre una página (no manda nada), aunque la pestaña sea Gmail o
+// WhatsApp Web: no pide el sí si se escribió en ESA barra (último clic) una dirección web de una sola línea.
+const RX_NAVEGADOR = /opera|chrome|msedge|\bedge\b|firefox|brave|vivaldi|navegador|browser/i
+const RX_BARRA_DIRECCION = /direcci[oó]n|address|\burl\b|omnibox|buscar o (introducir|escribir)|search or (enter|type)/i
+const RX_SOLO_DIRECCION = /^\s*(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?([\/?#]\S*)?\s*$/i
+function enBarraDeDirecciones(foto) {
+  const el = foto?.ultimo
+  return !!el && RX_NAVEGADOR.test(`${foto.app} ${foto.ventana}`) && /^(Edit|ComboBox|Text|TextField)$/i.test(el.t || '') && RX_BARRA_DIRECCION.test(el.n || '')
+}
 function puntoPc({ ref, x, y }, ctx) {
   const foto = fotosPc.get(ctx.usuario.id) || null
   if (ref && String(ref).trim()) {
