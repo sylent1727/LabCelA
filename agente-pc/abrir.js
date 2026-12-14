@@ -39,6 +39,8 @@ function crearAbridor({ plataforma = process.platform, entorno = process.env, si
     const r = spawnSync('open', args, { timeout: 15000, encoding: 'utf8' })
     if (r.status !== 0) throw new Error((r.stderr || '').trim() || 'macOS no pudo abrirlo')
   }
+  // Rutas con las reglas del sistema de la PC (no del que corre el código: las pruebas corren también en Mac).
+  const rutas = plataforma === 'win32' ? path.win32 : path.posix
   const expandir = (r) => r.replace(/%([^%]+)%/g, (_, v) => entorno[v] ?? entorno[Object.keys(entorno).find((k) => k.toLowerCase() === v.toLowerCase())] ?? `%${v}%`)
   const existe = (r) => {
     try {
@@ -50,7 +52,7 @@ function crearAbridor({ plataforma = process.platform, entorno = process.env, si
 
   // Accesos del menú Inicio (.lnk/.url), del usuario y de todos.
   function accesos() {
-    const raices = [path.join(entorno.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'), path.join(entorno.ProgramData || entorno.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs')]
+    const raices = [rutas.join(entorno.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'), rutas.join(entorno.ProgramData || entorno.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs')]
     const r = []
     const visitar = (dir, nivel) => {
       if (nivel > 3 || r.length > 2000) return
@@ -61,7 +63,7 @@ function crearAbridor({ plataforma = process.platform, entorno = process.env, si
         return
       }
       for (const e of lista) {
-        const p = path.join(dir, e.name)
+        const p = rutas.join(dir, e.name)
         if (e.isDirectory()) visitar(p, nivel + 1)
         else if (/\.(lnk|url)$/i.test(e.name)) r.push({ nombre: e.name.replace(/\.(lnk|url)$/i, ''), ruta: p })
       }
@@ -134,7 +136,7 @@ function crearAbridor({ plataforma = process.platform, entorno = process.env, si
         const p = buscarPrograma(con)
         if (!p.ruta) throw noEncontrado(con, p.parecidos)
         abrirWin(p.ruta, [obj])
-        return { salida: `Abierto ${obj} con ${con} (${path.basename(p.ruta)}). Espera un momento a que cargue y míralo con pc_ver_pantalla.` }
+        return { salida: `Abierto ${obj} con ${con} (${rutas.basename(p.ruta)}). Espera un momento a que cargue y míralo con pc_ver_pantalla.` }
       }
       if (tipo === 'url') {
         abrirWin(obj)
@@ -150,7 +152,7 @@ function crearAbridor({ plataforma = process.platform, entorno = process.env, si
       const p = buscarPrograma(obj)
       if (p.ruta) {
         abrirWin(p.ruta)
-        return { salida: `Abierto: ${obj} (${path.basename(p.ruta)}). Espera un momento a que cargue y míralo con pc_ver_pantalla.` }
+        return { salida: `Abierto: ${obj} (${rutas.basename(p.ruta)}). Espera un momento a que cargue y míralo con pc_ver_pantalla.` }
       }
       if (/^[\w.-]+$/.test(obj) && existeComando(obj)) {
         abrirWin(obj)

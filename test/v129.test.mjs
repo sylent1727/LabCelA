@@ -1,7 +1,8 @@
 // 1.29: pc_abrir busca el programa de verdad, abre una página EN el navegador pedido y no inventa direcciones.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import path from 'node:path'
+import nodePath from 'node:path'
+const path = nodePath.win32 // el disco falso es de Windows aunque la prueba corra en Mac o Linux
 import { createRequire } from 'node:module'
 import { HERRAMIENTAS } from '../src/herramientas.js'
 
