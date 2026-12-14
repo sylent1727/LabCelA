@@ -175,8 +175,9 @@ test('apps de la empresa: credencial cifrada, solo rutas dentro de la base, escr
     assert.match(await h.peligro({ conector: 'Inventario', metodo: 'POST', ruta: '/productos' }, ctx), /Cambiar datos/)
     // WhatsApp: enviar siempre pide el sí.
     assert.match(await HERRAMIENTAS.find((x) => x.nombre === 'whatsapp_enviar').peligro({ chat: 'Gerencia', texto: 'hola' }), /Gerencia/)
-    // Sin WhatsApp en el puesto, no hay herramientas de WhatsApp.
-    assert.equal(herramientasPara(luis, ['whatsapp'], { whatsapp: 0 }).length, 0)
+    // Sin WhatsApp en el puesto ni navegador, no hay herramientas de WhatsApp (1.32.7: con navegador, su WhatsApp propio).
+    assert.equal(herramientasPara({ ...luis, puede_navegador: false }, ['whatsapp'], { whatsapp: 0 }).length, 0)
+    assert.equal(herramientasPara({ ...luis, puede_navegador: true }, ['whatsapp'], { whatsapp: 0 }).length, 3)
   } finally {
     s.cerrar()
     app.close()
@@ -296,7 +297,7 @@ test('el asistente usa el WhatsApp del puesto: ve sus puestos y enviar pide el s
   assert.match(r.texto, /NO aprobó/)
   const conHerramientas = llamadas.find((l) => l.herramientas?.length)
   assert.deepEqual(conHerramientas.herramientas.map((h) => h.nombre).sort(), ['whatsapp_chats', 'whatsapp_enviar', 'whatsapp_leer'])
-  assert.match(conHerramientas.system, /Puestos con WhatsApp de esta persona: Victoria/)
+  assert.match(conHerramientas.system, /WhatsApp que puede usar: Victoria/)
   assert.match(llamadas[0].mensajes[0].texto, /WhatsApp de sus puestos: Victoria/, 'el contexto dice qué WhatsApp tiene')
 
   await orq.preguntar({ usuario: luis, conversacionId: conv(), texto: 'contesta a gerencia que sí', pedirAprobacion: async () => true })

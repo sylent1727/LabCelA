@@ -226,6 +226,18 @@ export function exigirAccesoVentana(db, usuario, agenteId, sesion) {
 }
 
 // ---------- estado en vivo ----------
+// Decisión que manda el agente (1.32.7): texto con secretos tapados y tamaños topados. null si no sirve.
+function limpiarDecision(d) {
+  if (!d || typeof d !== 'object') return null
+  const pregunta = taparSecretos(String(d.pregunta || '').replace(/\s+/g, ' ').trim().slice(0, 400))
+  if (!pregunta) return null
+  const opciones = (Array.isArray(d.opciones) ? d.opciones : [])
+    .slice(0, 5)
+    .map((o) => ({ letra: String(o?.letra || '').trim().slice(0, 3), texto: taparSecretos(String(o?.texto || '').replace(/\s+/g, ' ').trim().slice(0, 200)) }))
+    .filter((o) => /^[a-e]$/i.test(o.letra) && o.texto)
+  return { quien: String(d.quien || '').replace(/\s+/g, ' ').trim().slice(0, 40), pregunta, opciones, cuando: Math.max(0, Math.round(Number(d.cuando) || 0)) }
+}
+
 export function crearVentanas({ db, ahora = () => Date.now() }) {
   const agentes = new Map() // id → { id, nombre, equipo, cuenta, visto, ventanas: [], pantallas: Map, mirando: Map, cola: [] }
   const de = (a) => {
@@ -282,6 +294,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
           // Último mensaje de una persona (1.32, para saber quién mueve cada ventana). Texto con secretos tapados.
           conversacion: /^[\w-]{1,80}$/.test(String(v.conversacion || '')) ? String(v.conversacion) : '', // id de la conversación de Claude
+          // Decisión que espera (1.32.7, del último mensaje de Claude). undefined = agente viejo (el mapa usa la ficha).
+          decision: !('decision' in v) ? undefined : limpiarDecision(v.decision),
           persona: v.persona && typeof v.persona === 'object' && Number(v.persona.cuando) > 0
             ? { cuando: Math.round(Number(v.persona.cuando)), texto: taparSecretos(String(v.persona.texto || '').replace(/\s+/g, ' ').trim().slice(0, 300)) }
             : null,

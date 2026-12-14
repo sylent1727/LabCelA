@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { buscar } from './conocimiento.js'
 import { tipoDe } from './archivos.js'
 import { leerChatImagenes } from './whatsapp.js'
+// Parámetro «puesto» de las herramientas de WhatsApp (1.32.7: también el WhatsApp propio).
+const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona (el que abrió en su panel Navegador)'
 import { listarTickets, leerTicket } from './tickets.js'
 
 export const MAX_RESULTADO = 4000
@@ -475,12 +477,12 @@ export const HERRAMIENTAS = [
     },
   },
 
-  // ---------- WhatsApp del puesto (una sesión compartida por puesto, en el servidor) ----------
+  // ---------- WhatsApp del puesto (una sesión compartida por puesto, en el servidor) o el de la persona (1.32.7) ----------
   {
     nombre: 'whatsapp_chats',
     grupo: 'whatsapp',
-    descripcion: 'Lista los chats recientes del WhatsApp de un puesto: nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
-    parametros: obj({ puesto: s('nombre del puesto') }),
+    descripcion: 'Lista los chats recientes del WhatsApp de un puesto (o «mío»: el de la persona, abierto en su panel Navegador): nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
+    parametros: obj({ puesto: s(PUESTO_WA) }),
     ejecutar: async ({ puesto }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
       const lista = await ctx.whatsapp.chats(p.id, 30)
@@ -492,7 +494,7 @@ export const HERRAMIENTAS = [
     grupo: 'whatsapp',
     descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Con imagenes=true también lee las últimas fotos del chat (tickets, comprobantes, equipos). Ojo: lo marca como leído en el teléfono.',
     parametros: obj(
-      { puesto: s('nombre del puesto'), chat: s('nombre exacto del chat o grupo'), imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
+      { puesto: s(PUESTO_WA), chat: s('nombre exacto del chat o grupo'), imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
       ['puesto', 'chat'],
     ),
     ejecutar: async ({ puesto, chat, imagenes }, ctx) => {
@@ -506,8 +508,8 @@ export const HERRAMIENTAS = [
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
     detalleAutorizacion: ({ puesto, chat }) => `destinatario WhatsApp: ${puesto} / ${chat}`,
-    descripcion: 'Envía un mensaje por el WhatsApp del puesto a un chat. Siempre pide el sí de la persona antes.',
-    parametros: obj({ puesto: s('nombre del puesto'), chat: s('nombre exacto del chat'), texto: s('mensaje completo') }),
+    descripcion: 'Envía un mensaje por WhatsApp a un chat: el de un puesto o «mío» (el de la persona, abierto en su panel Navegador; úsalo cuando dice «mi WhatsApp»). Busca el chat por su nombre. Siempre pide el sí de la persona antes.',
+    parametros: obj({ puesto: s(PUESTO_WA), chat: s('nombre del chat como sale en WhatsApp'), texto: s('mensaje completo') }),
     peligro: async ({ chat, texto }) => `Enviar por WhatsApp a «${chat}»:\n${String(texto).slice(0, 500)}`,
     ejecutar: async ({ puesto, chat, texto }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
@@ -614,7 +616,7 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   const permitidos = new Set(grupos.filter((g) => GRUPOS.includes(g)))
   if (!usuario.puede_navegador) permitidos.delete('navegador')
   if (!usuario.puede_pc) permitidos.delete('pc')
-  if (!extras.whatsapp) permitidos.delete('whatsapp')
+  if (!extras.whatsapp && !usuario.puede_navegador) permitidos.delete('whatsapp') // con navegador: su propio WhatsApp
   if (!extras.apis) permitidos.delete('apis')
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')

@@ -274,7 +274,7 @@ async function abrirVentanas() {
   if (vt.agente === null) mostrarMapa()
   while (ciclo === vt.ciclo && !$('#p-ventanas').hidden) {
     await pintarListaVentanas().catch((e) => ($('#vt-agentes').innerHTML = `<p class="error">${esc(e.message)}</p>`))
-    if (vt.verMapa && Date.now() - (vt.mapaCuando || 0) > 15000) await pintarMapa()
+    if (vt.verMapa && Date.now() - (vt.mapaCuando || 0) > 5000) await pintarMapa()
     await new Promise((r) => setTimeout(r, 3000))
   }
 }

@@ -90,6 +90,9 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
 
   // De las ventanas de una carpeta, la que tiene la ficha: la que revisó el lector (misma sesión de tmux) o, si ya no
   // está, la de conversación más reciente.
+  // Decisiones contestadas desde LabCel (por ventana): se ocultan hasta que Claude pregunte otra cosa.
+  const contestadas = new Map()
+
   function duenoDeFicha(vivas, e, v, ficha) {
     if (!ficha) return false
     const misma = vivas.filter((x) => x.e === e && x.v.carpeta === v.carpeta)
@@ -123,7 +126,14 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
       // ventana de esa carpeta), y no si alguien escribió en esa ventana después de que se leyó (ya la contestó).
       const dueno = duenoDeFicha(vivas, e, v, ficha)
       const contestada = persona && ficha?.actualizado && persona.cuando > Date.parse(`${String(ficha.actualizado).replace(' ', 'T')}Z`) + MARGEN_FICHA_MS
-      const esperando = ficha && dueno && !contestada ? leerJsonSeguro(ficha.esperando, []) : []
+      // 1.32.7: con un agente nuevo la decisión viene al momento del último mensaje de Claude de esta ventana (sin
+      // modelo; no se cuelan avisos del buzón ni preguntas de otra ventana de la misma carpeta). Con uno viejo, la ficha.
+      const enVivo = v.decision !== undefined
+      const ya = contestadas.get(`${e.id}:${v.pane}`)
+      const viva = v.decision && !(ya && ya.pregunta === v.decision.pregunta && ya.cuando === v.decision.cuando) ? v.decision : null
+      const esperando = enVivo
+        ? viva ? [{ quien: viva.quien || persona?.quien || '', pregunta: viva.pregunta, opciones: viva.opciones }] : []
+        : ficha && dueno && !contestada ? leerJsonSeguro(ficha.esperando, []) : []
       // Otra ventana de la misma carpeta tiene la ficha y los pendientes: aquí no se repiten.
       const compartida = ficha && !dueno ? duenoNombre(vivas, e, v, ficha) : ''
       const reciente = v.actividad && ahora() - v.actividad < TRABAJANDO_MS
@@ -195,6 +205,8 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
       const l = String(letra || '').trim().slice(0, 3)
       ventanas.teclear(usuario, agenteId, pane, { texto: `${l ? `${l}) ` : ''}${t}` })
       ventanas.teclear(usuario, agenteId, pane, { tecla: 'Enter' })
+      // Se oculta al momento (el agente la quita en cuanto ve la respuesta en la conversación).
+      if (v.decision) contestadas.set(`${e.id}:${v.pane}`, { pregunta: v.decision.pregunta, cuando: v.decision.cuando })
       const ficha = db.prepare('SELECT esperando FROM fichas_ventanas WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
       if (ficha) {
         const quedan = leerJsonSeguro(ficha.esperando, []).filter((d) => d.pregunta !== String(pregunta || ''))

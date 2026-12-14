@@ -227,6 +227,104 @@ function mensajesDeLinea(linea) {
   return salida
 }
 
+// Las últimas líneas completas del .jsonl (lee solo el final del archivo). null si no se pudo leer.
+function colaDe(archivo, max = 256 * 1024) {
+  let texto = ''
+  let desde = 0
+  try {
+    const tam = fs.statSync(archivo).size
+    desde = Math.max(0, tam - max)
+    const buf = Buffer.alloc(tam - desde)
+    const fd = fs.openSync(archivo, 'r')
+    try {
+      fs.readSync(fd, buf, 0, buf.length, desde)
+    } finally {
+      fs.closeSync(fd)
+    }
+    texto = buf.toString('utf8')
+  } catch {
+    return null
+  }
+  const lineas = texto.split('\n')
+  // Si se leyó desde la mitad del archivo, la primera línea puede venir cortada: se salta.
+  return desde > 0 ? lineas.slice(1) : lineas
+}
+
+// ---------- decisiones al momento (1.32.7) ----------
+// La decisión que espera una ventana se lee del ÚLTIMO mensaje de su Claude, sin modelo: la marca «→ David decide: …»
+// (con la pregunta ¿…? y opciones «a) …» debajo) o, sin marca, un mensaje que termina en pregunta. Nada si después
+// escribió una persona (ya contestó o pidió otra cosa) o si dice «→ Sigo solo». Los avisos del buzón de otras ventanas
+// NO cuentan como respuesta.
+const RX_BUZON = /^\[buz[oó]n\]|aviso\(s\)? de otras ventanas|NO son [oó]rdenes/i
+const RX_DECIDE = /^[\s>*_-]*(?:(?:→|->)\s*)?\**\s*([^:\n]{1,40}?)\s+decide\**\s*:\s*(.*)$/im
+const RX_SIGO_SOLO = /(?:→|->)\s*\**\s*sigo solo/i
+const RX_OPCION = /^[\s>*_-]*\**\(?([a-eA-E])[).]\**\s+(.+)$/
+const sinMarcas = (t) => String(t).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
+function preguntaDe(texto) {
+  const t = sinMarcas(texto)
+  const abiertas = t.match(/¿[^¿?]{3,400}\?/g)
+  if (abiertas) return abiertas[abiertas.length - 1]
+  const m = t.match(/([^.!?:]{3,400}\?)/g)
+  return m ? m[m.length - 1].trim() : ''
+}
+function opcionesDe(lineas) {
+  const r = []
+  for (const l of lineas) {
+    const m = l.match(RX_OPCION)
+    if (m && r.length < 5 && !r.some((o) => o.letra === m[1].toLowerCase())) r.push({ letra: m[1].toLowerCase(), texto: sinMarcas(m[2]).slice(0, 200) })
+  }
+  if (r.length) return r
+  // Opciones en una sola línea: «… ? a) Completar b) Dejar en 53».
+  const texto = sinMarcas(lineas.join(' ')).replace(/^[\s\S]*\?/, '')
+  for (const m of texto.matchAll(/(?:^|\s)\(?([a-e])\)\s*(.+?)(?=\s+\(?[a-e]\)\s|$)/g)) {
+    if (r.length < 5 && !r.some((o) => o.letra === m[1])) r.push({ letra: m[1], texto: m[2].trim().slice(0, 200) })
+  }
+  return r.length > 1 ? r : []
+}
+function decisionDeTexto(texto) {
+  const t = String(texto || '')
+  const marca = t.match(RX_DECIDE)
+  if (marca) {
+    const quien = sinMarcas(marca[1]).replace(/^(?:a|para)\s+/i, '').slice(0, 40)
+    const resto = t.slice(marca.index + marca[0].length)
+    const pregunta = preguntaDe(marca[2]) || preguntaDe(resto) || sinMarcas(marca[2]).replace(/\s*·\s*Q-\d+\s*$/i, '')
+    if (!pregunta) return null
+    return { quien, pregunta: pregunta.slice(0, 400), opciones: opcionesDe((resto.trim() ? resto : marca[2]).split('\n')) }
+  }
+  if (RX_SIGO_SOLO.test(t)) return null
+  // Sin marca: solo si el mensaje TERMINA en una pregunta (las opciones a), b)… del final se juntan aparte).
+  const lineas = t.split('\n').map((l) => l.trim()).filter(Boolean)
+  const opciones = []
+  while (lineas.length && RX_OPCION.test(lineas[lineas.length - 1])) opciones.unshift(lineas.pop())
+  const ultima = lineas[lineas.length - 1] || ''
+  if (!/\?[\s*_)»"]*$/.test(ultima)) return null // termina en pregunta
+  const pregunta = preguntaDe(ultima)
+  return pregunta ? { quien: '', pregunta: pregunta.slice(0, 400), opciones: opcionesDe(opciones) } : null
+}
+// lineas = colaDe(archivo). { quien, pregunta, opciones, cuando } o null.
+function ultimaDecision(lineas) {
+  if (!lineas) return null
+  let vistos = 0
+  for (let i = lineas.length - 1; i >= 0 && vistos < 400; i--) {
+    if (!lineas[i].includes('"user"') && !lineas[i].includes('"assistant"')) continue
+    const ms = mensajesDeLinea(lineas[i])
+    for (let j = ms.length - 1; j >= 0; j--) {
+      const m = ms[j]
+      vistos++
+      if (m.quien === 'herramienta') continue
+      if (m.quien === 'persona') {
+        if (RX_BUZON.test(m.texto.trim())) continue
+        return null // una persona escribió después: ya no espera eso
+      }
+      const d = decisionDeTexto(m.texto)
+      if (d) return { ...d, cuando: Date.parse(m.hora) || 0 }
+      // Un texto corto a media tarea («Voy a revisar…») no cierra la pregunta de antes; uno largo sin pregunta sí.
+      if (m.texto.length > 300 || RX_SIGO_SOLO.test(m.texto)) return null
+    }
+  }
+  return null
+}
+
 // Último mensaje que escribió una PERSONA en la conversación (1.32: el mapa dice quién movió cada ventana).
 // Lee solo el final del archivo. { cuando (ms), texto (inicio) } o null.
 function ultimaPersona(archivo, max = 256 * 1024) {
@@ -1123,8 +1221,11 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
         if (archivo) actividad = Math.round(fs.statSync(archivo).mtimeMs)
       } catch {}
       // Quién escribió al último: solo se vuelve a leer si la conversación cambió.
-      const persona = archivo && i?.archivo === archivo && i.actividad === actividad ? i.persona : archivo ? ultimaPersona(archivo) : null
-      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad, persona })
+      const igual = archivo && i?.archivo === archivo && i.actividad === actividad
+      const persona = igual ? i.persona : archivo ? ultimaPersona(archivo) : null
+      // La decisión que espera (1.32.7): del último mensaje de Claude de ESTA ventana, al momento.
+      const decision = igual ? i.decision : archivo ? ultimaDecision(colaDe(archivo)) : null
+      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad, persona, decision })
     }
     for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
   }
@@ -1383,6 +1484,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       v.contexto = i?.tokens || 0
       v.actividad = i?.actividad || 0 // última vez que se movió su conversación (ms)
       v.persona = i?.persona || null // último mensaje de una persona: { cuando, texto }
+      v.decision = i?.decision || null // decisión que espera: { quien, pregunta, opciones, cuando } (null = ninguna)
       v.conversacion = i?.archivo ? path.basename(i.archivo, '.jsonl') : ''
       v.memoria = !!i?.memoria
       v.relevo = relevos.get(v.pane)?.fase || ''
@@ -1523,7 +1625,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
 }
 
 module.exports = {
-  ultimaPersona, sesionesClaude, enlazarSesiones, guardarImagen, crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+  ultimaPersona, ultimaDecision, decisionDeTexto, colaDe, sesionesClaude, enlazarSesiones, guardarImagen, crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

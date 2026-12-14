@@ -33,7 +33,7 @@ export const DESCRIPCION_GRUPOS = [
   '- tickets: la carpeta de tickets de la empresa (solo lectura).',
   '- navegador: páginas web (correo, sitios, bancos) en el navegador de la IA.',
   '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos, abrir programas, y ver la pantalla y usar sus apps con clic y teclado.',
-  '- whatsapp: chats de WhatsApp de su puesto.',
+  '- whatsapp: chats de WhatsApp: los de su puesto o el suyo propio («mi WhatsApp», abierto en su panel Navegador). Ver chats, leer y enviar (enviar pide su sí).',
   '- apis: apps de la empresa por API.',
   '- asistentes: preguntarle a un asistente del servidor (Claude Code que lleva un área: pendientes, avances, lo que hizo) o PROPONER mandar a su terminal algo para construir o cambiar (la persona lo confirma).',
   'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
@@ -48,6 +48,9 @@ export function limpiarEntrega(texto = '') {
   return limpio || String(texto).trim()
 }
 // Señales de que la persona habla de su computadora (para dar también el grupo pc si la PC está conectada).
+// Lo que se hace en una página web (1.32.7): correo, Drive, Excel/Sheets en línea, cámaras, documentos… Va primero en el
+// panel Navegador de LabCel y, si ahí no hay sesión, en el navegador predeterminado de su PC.
+const HABLA_DE_WEB = /\b(correos?|e-?mails?|mails?|gmail|outlook|hotmail|drive|docs?|sheets?|excel|hojas? de c[aá]lculo|documentos?|presentaci[oó]n|c[aá]maras?|p[aá]ginas?|web|sitio|link|liga|url|navegador|youtube|facebook|instagram|portal|banco|factura)\b|https?:\/\//i
 const HABLA_DE_SU_PC = /([A-Za-z]:[\\/])|\/Users\/|~\/|\b(mi|mis|su|sus)\s+(pc|compu|computadora|laptop|mac|carpetas?|escritorio|documentos|descargas)\b/i
 const MAX_ENTREGA_OBRERO = 2500
 const MAX_ADJUNTOS = 14000 // caracteres de archivos adjuntos que van con una pregunta
@@ -179,7 +182,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const SYSTEM_OBRERO = [
     'Eres un OBRERO de una mesa de trabajo. Haces UNA tarea con tus herramientas y entregas el resultado.',
     'Español sencillo. Pasos cortos; no repitas herramientas sin necesidad. Lee antes de actuar.',
-    'Navegador: usa navegador_ver para ver la página; referencia elementos por [eN]. Nunca escribas contraseñas: si una página pide iniciar sesión, detente y di que la persona debe entrar desde el panel «Navegador».',
+    'Navegador: usa navegador_ver para ver la página; referencia elementos por [eN]. Nunca escribas contraseñas: si una página pide iniciar sesión, detente y di que la persona debe entrar desde el panel «Navegador» (o ve a su PC: ver «Dónde hacerlo»).',
+    'Dónde hacerlo: todo lo que se hace en una página web (correo, Drive, Excel/Sheets en línea, documentos, cámaras, analizar datos de un sitio…) va PRIMERO en el panel Navegador de LabCel (navegador_*; su WhatsApp ahí es el «mío»), salvo que la persona diga «desde mi PC» o nombre un programa de su computadora (como Opera): entonces usa las herramientas pc_*. Si en el Navegador la página pide iniciar sesión y tienes las herramientas pc_*, no te detengas ni le pidas entrar: ábrela en su PC con pc_abrir SIN «con» (se abre en su navegador predeterminado, donde ya tiene sus sesiones) y sigue ahí (correo: la liga del borrador). Enviar, publicar o borrar siempre pide su sí.',
     'WhatsApp: whatsapp_chats no marca nada como leído; whatsapp_leer sí. Envía (whatsapp_enviar) solo si la tarea lo pide explícitamente; si piden redactar, entrega el borrador sin enviar.',
     'Apps de la empresa: usa api_consultar con las rutas de su documentación; si no sabes la ruta, prueba primero con GET.',
     'Apps de la PC: pc_abrir si hace falta, luego pc_ver_pantalla (elementos [pN]) y pc_clic / pc_teclear / pc_tecla; vuelve a mirar después de cada acción importante. Nunca escribas contraseñas: si la app pide iniciar sesión, detente y pide a la persona que lo haga.',
@@ -277,11 +281,15 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     // Con la PC conectada, si la tarea toca archivos o menciona su computadora, también van las herramientas de la PC
     // (si el triaje eligió solo «archivos», el obrero buscaba en el servidor y decía «no hay carpetas»).
     const grupos = [...(tarea.grupos || [])]
-    if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo))) grupos.push('pc')
+    if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo) || HABLA_DE_WEB.test(tarea.objetivo))) grupos.push('pc')
+    if (!grupos.includes('navegador') && usuario.puede_navegador && HABLA_DE_WEB.test(tarea.objetivo) && !HABLA_DE_SU_PC.test(tarea.objetivo)) grupos.push('navegador')
     const herramientas = herramientasPara(usuario, grupos, extrasDe(usuario))
     const usa = (g) => herramientas.some((h) => h.grupo === g)
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
-    if (usa('whatsapp')) system += `\n\nPuestos con WhatsApp de esta persona: ${puestosWa(usuario).map((p) => p.nombre).join(', ')}`
+    if (usa('whatsapp')) {
+      const puestos = puestosWa(usuario).map((p) => p.nombre)
+      system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(usuario.puede_navegador ? ['«mío» (su propio WhatsApp, abierto en su panel Navegador; es el de «mi WhatsApp»)'] : [])].join(', ') || 'ninguno'}`
+    }
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes'))
       system += `\n\nASISTENTES (consultar_asistente; proponer_solicitud solo a los que «aceptan solicitudes»):\n${asistentesDe(db, usuario).map((a) => `- ${a.nombre}${a.descripcion ? `: ${a.descripcion}` : ''}${a.tareas ? ' (acepta solicitudes)' : ''}`).join('\n')}`

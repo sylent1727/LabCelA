@@ -45,6 +45,8 @@ export async function leerChatImagenes({ whatsapp, lector, usuario, puestoId, ch
 }
 
 const URL_WA = 'https://web.whatsapp.com/'
+// Nombres con los que la IA (o la persona) pide su propio WhatsApp en lugar del de un puesto.
+export const RX_MIO = /^(|m[ií]o|mi whatsapp|personal|el m[ií]o|navegador|mi navegador|yo)$/i
 const RX_NO_LEIDO = /no le[ií]do|sin leer|unread/i
 
 export function crearWhatsApp({ db, navegador, url = URL_WA }) {
@@ -57,6 +59,18 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     return actual
   }
   const sesion = (puestoId) => ({ id: `puesto-${puestoId}`, usuario: `puesto-${puestoId}`, mantenerAbierto: true })
+
+  // WhatsApp «mío» (1.32.7): el que la persona abrió en su panel Navegador (su propio perfil). Clave 'yo:<id>'.
+  const personas = new Map() // 'yo:<id>' -> usuario
+  const esPersonal = (id) => typeof id === 'string' && id.startsWith('yo:')
+  async function paginaDe(id) {
+    if (!esPersonal(id)) return pagina(puesto(id).id)
+    const usuario = personas.get(id)
+    if (!usuario) throw new Error('Vuelve a pedirlo: no encontré tu navegador.')
+    const p = await navegador.pagina(usuario)
+    if (!p.url().startsWith(url)) await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
+    return p
+  }
 
   async function pagina(puestoId) {
     const p = await navegador.pagina(sesion(puestoId))
@@ -78,8 +92,9 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     return 'cargando'
   }
 
-  async function asegurarVinculado(p) {
+  async function asegurarVinculado(p, personal = false) {
     const e = await estadoDe(p)
+    if (e === 'qr' && personal) throw new Error('Tu WhatsApp no está vinculado en el panel Navegador: ábrelo ahí (web.whatsapp.com) y escanea el QR con tu teléfono.')
     if (e === 'qr') throw new Error('El WhatsApp de este puesto no está vinculado: ábrelo en la pestaña WhatsApp y escanea el QR con el teléfono del puesto.')
     if (e !== 'vinculado') throw new Error('WhatsApp Web no terminó de cargar; intenta de nuevo en un momento.')
   }
@@ -190,6 +205,13 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     },
     // Comprueba que la persona pertenece al puesto (por id o por nombre). Devuelve el puesto.
     permitido(usuario, idONombre) {
+      // «mío» (o sin puesto): su propio WhatsApp en el panel Navegador, si puede usar el navegador.
+      if (RX_MIO.test(String(idONombre ?? '').trim())) {
+        if (!usuario.puede_navegador) throw new Error('No tienes permiso para usar el navegador, y tu WhatsApp está ahí.')
+        const id = `yo:${usuario.id}`
+        personas.set(id, usuario)
+        return { id, nombre: 'mío', whatsapp: 1, personal: true }
+      }
       const lista = this.puestosDe(usuario).filter((p) => p.whatsapp)
       const p = lista.find((x) => x.id === Number(idONombre) || x.nombre.toLowerCase() === String(idONombre).toLowerCase())
       if (!p) throw new Error(`No tienes acceso al WhatsApp del puesto «${idONombre}»`)
@@ -207,22 +229,22 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       }),
     chats: (id, max) =>
       enFila(id, async () => {
-        const p = await pagina(puesto(id).id)
-        await asegurarVinculado(p)
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, esPersonal(id))
         return leerLista(p, max)
       }),
     leer: (id, chat, max) =>
       enFila(id, async () => {
-        const p = await pagina(puesto(id).id)
-        await asegurarVinculado(p)
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, esPersonal(id))
         await abrirChat(p, chat)
         return leerMensajes(p, max)
       }),
     // Igual que leer, más las últimas fotos del chat (para que el modelo lector las describa).
     leerConImagenes: (id, chat, max, maxImagenes = 4) =>
       enFila(id, async () => {
-        const p = await pagina(puesto(id).id)
-        await asegurarVinculado(p)
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, esPersonal(id))
         await abrirChat(p, chat)
         return { mensajes: await leerMensajes(p, max), imagenes: await leerImagenes(p, maxImagenes) }
       }),
@@ -230,8 +252,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       enFila(id, async () => {
         const t = String(texto || '').trim()
         if (!t) throw new Error('El mensaje está vacío')
-        const p = await pagina(puesto(id).id)
-        await asegurarVinculado(p)
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, esPersonal(id))
         await abrirChat(p, chat)
         const caja = p.locator(SELECTORES.cajaEscribir).first()
         await caja.click()

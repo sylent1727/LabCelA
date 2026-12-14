@@ -47,7 +47,7 @@ test('mapa: tarjetas por área, decisiones con botón, código y preguntas a tod
   const dir = path.join(casa, '.claude', 'projects', bancos.replace(/[^a-zA-Z0-9]/g, '-'))
   fs.mkdirSync(dir, { recursive: true })
   const linea = (rol, texto) => JSON.stringify({ type: rol, timestamp: new Date().toISOString(), message: { role: rol, content: rol === 'user' ? texto : [{ type: 'text', text: texto }] } }) + '\n'
-  fs.writeFileSync(path.join(dir, 's.jsonl'), linea('user', 'arma la compra') + linea('assistant', 'David decide: ¿completo a 66 equipos? a) Completar b) Dejar en 53'))
+  fs.writeFileSync(path.join(dir, 's.jsonl'), linea('user', 'arma la compra') + linea('assistant', 'David decide: ¿Completo la compra a 66 equipos? a) Completar a 66 equipos b) Dejar en 53'))
 
   const db = abrirBase(':memory:')
   const brayan = crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', rol: 'admin' })

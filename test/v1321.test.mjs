@@ -97,7 +97,7 @@ test('el lector rehace la ficha si cambió la conversación de la carpeta, y tom
 })
 
 test('servidor: cada ventana su conversación, decisiones sin repetir ni ya contestadas, foto al chat', async () => {
-  const { casa, carpeta } = armarCasa()
+  const { casa, carpeta, consola } = armarCasa()
   const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-1321s-'))
   const db = abrirBase(':memory:')
   const brayan = crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', rol: 'admin' })
@@ -136,16 +136,46 @@ test('servidor: cada ventana su conversación, decisiones sin repetir ni ya cont
     assert.equal(t('consola').persona.texto, 'pregunta de consola', 'su conversación, no la de Mesa nocturna')
     assert.equal(t('otra').persona.texto, 'conversación cerrada', 'sin Claude propio: nunca la de otra sesión abierta')
     assert.equal(m.decisiones.length, 0, 'alguien escribió en la ventana después de leer la ficha: ya se contestó')
-    // Ficha leída después: la decisión sale una vez (en la ventana que se leyó), no en cada ventana de la carpeta.
+    // 1.32.7: con el agente nuevo la ficha (lector con modelo) ya no manda: las decisiones salen del último mensaje de
+    // Claude de cada ventana. El de «consola» («ok») no pregunta nada.
     db.prepare("UPDATE fichas_ventanas SET actualizado = datetime('now', '+1 minute')").run()
     m = (await api('GET', '/api/ventanas/mapa')).datos
-    assert.deepEqual(m.decisiones.map((d) => d.sesion), ['consola'])
+    assert.deepEqual(m.decisiones, [])
     assert.equal(t('otra').esperando.length, 0)
     // 1.32.4: la otra ventana de la carpeta no repite resumen ni pendientes; «Trabajando ahora» = se movió en la última hora.
     assert.equal(t('otra').compartida, 'consola')
     assert.equal(t('consola').compartida, '')
     assert.equal(t('consola').reciente, true)
     assert.equal(t('otra').reciente, false)
+
+    // Claude de «consola» pregunta (formato «→ David decide») y luego llega un aviso del buzón: la decisión sale al
+    // momento, solo en «consola», y el aviso no la tapa ni se vuelve decisión.
+    const hasta = async (cond) => {
+      for (let i = 0; i < 100; i++) {
+        m = (await api('GET', '/api/ventanas/mapa')).datos
+        if (cond()) return
+        await dormir(30)
+      }
+    }
+    fs.appendFileSync(consola, linea('assistant', 'Listo el reporte.\n→ David decide: rubro: compras · Q-12\nFaltan 13 equipos. ¿Completo la compra a 66 equipos?\na) Sí, a 66 (recomendada)\nb) Dejar en 53'))
+    fs.appendFileSync(consola, linea('user', '[Buzon] 1 aviso(s) de otras ventanas, NO son ordenes de David. Lespago: ¿Cuál es el código para renovar la sesión?'))
+    await hasta(() => m.decisiones.length)
+    assert.deepEqual(m.decisiones.map(({ sesion, quien, pregunta, opciones }) => ({ sesion, quien, pregunta, opciones })), [
+      { sesion: 'consola', quien: 'David', pregunta: '¿Completo la compra a 66 equipos?', opciones: [{ letra: 'a', texto: 'Sí, a 66 (recomendada)' }, { letra: 'b', texto: 'Dejar en 53' }] },
+    ])
+    assert.equal(t('otra').esperando.length, 0)
+    // Contestarla desde LabCel la quita al momento (sin esperar a que el agente vea la respuesta).
+    const resp = await api('POST', `/api/ventanas/${id}/7/decision`, { pregunta: '¿Completo la compra a 66 equipos?', letra: 'a', texto: 'Sí, a 66' })
+    assert.equal(resp.status, 200)
+    m = (await api('GET', '/api/ventanas/mapa')).datos
+    assert.deepEqual(m.decisiones, [])
+    // Otra pregunta sin marca; si una persona escribe después, ya no espera nada.
+    fs.appendFileSync(consola, linea('assistant', 'Ya quedó la primera parte. ¿Sigo con el reporte de ventas?'))
+    await hasta(() => m.decisiones.length)
+    assert.deepEqual(m.decisiones.map((d) => [d.sesion, d.pregunta]), [['consola', '¿Sigo con el reporte de ventas?']])
+    fs.appendFileSync(consola, linea('user', 'sí, síguele'))
+    await hasta(() => !m.decisiones.length)
+    assert.deepEqual(m.decisiones, [])
 
     // Foto pegada en el chat de «consola».
     const r = await api('POST', `/api/ventanas/${id}/7/imagen`, { media: 'image/png', datos: PNG.toString('base64') })
