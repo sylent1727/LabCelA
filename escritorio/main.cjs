@@ -15,6 +15,7 @@ const os = require('node:os')
 const { pathToFileURL } = require('node:url')
 const { crearAgente } = require('../agente-pc/agente-pc.js')
 const { crearAviso } = require('./aviso-control.cjs')
+const instalacion = require('./instalacion.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -158,6 +159,7 @@ const masNueva = (a, b) => {
 }
 let actualizador = null
 let avisada = null
+let busquedaManual = false // «Buscar actualizaciones…» del menú: se ofrece aunque esa versión ya no se haya podido instalar
 let descargandoMac = false
 // Baja el .dmg a Descargas y lo compara con el sha512 publicado en latest-mac.yml (si lo hay).
 async function descargarDmg(base, nombre) {
@@ -241,8 +243,19 @@ async function instalarDeNocheSiToca() {
     return
   }
   anotarServidor('instalando', app.getVersion(), pendienteNoche)
+  guardarConf(instalacion.anotarIntento(conf, app.getVersion(), pendienteNoche))
   saliendo = true
   actualizador.quitAndInstall(true, true)
+}
+// Al volver a abrir: si se intentó instalar y sigue la versión de antes, se explica UNA vez y no se vuelve a pedir sola.
+async function revisarInstalacion() {
+  const r = instalacion.revisarIntento(conf, app.getVersion())
+  if (r.resultado === 'ninguno') return
+  guardarConf(conf)
+  if (r.resultado !== 'fallida' || !ventana) return
+  const t = instalacion.textoFallida({ version: r.version, actual: app.getVersion(), controlInteligente: await instalacion.controlInteligenteActivo() })
+  const d = await dialog.showMessageBox(ventana, { type: 'warning', cancelId: 0, defaultId: 0, ...t }).catch(() => ({ response: 0 }))
+  if (d.response === 1) shell.openExternal(`https://github.com/${REPO_PUBLICO}/releases/latest`)
 }
 // Al volver a abrir: confirma que quedó la versión nueva.
 function confirmarActualizacionServidor() {
@@ -272,6 +285,8 @@ async function buscarActualizacion(manual = false) {
         actualizador.autoInstallOnAppQuit = true
         actualizador.on('update-downloaded', async (i) => {
           if (avisada === i.version) return
+          // Ya se intentó y Windows no la dejó instalar: no se vuelve a pedir sola (ver instalacion.cjs).
+          if (!busquedaManual && !local && instalacion.callarAviso(conf, i.version)) return
           avisada = i.version
           // Si esta computadora es el servidor, queda apartada para instalarse sola de madrugada (aunque nadie conteste).
           if (local) pendienteNoche = i.version
@@ -286,6 +301,7 @@ async function buscarActualizacion(manual = false) {
           })
           if (d.response === 0) {
             anotarServidor('instalando', app.getVersion(), i.version)
+            guardarConf(instalacion.anotarIntento(conf, app.getVersion(), i.version))
             saliendo = true
             // En silencio (sin el asistente de instalación) y vuelve a abrir la app al terminar.
             actualizador.quitAndInstall(true, true)
@@ -294,6 +310,8 @@ async function buscarActualizacion(manual = false) {
         actualizador.on('error', (e) => manual && dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message }))
       }
       actualizador.setFeedURL({ provider: 'generic', url: base })
+      busquedaManual = manual
+      if (manual) avisada = null
       await actualizador.checkForUpdates()
       if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version}… te aviso cuando esté lista.` })
     } else {
@@ -775,6 +793,7 @@ else {
     await abrirSegunConf()
     armarMenu()
     confirmarActualizacionServidor()
+    revisarInstalacion().catch(() => {})
     // Buscar actualizaciones al rato de abrir y luego cada 6 horas; si es el servidor, instalar de madrugada.
     setTimeout(() => buscarActualizacion(false), 30e3)
     setInterval(() => buscarActualizacion(false), 6 * 3600e3)
