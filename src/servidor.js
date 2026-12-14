@@ -259,13 +259,22 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
             .run(autorizacionId, destino.id, destino.chat_autorizaciones, aviso)
         }
         const timer = setTimeout(() => {
+          cerrarEnPc(aprobaciones.get(autorizacionId))
           aprobaciones.delete(autorizacionId)
           db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(autorizacionId)
           db.prepare("UPDATE avisos_autorizacion SET estado = 'venció' WHERE autorizacion_id = ? AND estado = 'preparado'").run(autorizacionId)
           resolve(false)
         }, 5 * 60000)
-        aprobaciones.set(autorizacionId, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion })
+        aprobaciones.set(autorizacionId, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion, emitir })
         emitir({ tipo: 'aprobacion', id: autorizacionId, descripcion, puedeAutorizar: puedeAutorizar(u) })
+        // También en la pantalla de su PC (si la tiene conectada y puede autorizar): ahí la ve aunque tenga otra app al frente.
+        if (puedeAutorizar(u) && puente.conectado(u.id))
+          puente
+            .enviar(u.id, { tipo: 'aprobar', aprobacion: autorizacionId, texto: String(descripcion).slice(0, 500) }, { limiteMs: 5 * 60000 + 10000 })
+            .then((r) => {
+              if (typeof r?.si === 'boolean' && aprobaciones.has(autorizacionId)) contestarAprobacion(autorizacionId, u, r.si, 'en su PC')
+            })
+            .catch(() => {})
       })
     try {
       const conAsistente = db.prepare('SELECT asistente_id FROM conversaciones WHERE id = ? AND usuario_id = ?').get(Number(p.id), u.id)?.asistente_id
@@ -315,21 +324,31 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
   }, { max: 18 * 1024 * 1024 })
 
-  ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
-    const a = aprobaciones.get(Number(p.id))
+  // Contestar una autorización (desde la web o desde la ventana que sale en la PC). Lanza 404 si ya no está.
+  function contestarAprobacion(id, u, si, donde = '') {
+    const a = aprobaciones.get(Number(id))
     if (!a) throw error(404, 'Aprobación no encontrada o vencida')
     if (!puedeAutorizar(u)) throw error(403, 'No tienes permiso para autorizar')
     clearTimeout(a.timer)
-    aprobaciones.delete(Number(p.id))
-    const actualizada = db.prepare("UPDATE autorizaciones SET resultado = ?, contestada = datetime('now'), autorizador_id = ? WHERE id = ? AND resultado = 'pendiente' AND vence > datetime('now')").run(cuerpo.si ? 'aprobó' : 'rechazó', u.id, a.id).changes
+    aprobaciones.delete(a.id)
+    cerrarEnPc(a)
+    const actualizada = db.prepare("UPDATE autorizaciones SET resultado = ?, contestada = datetime('now'), autorizador_id = ? WHERE id = ? AND resultado = 'pendiente' AND vence > datetime('now')").run(si ? 'aprobó' : 'rechazó', u.id, a.id).changes
     if (!actualizada) {
       db.prepare("UPDATE autorizaciones SET resultado = 'venció', contestada = datetime('now') WHERE id = ? AND resultado = 'pendiente'").run(a.id)
       a.resolver(false)
       throw error(404, 'La autorización venció')
     }
-    registrar(db, u.id, cuerpo.si ? 'aprobo' : 'rechazo', a.descripcion)
-    db.prepare("UPDATE avisos_autorizacion SET estado = ? WHERE autorizacion_id = ? AND estado = 'preparado'").run(cuerpo.si ? 'autorizada' : 'rechazada', a.id)
-    a.resolver(!!cuerpo.si)
+    registrar(db, u.id, si ? 'aprobo' : 'rechazo', `${a.descripcion}${donde ? ` (${donde})` : ''}`)
+    db.prepare("UPDATE avisos_autorizacion SET estado = ? WHERE autorizacion_id = ? AND estado = 'preparado'").run(si ? 'autorizada' : 'rechazada', a.id)
+    a.emitir?.({ tipo: 'aprobacion_contestada', id: a.id, si: !!si, donde })
+    a.resolver(!!si)
+  }
+  // La ventana de permiso en la PC se cierra si se contestó en otro lado o venció.
+  function cerrarEnPc(a) {
+    if (a && puente.conectado(a.usuarioId)) puente.enviar(a.usuarioId, { tipo: 'aprobar_cerrar', aprobacion: a.id }, { limiteMs: 30000 }).catch(() => {})
+  }
+  ruta('POST', '/api/aprobaciones/:id', async (req, res, { u, p, cuerpo }) => {
+    contestarAprobacion(Number(p.id), u, !!cuerpo.si)
     json(res, 200, { ok: true })
   })
   ruta('GET', '/api/aprobaciones', async (req, res, { u }) => {

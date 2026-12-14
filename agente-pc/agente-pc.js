@@ -238,6 +238,7 @@ async function ejecutar(o, opciones = {}) {
 function textoAviso(o) {
   const corto = (t, n = 60) => { const v = String(t ?? '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v }
   switch (o.tipo) {
+    case 'aprobar': return 'Esperando tu permiso'
     case 'pantalla': return o.ventana ? `Revisando «${corto(o.ventana, 40)}»` : 'Revisando la pantalla'
     case 'clic': return o.nombre ? `Clic en «${corto(o.nombre, 40)}»` : 'Dando clic'
     case 'rueda': return 'Desplazando'
@@ -255,12 +256,17 @@ function textoAviso(o) {
 // (orden «fin_tanda») o, por si no avisa, tras ESPERA_LIBRE sin órdenes (la app quita el borde naranja y regresa la
 // ventana y el ratón de la persona). Entre dos pasos la IA puede tardar varios segundos pensando: no se suelta antes.
 const ESPERA_LIBRE = 45000
-function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, alEstado = () => {}, alActividad = () => {}, esperaLibre = ESPERA_LIBRE }) {
+// alAprobar(texto) → Promise<true | false | null>: la app muestra la autorización encima de todo (null = se cerró sin
+// contestar); alCerrarAprobacion() la quita si se contestó en otro lado. Mientras está abierta no se dan clics ni teclas
+// (para que nada la conteste por la persona).
+const ACCIONES_PANTALLA = ['clic', 'teclear', 'tecla', 'rueda']
+function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, alEstado = () => {}, alActividad = () => {}, esperaLibre = ESPERA_LIBRE, alAprobar = null, alCerrarAprobacion = () => {} }) {
   const BASE = String(servidor).replace(/\/+$/, '')
   let vivo = true
   let control = null
   let estado = 'conectando'
   let libre = null
+  let aprobando = 0 // autorización abierta en pantalla (id) o 0
   // Sin órdenes un momento: se quita el aviso y se regresa la ventana que la persona tenía.
   function terminarTanda() {
     libre = null
@@ -297,6 +303,42 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
         if (r.status === 204) continue
         if (!r.ok) throw new Error(`servidor ${r.status}`)
         const orden = await r.json()
+        const contestar = (id, resultado) =>
+          fetch(`${BASE}/api/puente/resultado`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ id, resultado }),
+          }).catch(() => {})
+        if (orden.tipo === 'aprobar') {
+          // No detiene la vuelta: la respuesta se manda cuando la persona conteste.
+          if (!alAprobar) {
+            await contestar(orden.id, { error: 'Esta PC no puede mostrar autorizaciones' })
+            continue
+          }
+          const id = (aprobando = Number(orden.aprobacion) || 1)
+          Promise.resolve()
+            .then(() => alAprobar(String(orden.texto || '')))
+            .catch(() => null)
+            .then((si) => {
+              if (aprobando === id) aprobando = 0
+              return contestar(orden.id, typeof si === 'boolean' ? { si } : { error: 'Se cerró sin contestar' })
+            })
+          continue
+        }
+        if (orden.tipo === 'aprobar_cerrar') {
+          if (!orden.aprobacion || Number(orden.aprobacion) === aprobando) {
+            aprobando = 0
+            try {
+              alCerrarAprobacion()
+            } catch {}
+          }
+          await contestar(orden.id, { salida: 'ok' })
+          continue
+        }
+        if (aprobando && ACCIONES_PANTALLA.includes(orden.tipo)) {
+          await contestar(orden.id, { error: 'Hay una autorización en la pantalla esperando a la persona: espera su respuesta.' })
+          continue
+        }
         if (orden.tipo === 'fin_tanda') {
           if (libre) {
             clearTimeout(libre)

@@ -626,6 +626,9 @@ function iniciarAgentePC(llave, confirmar) {
         else aviso?.ocultar()
       } catch {}
     },
+    // Autorizaciones de LabCel en la pantalla (aunque la persona tenga otra app al frente).
+    alAprobar: (texto) => elAviso().pedirPermiso(texto),
+    alCerrarAprobacion: () => aviso?.cerrarPermiso(),
     servidor: origenPermitido,
     llave,
     confirmar: confirmar

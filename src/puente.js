@@ -23,7 +23,7 @@ export function crearPuente({ esperaMs = 25000, limiteOrdenMs = 120000 } = {}) {
     },
 
     // Lado servidor: manda una orden a la PC y espera el resultado.
-    enviar(usuarioId, orden) {
+    enviar(usuarioId, orden, { limiteMs = limiteOrdenMs } = {}) {
       if (!this.conectado(usuarioId)) {
         return Promise.reject(new Error('Tu PC no está conectada. Abre el agente de PC (agente-pc) en tu computadora.'))
       }
@@ -33,11 +33,11 @@ export function crearPuente({ esperaMs = 25000, limiteOrdenMs = 120000 } = {}) {
         const timer = setTimeout(() => {
           e.resultados.delete(id)
           reject(new Error('La PC no respondió a tiempo.'))
-        }, limiteOrdenMs)
+        }, limiteMs)
         e.resultados.set(id, { resolve, reject, timer })
       })
       const paquete = { id, ...orden }
-      if (orden.tipo !== 'fin_tanda') e.ultimaOrden = Date.now()
+      if (!['fin_tanda', 'aprobar', 'aprobar_cerrar'].includes(orden.tipo)) e.ultimaOrden = Date.now()
       const esperando = e.esperando.shift()
       if (esperando) esperando(paquete)
       else e.pendientes.push(paquete)

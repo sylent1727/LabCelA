@@ -1805,6 +1805,10 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
     ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
   } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
+  else if (ev.tipo === 'aprobacion_contestada') {
+    const d = document.querySelector(`.aprobar[data-aprobacion="${ev.id}"]`)
+    if (d && d.querySelector('button')) d.innerHTML = `<span>${ev.si ? 'Permitido' : 'No permitido'}${ev.donde ? ` ${esc(ev.donde)}` : ''}</span>`
+  }
   else if (ev.tipo === 'propuesta_solicitud') propuestasPendientes.push(ev)
   else if (ev.tipo === 'respuesta') {
     const msj = agregarMensaje('assistant', ev.texto)
@@ -1847,6 +1851,7 @@ function pintarPropuesta(p) {
 function pedirSi(ev) {
   const d = document.createElement('div')
   d.className = 'aprobar'
+  d.dataset.aprobacion = ev.id
   if (!ev.puedeAutorizar) {
     d.innerHTML = `<strong>Autorización solicitada</strong><div>${esc(ev.descripcion)}</div><small class="tenue">Esperando a una persona autorizada.</small>`
     $('#mensajes').append(d)
