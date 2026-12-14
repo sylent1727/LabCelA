@@ -339,10 +339,11 @@ export const HERRAMIENTAS = [
     grupo: 'pc',
     // Abrir un script lo ejecuta: en modo solo consulta no se permite.
     construye: ({ objetivo }) => /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|sh|command|py|msi|reg)$/i.test(String(objetivo ?? '').trim()),
-    descripcion: 'Abre un programa, archivo o URL en la PC de la persona (con su navegador y sesiones normales).',
-    parametros: obj({ objetivo: s('programa, ruta o URL') }),
-    peligro: async ({ objetivo }) => `Abrir en tu PC: ${objetivo}`,
-    ejecutar: async ({ objetivo }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'abrir', objetivo })),
+    descripcion:
+      'Abre un programa, archivo o página web en la PC de la persona (con sus sesiones normales). Programa: su nombre como en el menú Inicio (p. ej. «Opera GX», «Excel»). Página en un navegador en particular: objetivo = la dirección https://… y con = el navegador (p. ej. objetivo «https://mail.google.com», con «Opera GX»). Nunca inventes direcciones como opera:// o chrome://. Si dice que no lo encontró, usa uno de los nombres parecidos que da. Después espera y míralo con pc_ver_pantalla.',
+    parametros: obj({ objetivo: s('programa, ruta o dirección https://…'), con: s('opcional: con qué programa abrirlo (p. ej. el navegador)') }, ['objetivo']),
+    peligro: async ({ objetivo, con }) => `Abrir en tu PC: ${objetivo}${con ? ` con ${con}` : ''}`,
+    ejecutar: async ({ objetivo, con }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'abrir', objetivo, ...(con ? { con: String(con) } : {}) })),
   },
 
   // ---------- pantalla de la PC (estilo cowork): ver la app al frente y usarla con clic y teclado ----------

@@ -21,6 +21,8 @@ const CONFIG = path.join(os.homedir(), '.labcel-pc.json')
 // Ver y controlar la pantalla (se carga la primera vez que se usa).
 let modPantalla = null
 const pantalla = () => (modPantalla ||= require('./pantalla.js'))
+let abridor = null
+const abrirEnPc = (o) => (abridor ||= require('./abrir.js').crearAbridor()).abrir(o)
 const BITACORA = path.join(os.homedir(), '.labcel-pc.log')
 const MAX_SALIDA = 200 * 1024
 const RX_SECRETO = /(^|[\\/])(\.env(\..*)?|id_rsa|id_ed25519|.*\.pem|.*\.key|.*\.p12|credentials?(\.json)?|\.npmrc|\.labcel-pc\.json|secreto\.key)$/i
@@ -156,7 +158,7 @@ const describir = (o) =>
           ? `Escribir en la app abierta:\n${String(o.texto).slice(0, 300)}`
           : o.tipo === 'tecla'
             ? `Presionar la tecla ${o.tecla}`
-            : `Abrir:\n${o.objetivo}`
+            : `Abrir:\n${o.objetivo}${o.con ? ` con ${o.con}` : ""}`
 
 // opciones: { soloLectura, confirmar: async (descripcion) => boolean }
 async function ejecutar(o, opciones = {}) {
@@ -196,12 +198,9 @@ async function ejecutar(o, opciones = {}) {
     case 'comprobar_codigo':
       // Solo consulta .git/config en ancestros; no ejecuta comandos ni devuelve su contenido.
       return { salida: String(esRutaDeCodigo(ruta)) }
-    case 'abrir': {
-      const obj = String(o.objetivo)
-      if (process.platform === 'win32') spawn('cmd.exe', ['/c', 'start', '""', obj], { detached: true, windowsHide: true }).unref()
-      else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [obj], { detached: true }).unref()
-      return { salida: `Abierto: ${obj}` }
-    }
+    case 'abrir':
+      // Busca el programa de verdad y avisa si no está (antes era un «start» a ciegas).
+      return abrirEnPc({ objetivo: o.objetivo, con: o.con })
     // --- pantalla (estilo cowork): ver la ventana al frente, clic, escribir y teclas ---
     case 'pantalla': {
       const r = await pantalla().ver({ ventana: o.ventana })

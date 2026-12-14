@@ -30,12 +30,24 @@ function Elegir($filtro, $activa, $excluir) {
   $lista = Ventanas $excluir
   if ($filtro) {
     $f = ([string]$filtro).ToLower()
+    $textos = @()
     foreach ($v in $lista) {
       $app = ''
       try { $app = (Get-Process -Id $v.Current.ProcessId).ProcessName } catch {}
-      if (($v.Current.Name + ' ' + $app).ToLower().Contains($f)) { return $v }
+      $t = ($v.Current.Name + ' ' + $app).ToLower()
+      if ($t.Contains($f)) { return $v }
+      $textos += ,@($v, $t, $v.Current.Name)
     }
-    throw ('No encontré una ventana abierta que diga: ' + $filtro)
+    # Sin coincidencia completa (p. ej. «Opera GX» y la ventana dice «Gmail - Opera»): la que tenga más palabras del filtro.
+    $palabras = @($f -split '[^a-z0-9]+' | Where-Object { $_.Length -ge 3 })
+    $mejor = $null; $puntos = 0
+    foreach ($x in $textos) {
+      $n = @($palabras | Where-Object { $x[1].Contains($_) }).Count
+      if ($n -gt $puntos) { $mejor = $x[0]; $puntos = $n }
+    }
+    if ($mejor) { return $mejor }
+    $abiertas = ($textos | Select-Object -First 12 | ForEach-Object { $_[2] }) -join ' | '
+    throw ('No encontré una ventana abierta que diga: ' + $filtro + '. Abiertas: ' + $abiertas)
   }
   foreach ($v in $lista) { if ($activa -and $v.Current.NativeWindowHandle -eq $activa) { return $v } }
   if ($lista.Count -gt 0) { return $lista[0] }
