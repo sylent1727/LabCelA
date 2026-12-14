@@ -97,7 +97,9 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .chat-ventana .vt-vista { flex: 1; }
 .ventanas-lateral summary { cursor: pointer; margin: .2rem 0 .3rem; }
 .ventanas-lateral summary .contador { opacity: .8; }
-.ventanas-lateral #ventanas-lista { display: flex; flex-direction: column; gap: .3rem; max-height: 40vh; overflow: auto; }
+.ventanas-lateral #ventanas-lista { display: flex; flex-direction: column; gap: .3rem; max-height: 40vh; overflow-y: auto; padding-right: .2rem; scrollbar-width: thin; scrollbar-color: var(--borde) transparent; }
+/* Con muchas ventanas, cada botón conserva su alto y la lista se desplaza (antes se aplastaban). */
+.ventanas-lateral #ventanas-lista > * { flex-shrink: 0; }
 .ventanas-lateral input { width: 100%; margin-bottom: .3rem; }
 .ventanas-lateral button small { display: block; opacity: .65; font-size: .75em; overflow: hidden; text-overflow: ellipsis; }
 #p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }

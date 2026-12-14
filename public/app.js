@@ -230,6 +230,7 @@ function filtrarVentanasLateral() {
   const f = $('#ventanas-filtro').value.trim().toLowerCase()
   const lista = ventanasLateral.filter((v) => !f || `${v.nombre} ${v.carpeta} ${v.agenteNombre}`.toLowerCase().includes(f))
   const caja = $('#ventanas-lista')
+  const desplazado = caja.scrollTop // al refrescar, que no regrese hasta arriba
   caja.innerHTML = ''
   for (const v of lista) {
     const b = document.createElement('button')
@@ -243,6 +244,7 @@ function filtrarVentanasLateral() {
     caja.append(b)
   }
   if (!lista.length) caja.innerHTML = '<small class="tenue">Ninguna ventana con ese nombre.</small>'
+  caja.scrollTop = desplazado
 }
 $('#ventanas-filtro').addEventListener('input', filtrarVentanasLateral)
 setInterval(() => yo?.ventanas && !$('#p-chat').hidden && pintarVentanasLateral(), 30000)
