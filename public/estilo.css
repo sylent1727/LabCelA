@@ -224,6 +224,9 @@ a { color: var(--acento); }
 .banda-asistente .tenue { display: block; }
 .con-asistente #adjuntar, .con-asistente #camara-btn, .con-asistente #a-fondo { display: none; }
 .asis-fuente { display: block; margin-top: .35rem; font-size: .8em; opacity: .7; }
+.propuesta { display: flex; flex-direction: column; gap: .45rem; margin: .4rem 0 .8rem; padding: .75rem .9rem; border: 1px solid var(--acento, #c0582b); border-radius: 10px; max-width: 46rem; }
+.propuesta textarea { width: 100%; font: inherit; }
+.propuesta .acciones { display: flex; gap: .5rem; flex-wrap: wrap; }
 #solicitudes-chat { display: flex; flex-direction: column; gap: .3rem; margin: 0 0 .5rem; }
 #solicitudes-chat .solicitud { display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .45rem .7rem; border: 1px solid var(--borde); border-radius: 8px; font-size: .9rem; }
 .asis-acciones { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: .3rem; }

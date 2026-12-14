@@ -545,6 +545,14 @@ export const HERRAMIENTAS = [
     parametros: obj({ asistente: s('nombre del asistente'), pregunta: s('la pregunta, completa y clara'), a_fondo: { type: 'boolean' } }, ['asistente', 'pregunta']),
     ejecutar: async ({ asistente, pregunta, a_fondo }, ctx) => recortar(await ctx.consultarAsistente(asistente, String(pregunta || ''), !!a_fondo), 6000),
   },
+  {
+    nombre: 'proponer_solicitud',
+    grupo: 'asistentes',
+    descripcion:
+      'Propón mandar a la terminal de un asistente que «acepta solicitudes» algo para HACER (construir, cambiar, arreglar, revisar a fondo). No se manda sola: aparece un botón y la persona decide. Escribe la solicitud completa y clara, como se la diría la persona.',
+    parametros: obj({ asistente: s('nombre del asistente'), texto: s('la solicitud completa') }, ['asistente', 'texto']),
+    ejecutar: async ({ asistente, texto }, ctx) => ctx.proponerSolicitud(asistente, texto),
+  },
 ]
 
 // ---------- pantalla de la PC ----------

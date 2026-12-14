@@ -612,6 +612,35 @@ function respuestaTras(archivo, marca) {
   return { texto: partes.slice(-3).join('\n\n').slice(-MAX_RESPUESTA_SOLICITUD) }
 }
 
+// Skills de Claude Code de una carpeta (<carpeta>/.claude/skills/<nombre>/SKILL.md): nombre, descripción y texto.
+// marca = cambia si se agrega, quita o edita alguna. null = la carpeta no tiene skills.
+const MAX_SKILLS = 40
+const MAX_SKILL = 12000
+function leerSkills(base) {
+  const dir = path.join(base, '.claude', 'skills')
+  let nombres = []
+  try {
+    nombres = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort()
+  } catch {
+    return null
+  }
+  const lista = []
+  const marcas = []
+  for (const n of nombres.slice(0, MAX_SKILLS)) {
+    const archivo = path.join(dir, n, 'SKILL.md')
+    try {
+      const st = fs.statSync(archivo)
+      if (st.size > 200000) continue
+      const texto = fs.readFileSync(archivo, 'utf8')
+      const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(texto)
+      const campo = (k) => (fm ? (new RegExp(`^${k}:\\s*(.*)$`, 'm').exec(fm[1])?.[1] || '').replace(/^["']|["']$/g, '').trim() : '')
+      lista.push({ nombre: campo('name') || n, descripcion: campo('description').slice(0, 500), texto: texto.slice(0, MAX_SKILL) })
+      marcas.push(`${n}:${st.mtimeMs}:${st.size}`)
+    } catch {}
+  }
+  return lista.length ? { lista, marca: marcas.join('|') } : null
+}
+
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
@@ -662,6 +691,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   const notasEnviadas = new Map() // carpeta → texto de las notas ya mandado
   const paginasEnviadas = new Map() // carpeta → marca (fecha:tamaño) de la página ya mandada
   const tablerosEnviados = new Map() // carpeta → marca (fecha:tamaño) del tablero ya mandado
+  const skillsEnviadas = new Map() // carpeta (o «~» = las de la cuenta) → marca de sus skills ya mandadas
   let revisoArchivos = 0
   let reglasRelevo = new Map() // pane → umbral (tokens)
   const pedidosRelevo = new Set() // panes con «relevar ahora»
@@ -949,6 +979,20 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     return r
   }
+  // Skills que cambiaron (por carpeta, y «~» = las de la cuenta en ~/.claude/skills). Para que LabCel las use en el Chat.
+  function skillsNuevas() {
+    const r = {}
+    for (const carpeta of ['~', ...new Set(ventanas.map((v) => v.carpeta).filter(Boolean))]) {
+      if (carpeta !== '~' && path.resolve(carpeta) === path.resolve(casa)) continue // son las mismas que «~»
+      const s = leerSkills(carpeta === '~' ? casa : carpeta)
+      const marca = s ? s.marca : ''
+      const antes = skillsEnviadas.get(carpeta)
+      skillsEnviadas.set(carpeta, marca)
+      if (antes === marca || (antes === undefined && !s)) continue
+      r[carpeta] = s ? { lista: s.lista } : { borrado: true }
+    }
+    return Object.keys(r).length ? { skills: r } : {}
+  }
   // Notas que cambiaron desde la última vez (por carpeta).
   function notasNuevas() {
     const r = {}
@@ -1126,7 +1170,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   function archivosNuevos() {
     if (Date.now() - revisoArchivos < CADA_INFO) return {}
     revisoArchivos = Date.now()
-    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos(), ...consumoNuevo(), ...reposNuevos() }
+    return { memorias: notasNuevas(), paginas: paginasNuevas(), tableros: tablerosNuevos(), ...consumoNuevo(), ...reposNuevos(), ...skillsNuevas() }
   }
 
   async function ciclo() {
@@ -1159,6 +1203,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       notasEnviadas.clear()
       paginasEnviadas.clear()
       tablerosEnviados.clear()
+      skillsEnviadas.clear()
       consumoEnviado.clear()
       for (const x of repos.values()) x.enviado = false
     }
@@ -1288,7 +1333,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, respuestaTras, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = { crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

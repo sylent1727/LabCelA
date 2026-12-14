@@ -377,6 +377,15 @@ CREATE TABLE IF NOT EXISTS paginas_enlaces (
   PRIMARY KEY (agente, sesion)
 );
 
+-- Skills de Claude Code de cada carpeta de las ventanas (1.27; carpeta «~» = las de la cuenta): el Chat las usa.
+CREATE TABLE IF NOT EXISTS skills_ventanas (
+  agente TEXT NOT NULL,
+  carpeta TEXT NOT NULL,
+  sesion TEXT NOT NULL DEFAULT '',
+  lista TEXT NOT NULL DEFAULT '[]', -- [{ nombre, descripcion, texto }]
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, carpeta)
+);
 -- Solicitudes a la terminal (1.26): lo que alguien pide construir desde el Chat. Se escribe en la ventana del asistente
 -- cuando está libre y la respuesta de esa ventana regresa a la conversación de quien la pidió.
 CREATE TABLE IF NOT EXISTS solicitudes (

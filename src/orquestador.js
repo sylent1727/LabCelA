@@ -19,6 +19,7 @@ import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 import { campoEnVivo } from './vivo.js'
 import { asistentesDe, asistentePara, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
 import { registrar } from './db.js'
+import { textoProyectos, skillsDeVentanas } from './proyectos.js'
 
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
@@ -34,7 +35,7 @@ export const DESCRIPCION_GRUPOS = [
   '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos, abrir programas, y ver la pantalla y usar sus apps con clic y teclado.',
   '- whatsapp: chats de WhatsApp de su puesto.',
   '- apis: apps de la empresa por API.',
-  '- asistentes: preguntarle a un asistente del servidor (Claude Code que lleva un área: pendientes, avances, lo que hizo).',
+  '- asistentes: preguntarle a un asistente del servidor (Claude Code que lleva un área: pendientes, avances, lo que hizo) o PROPONER mandar a su terminal algo para construir o cambiar (la persona lo confirma).',
   'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
 ].join('\n')
 // A veces el obrero pega en su entrega los argumentos de una herramienta («```json {"carpeta":"x"} ```» o
@@ -125,6 +126,12 @@ const MARCA_NO_SE = /^\s*NO_SE\b/
 
 export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSkills, navegador, puente, espacioDe, whatsapp = null, conectores = null, lector = null, ventanas = null, config = {} }) {
   const instrucciones = (config.instrucciones || '').trim()
+  const skillsUsuario = (usuario) => {
+    const propias = skillsDe(db, usuario, obtenerSkills())
+    const nombres = new Set(propias.map((s) => s.nombre))
+    const deVentanas = skillsDeVentanas(db, usuario).filter((s) => !nombres.has(s.nombre) && nombres.add(s.nombre))
+    return [...propias, ...deVentanas]
+  }
   // Para los avisos: quién hace el trabajo cuando no es Claude.
   const nombreObrero = () => (obrero?.nombre === 'codex' ? 'Codex' : 'DeepSeek')
   const puestosWa = (usuario) => (whatsapp ? whatsapp.puestosDe(usuario).filter((p) => p.whatsapp) : [])
@@ -224,6 +231,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}`)
     const apps = appsDe(usuario)
     if (apps.length) partes.push(`Apps de la empresa conectadas:\n${conectores.indicePara(usuario)}`)
+    // Lo que se sabe de las terminales del equipo (sin preguntarles ni usar el modelo).
+    const proyectos = textoProyectos(db, usuario, { max: ahorro ? 1500 : 3000 })
+    if (proyectos) partes.push(proyectos)
     if (conversacion.resumen) partes.push(`Resumen de la plática hasta ahora:\n${conversacion.resumen}`)
     if (recientes.length) {
       partes.push(
@@ -259,7 +269,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   // alTexto (opcional): la entrega final se va mostrando mientras se escribe. Si en un paso el obrero decide usar
   // herramientas, lo que alcanzó a escribir se borra (alTexto(null)).
   async function correrObrero({ usuario, conversacionId, tarea, emitir, pedirAprobacion, etiqueta, maxPasos = MAX_PASOS_OBRERO, alTexto }) {
-    const disponibles = skillsDe(db, usuario, obtenerSkills())
+    const disponibles = skillsUsuario(usuario)
     const textosSkills = (tarea.skills || [])
       .map((n) => disponibles.find((s) => s.nombre === n))
       .filter(Boolean)
@@ -273,7 +283,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) system += `\n\nPuestos con WhatsApp de esta persona: ${puestosWa(usuario).map((p) => p.nombre).join(', ')}`
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
-    if (usa('asistentes')) system += `\n\nASISTENTES (consultar_asistente):\n${asistentesDe(db, usuario).map((a) => `- ${a.nombre}${a.descripcion ? `: ${a.descripcion}` : ''}`).join('\n')}`
+    if (usa('asistentes'))
+      system += `\n\nASISTENTES (consultar_asistente; proponer_solicitud solo a los que «aceptan solicitudes»):\n${asistentesDe(db, usuario).map((a) => `- ${a.nombre}${a.descripcion ? `: ${a.descripcion}` : ''}${a.tareas ? ' (acepta solicitudes)' : ''}`).join('\n')}`
     const conFecha = tarea.objetivo.includes('FECHA: hoy es') ? '' : `\n\n${fechaHora()}`
     const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}${conFecha}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
     const ctx = {
@@ -282,6 +293,15 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         const a = asistentePara(db, usuario, nombre)
         const r = await responderAsistente({ usuario, conversacionId, asistente: a, pregunta, fondo: !!aFondo, emitir: (ev) => ev.tipo === 'estado' && emitir(ev) })
         return `[${r.fuente === 'fondo' ? 'a fondo' : 'de su conversación'}] ${r.texto}`
+      },
+      // No manda nada: deja en el chat un botón para que la persona revise y confirme (1.27).
+      proponerSolicitud: (nombre, texto) => {
+        const a = asistentePara(db, usuario, nombre)
+        if (!a.tareas) return `«${a.nombre}» no acepta solicitudes desde LabCel. Dile a la persona que se lo pida a un administrador.`
+        texto = String(texto || '').trim().slice(0, 8000)
+        if (!texto) return 'Falta el texto de la solicitud.'
+        emitir({ tipo: 'propuesta_solicitud', asistente_id: a.id, asistente: a.nombre, texto })
+        return `Listo: quedó en el chat un botón para que ${usuario.nombre || usuario.usuario} revise la solicitud y la mande a «${a.nombre}». Todavía NO se ha mandado: díselo así.`
       },
     }
     let gasto = 0
@@ -406,7 +426,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const oficiales = bloqueGuardadas(guardadas.parecidas)
     const ctxTexto = [oficiales, contexto(usuario, conv, texto, ahorro)].filter(Boolean).join('\n\n')
     guardarPregunta()
-    const listaSkills = skillsDe(db, usuario, obtenerSkills())
+    const listaSkills = skillsUsuario(usuario)
     const nota = voz ? NOTA_VOZ : ahorro ? `\n\n(${NOTA_BREVE})` : ''
     const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}${fechaHora()}\n\nPETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos, ahorro ? AHORRO.maxAdjuntos : MAX_ADJUNTOS)}${nota}`
     let gasto = 0

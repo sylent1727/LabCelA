@@ -1589,9 +1589,11 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
     ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
   } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
+  else if (ev.tipo === 'propuesta_solicitud') propuestasPendientes.push(ev)
   else if (ev.tipo === 'respuesta') {
     const msj = agregarMensaje('assistant', ev.texto)
     alResponder(ev.texto, ev, msj)
+    for (const p of propuestasPendientes.splice(0)) pintarPropuesta(p)
   }
   else if (ev.tipo === 'uso') {
     const d = document.createElement('div')
@@ -1599,6 +1601,32 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
     d.textContent = `Costo de esta pregunta: ${ev.usd} USD · hoy: ${ev.hoy} USD`
     $('#mensajes').append(d)
   } else if (ev.tipo === 'error') linea(`Error: ${ev.texto}`, 'error')
+}
+// LabCel propone mandar algo a la terminal de un asistente (1.27): la persona lo revisa, lo puede corregir y decide.
+const propuestasPendientes = []
+function pintarPropuesta(p) {
+  const d = document.createElement('div')
+  d.className = 'propuesta'
+  d.innerHTML = `<strong>¿Mandar esta solicitud a la terminal de «${esc(p.asistente)}»?</strong>
+    <textarea rows="4" aria-label="Texto de la solicitud">${esc(p.texto)}</textarea>
+    <small class="tenue">Se escribe con tu nombre cuando su terminal esté libre y la respuesta llega a esta conversación. Puedes corregir el texto antes.</small>
+    <div class="acciones"><button type="button" class="primario" data-mandar>Mandar a su terminal</button><button type="button" data-descartar>Descartar</button></div>`
+  $('[data-descartar]', d).addEventListener('click', () => d.remove())
+  $('[data-mandar]', d).addEventListener('click', async (e) => {
+    const texto = $('textarea', d).value.trim()
+    if (!texto) return
+    e.target.disabled = true
+    try {
+      const r = await api('POST', '/api/solicitudes', { asistente_id: p.asistente_id, texto, conversacion_id: convActual })
+      await abrirConv(r.conversacion_id)
+      vigilarSolicitudes()
+    } catch (err) {
+      e.target.disabled = false
+      alert(err.message)
+    }
+  })
+  $('#mensajes').append(d)
+  d.scrollIntoView({ block: 'end' })
 }
 function pedirSi(ev) {
   const d = document.createElement('div')

@@ -30,10 +30,10 @@ test('la conversación de un asistente como texto: lo que le piden, lo que conte
   assert.equal(textoDeLinea(usuario([{ type: 'tool_result', content: [{ type: 'text', text: '- pagar luz<system-reminder>interno</system-reminder>' }] }]).trim()), '[2026-12-09T18:00] RESULTADO: - pagar luz')
   assert.equal(textoDeLinea(usuario('de un subagente', { isSidechain: true }).trim()), '')
   assert.equal(textoDeLinea('{roto'), '')
-  // Solo con asistentes a la vista llega la herramienta (y nunca escribe en su ventana).
+  // Solo con asistentes a la vista llegan sus herramientas (nunca escriben en su ventana: proponer deja un botón).
   const yo = { puede_navegador: 1, puede_pc: 1 }
   assert.equal(herramientasPara(yo, ['asistentes'], {}).length, 0)
-  assert.deepEqual(herramientasPara(yo, ['asistentes'], { asistentes: 1 }).map((h) => h.nombre), ['consultar_asistente'])
+  assert.deepEqual(herramientasPara(yo, ['asistentes'], { asistentes: 1 }).map((h) => h.nombre), ['consultar_asistente', 'proponer_solicitud'])
 })
 
 test('asistentes: quién los ve, respuesta con su conversación, «a fondo» con copia de solo lectura y tareas', async () => {

@@ -61,6 +61,11 @@ export function indiceSkills(lista, maxDesc = 160) {
 
 // Texto completo de la skill, con la lista de archivos de apoyo (no su contenido: el obrero los lee si los necesita).
 export function textoSkill(skill, maxCaracteres = 12000) {
+  // Skill de una ventana (1.27): el texto viene de la base, no hay archivos aquí.
+  if (typeof skill.texto === 'string') {
+    const t = `# Skill: ${skill.nombre} (de ${skill.origen})\n${leerFrontmatter(skill.texto).cuerpo.trim()}`
+    return t.length > maxCaracteres ? t.slice(0, maxCaracteres) + '\n…(recortado)' : t
+  }
   const { cuerpo } = leerFrontmatter(fs.readFileSync(skill.archivo, 'utf8'))
   const apoyo = fs
     .readdirSync(skill.carpeta, { recursive: true })

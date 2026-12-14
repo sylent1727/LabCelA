@@ -323,6 +323,26 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
              lista = excluded.lista, error = excluded.error, actualizado = datetime('now')`,
         ).run(e.nombre, c, sesion, JSON.stringify(lista), String(t.error || '').slice(0, 300))
       }
+      // Skills que cambiaron (por carpeta; «~» = las de la cuenta): { lista } o { borrado: true }.
+      for (const [carpeta, sk] of Object.entries(cuerpo.skills || {}).slice(0, 60)) {
+        if (!sk || typeof sk !== 'object') continue
+        const c = String(carpeta).slice(0, 300)
+        if (sk.borrado === true || !Array.isArray(sk.lista)) {
+          db.prepare('DELETE FROM skills_ventanas WHERE agente = ? AND carpeta = ?').run(e.nombre, c)
+          continue
+        }
+        const lista = sk.lista.filter((x) => x && typeof x === 'object' && x.nombre).slice(0, 40).map((x) => ({
+          nombre: String(x.nombre).replace(/[^\w.-]/g, '-').slice(0, 60),
+          descripcion: taparSecretos(String(x.descripcion || '').slice(0, 500)),
+          texto: taparSecretos(String(x.texto || '').slice(0, 12000)),
+        }))
+        const sesion = e.ventanas.find((v) => v.carpeta === c)?.sesion || ''
+        db.prepare(
+          `INSERT INTO skills_ventanas (agente, carpeta, sesion, lista) VALUES (?, ?, ?, ?)
+           ON CONFLICT(agente, carpeta) DO UPDATE SET sesion = CASE WHEN excluded.sesion = '' THEN skills_ventanas.sesion ELSE excluded.sesion END,
+             lista = excluded.lista, actualizado = datetime('now')`,
+        ).run(e.nombre, c, sesion, JSON.stringify(lista))
+      }
       // Páginas que cambiaron (por carpeta): { tipo, contenido, error } o { borrada: true }.
       for (const [carpeta, pg] of Object.entries(cuerpo.paginas || {}).slice(0, 20)) {
         if (!pg || typeof pg !== 'object') continue
