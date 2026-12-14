@@ -91,6 +91,15 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .chip.error { border-color: var(--mal); }
 .chip.error small { color: var(--mal); }
 .chip button { padding: 0 .25rem; color: var(--tenue); }
+/* Una ventana abierta desde el Chat (1.30): la vista de la pestaña Ventanas se muda aquí. */
+#p-chat.en-ventana > :not(#chat-ventana) { display: none !important; }
+.chat-ventana { flex: 1; display: flex; min-height: 0; padding: .8rem 1.2rem; }
+.chat-ventana .vt-vista { flex: 1; }
+.ventanas-lateral summary { cursor: pointer; margin: .2rem 0 .3rem; }
+.ventanas-lateral summary .contador { opacity: .8; }
+.ventanas-lateral #ventanas-lista { display: flex; flex-direction: column; gap: .3rem; max-height: 40vh; overflow: auto; }
+.ventanas-lateral input { width: 100%; margin-bottom: .3rem; }
+.ventanas-lateral button small { display: block; opacity: .65; font-size: .75em; overflow: hidden; text-overflow: ellipsis; }
 #p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }
 .chips + .caja { border-top: 0; }
 

@@ -105,6 +105,7 @@ async function refrescarYo() {
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-ventanas').hidden = !yo.ventanas
   pintarAsistentesLateral()
+  pintarVentanasLateral()
   actualizarMisPendientes()
   pintarBotonRecordatorios(yo.recordatorios)
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
@@ -176,13 +177,79 @@ $$('.pestanas button').forEach((b) =>
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
-    if (b.dataset.pestana === 'ventanas') abrirVentanas()
+    if (b.dataset.pestana === 'ventanas') {
+      if (vt.enChat) devolverVistaVentana()
+      abrirVentanas()
+    }
+    if (b.dataset.pestana === 'chat' && vt.enChat) abrirVentanaEnChat(vt.enChat)
   }),
 )
 
+// ---------- ventanas desde el Chat (1.30): la misma vista de la pestaña Ventanas, sin salir del Chat ----------
+// La vista (.vt-vista con Chat, Pantalla, Memoria, Página, Pendientes) se muda al panel del Chat mientras se usa.
+function abrirVentanaEnChat({ agente, pane, titulo }) {
+  vt.enChat = { agente, pane, titulo }
+  const vista = $('.vt-vista')
+  if (vista.parentElement !== $('#chat-ventana')) $('#chat-ventana').append(vista)
+  vista.hidden = false
+  $('#chat-ventana').hidden = false
+  $('#p-chat').classList.add('en-ventana')
+  $$('#ventanas-lista button').forEach((b) => b.classList.toggle('activo', Number(b.dataset.agente) === agente && b.dataset.pane === pane))
+  $$('#lista-conv li').forEach((li) => li.classList.remove('activa'))
+  $$('#asistentes-lateral button').forEach((b) => b.classList.remove('activo'))
+  if (vt.modo !== 'chat') vtModo('chat')
+  vt.agente = null // corta la vuelta anterior (si había) antes de empezar la nueva
+  elegirVentana(agente, pane, titulo)
+}
+// Regresa la vista a la pestaña Ventanas y deja el Chat como estaba.
+function devolverVistaVentana() {
+  vt.enChat = null
+  vt.agente = vt.pane = null
+  const vista = $('.vt-vista')
+  if (vista.parentElement === $('#chat-ventana')) $('#vt-mapa').before(vista)
+  $('#chat-ventana').hidden = true
+  $('#p-chat').classList.remove('en-ventana')
+  $$('#ventanas-lista button').forEach((b) => b.classList.remove('activo'))
+}
+let ventanasLateral = []
+async function pintarVentanasLateral() {
+  const caja = $('#ventanas-lateral')
+  if (!yo?.ventanas) {
+    caja.hidden = true
+    return
+  }
+  const agentes = await api('GET', '/api/ventanas').catch(() => null)
+  if (!agentes) return
+  ventanasLateral = agentes.flatMap((a) => a.ventanas.map((v) => ({ agente: a.id, agenteNombre: a.nombre, pane: v.pane, nombre: v.sesion, ventana: v.ventana, programa: v.programa, carpeta: v.carpeta })))
+  caja.hidden = !ventanasLateral.length
+  $('.contador', caja).textContent = ventanasLateral.length ? `(${ventanasLateral.length})` : ''
+  $('#ventanas-filtro').hidden = ventanasLateral.length < 8
+  filtrarVentanasLateral()
+}
+function filtrarVentanasLateral() {
+  const f = $('#ventanas-filtro').value.trim().toLowerCase()
+  const lista = ventanasLateral.filter((v) => !f || `${v.nombre} ${v.carpeta} ${v.agenteNombre}`.toLowerCase().includes(f))
+  const caja = $('#ventanas-lista')
+  caja.innerHTML = ''
+  for (const v of lista) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.agente = v.agente
+    b.dataset.pane = v.pane
+    b.title = `Hablar con la ventana ${v.nombre} (${v.agenteNombre} · ${v.carpeta}). Lo que escribas le llega como si lo tecleara su dueño.`
+    b.innerHTML = `${esc(v.nombre)}<small>${esc(v.programa)} · ${esc(v.carpeta.split('/').pop() || v.carpeta)}</small>`
+    b.classList.toggle('activo', vt.enChat?.agente === v.agente && vt.enChat?.pane === v.pane)
+    b.addEventListener('click', () => abrirVentanaEnChat({ agente: v.agente, pane: v.pane, titulo: `${v.agenteNombre} › ${v.nombre}:${v.ventana}` }))
+    caja.append(b)
+  }
+  if (!lista.length) caja.innerHTML = '<small class="tenue">Ninguna ventana con ese nombre.</small>'
+}
+$('#ventanas-filtro').addEventListener('input', filtrarVentanasLateral)
+setInterval(() => yo?.ventanas && !$('#p-chat').hidden && pintarVentanasLateral(), 30000)
+
 // ---------- ventanas compartidas (tmux: Claude Code y agentes de otra cuenta o máquina) ----------
 const vt = { agente: null, pane: null, version: 0, ciclo: 0, cola: Promise.resolve(), texto: '', temporizador: null, modo: 'chat', c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null }
-const vtVisible = () => !$('#p-ventanas').hidden
+const vtVisible = () => !$('#p-ventanas').hidden || (!!vt.enChat && !$('#p-chat').hidden)
 async function abrirVentanas() {
   const ciclo = ++vt.ciclo
   if (vt.agente === null) mostrarMapa()
@@ -347,6 +414,7 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
+  const ronda = (vt.ronda = (vt.ronda || 0) + 1) // una sola vuelta de lectura a la vez (aunque se elija la misma otra vez)
   vt.verMapa = false
   $('.vt-vista').hidden = false
   $('#vt-mapa').hidden = true
@@ -361,7 +429,7 @@ async function elegirVentana(agente, pane, titulo) {
   $('#vt-aviso').hidden = true
   if (vt.modo === 'pantalla') vtEnfocar()
   else $('#vt-texto').focus()
-  while (vt.agente === agente && vt.pane === pane && vtVisible()) {
+  while (vt.ronda === ronda && vt.agente === agente && vt.pane === pane && vtVisible()) {
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
     else if (vt.modo === 'pagina') await vtLeerPagina(agente, pane)
@@ -1098,6 +1166,7 @@ function pintarAsistentesLateral() {
   }
 }
 async function nuevaConAsistente(a) {
+  if (vt.enChat) devolverVistaVentana()
   const c = await api('POST', '/api/conversaciones', { asistente_id: a.id })
   convActual = c.id
   convsAsistente.set(c.id, a.id)
@@ -1272,6 +1341,7 @@ async function borrarConv(id) {
   cargarConversaciones()
 }
 $('#nueva').addEventListener('click', async () => {
+  if (vt.enChat) devolverVistaVentana()
   const c = await api('POST', '/api/conversaciones', {})
   convActual = c.id
   ponerModoAsistente(null)
@@ -1280,6 +1350,7 @@ $('#nueva').addEventListener('click', async () => {
   $('#entrada').focus()
 })
 async function abrirConv(id) {
+  if (vt.enChat) devolverVistaVentana()
   convActual = id
   const asisId = convsAsistente.get(id)
   ponerModoAsistente(asisId ? asistentePorId(asisId) || { id: asisId, nombre: 'asistente', descripcion: 'ya no tienes acceso a este asistente' } : null)

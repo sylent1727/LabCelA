@@ -40,6 +40,11 @@
       <div class="marca">LabCel IA</div>
       <button id="nueva" class="primario ancho">+ Nueva conversación</button>
       <div id="asistentes-lateral" class="asistentes-lateral" hidden></div>
+      <details id="ventanas-lateral" class="asistentes-lateral ventanas-lateral" hidden open>
+        <summary class="tenue">Hablar con una ventana <span class="contador"></span></summary>
+        <input type="search" id="ventanas-filtro" placeholder="Buscar ventana…" aria-label="Buscar ventana" hidden>
+        <div id="ventanas-lista"></div>
+      </details>
       <button type="button" id="mis-pendientes" class="mis-pendientes" hidden>Mis pendientes <span class="contador"></span></button>
       <button type="button" id="recordatorios-btn" class="mis-pendientes" hidden title="Recordatorios por WhatsApp listos para mandar">Recordatorios <span class="contador"></span></button>
       <ul id="lista-conv" class="lista-conv"></ul>
@@ -65,6 +70,7 @@
 
       <section id="p-chat" class="panel">
         <div id="aprobaciones-pendientes" class="aprobaciones-pendientes" hidden></div>
+        <div id="chat-ventana" class="chat-ventana" hidden></div>
         <div id="resumen-wa" class="resumen-wa" hidden></div>
         <div id="banda-asistente" class="banda-asistente" hidden></div>
         <div id="mensajes" class="mensajes">
