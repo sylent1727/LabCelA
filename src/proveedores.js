@@ -2,6 +2,7 @@
 //
 // «Nunca se queda sin contestar»: la cabeza es Claude solo si hay llave y no se pasó el tope mensual.
 // Si no hay llave, se llegó al tope, o Claude falla (crédito, saturación, caída), decide DeepSeek (el obrero).
+import { taparSecretos } from './conocimiento.js'
 import { proveedorClaude, proveedorCompatibleOpenAI, proveedorCodex, transcriptorOpenRouter } from './llm.js'
 
 export function proveedorPrueba(papel) {
@@ -41,7 +42,22 @@ export function proveedorPrueba(papel) {
   }
 }
 
-export function crearProveedores({ ajustes, db, fabrica, fabricaVoz }) {
+// Codex con la cuenta del dueño de un agente de ventanas (1.26): la pregunta va al agente y él corre «codex exec».
+// El agente arma el comando (aquí solo viaja el texto), así que el servidor no puede pedirle que corra otra cosa.
+export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 }) {
+  const p = proveedorCodex({
+    modo: 'exec',
+    timeoutMs,
+    ejecutar: async (_comando, args, { timeout }) => {
+      if (!ventanas) throw new Error('No hay servidor de ventanas para Codex')
+      const r = await ventanas.pedirAgente(agente, { tipo: 'codex', prompt: args.at(-1) }, (timeout || timeoutMs) + 15000)
+      return { stdout: taparSecretos(String(r.texto || '')) } // por si leyó algo con llaves o contraseñas
+    },
+  })
+  return { ...p, nombre: 'codex', modelo: 'codex-plan' }
+}
+
+export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null }) {
   let cache = null
 
   ajustes.alCambiar(() => (cache = null))
@@ -52,6 +68,7 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz }) {
     if (fabrica) return fabrica(p, papel)
     if (p.proveedor === 'codex') {
       const c = ajustes.general().codex || {}
+      if (c.via === 'ventanas') return proveedorCodexVentanas({ ventanas, agente: c.agente })
       return proveedorCodex({ comando: c.comando || 'codex', modo: c.modo || 'exec' })
     }
     if (p.proveedor === 'claude') {

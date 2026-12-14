@@ -377,6 +377,21 @@ CREATE TABLE IF NOT EXISTS paginas_enlaces (
   PRIMARY KEY (agente, sesion)
 );
 
+-- Solicitudes a la terminal (1.26): lo que alguien pide construir desde el Chat. Se escribe en la ventana del asistente
+-- cuando está libre y la respuesta de esa ventana regresa a la conversación de quien la pidió.
+CREATE TABLE IF NOT EXISTS solicitudes (
+  id INTEGER PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  asistente_id INTEGER NOT NULL REFERENCES asistentes(id) ON DELETE CASCADE,
+  conversacion_id INTEGER REFERENCES conversaciones(id) ON DELETE SET NULL,
+  texto TEXT NOT NULL,
+  estado TEXT NOT NULL DEFAULT 'en_cola', -- en_cola | enviada | respondida | cancelada | error
+  respuesta TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  creada TEXT NOT NULL DEFAULT (datetime('now')),
+  enviada TEXT,
+  respondida TEXT
+);
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,

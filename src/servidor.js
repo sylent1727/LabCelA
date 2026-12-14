@@ -12,6 +12,7 @@ import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
 import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
+import { crearSolicitud, solicitudesDe, cancelarSolicitud } from './solicitudes.js'
 import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
@@ -106,7 +107,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       gasto_hoy: Number(orquestador.gastoHoy(u.id).toFixed(4)),
       pc_conectada: puente.conectado(u.id),
       pc_info: puente.info(u.id),
-      cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo() },
+      cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo(), obrero: proveedores.obrero.nombre === 'codex' ? 'Codex' : 'DeepSeek' },
       modo_prueba: ajustes.general().modo_prueba,
       ahorro: ajustes.general().ahorro !== false,
       respuestas_guardadas: !!ajustes.general().respuestas_guardadas,
@@ -117,7 +118,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       recordatorios: recordatorios && ['admin', 'dev'].includes(u.rol) ? recordatorios.cuantosListos() : null,
       asistentes: asistentesDe(db, u).map((a) => {
         const pg = ventanas.paginaAsistente(a.agente, a.sesion)
-        return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url }
+        return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url, tareas: !!a.tareas }
       }),
       version: VERSION,
     })
@@ -159,12 +160,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, conectado, fondo: a.fondo && ventanas.fondoDisponible(a.agente), tareas: a.tareas, pagina: pg.tiene || !!pg.url }
     }))
   })
-  // «Pasárselo al asistente»: la tarea se escribe en su ventana (solo si el admin lo permitió para ese asistente).
+  // Solicitudes a la terminal (1.26): entran a una cola; el agente las escribe cuando la ventana está libre y la respuesta
+  // llega a la conversación. Solo a asistentes con «recibe tareas» y que la persona puede usar.
   ruta('POST', '/api/asistentes/:id/tarea', async (req, res, { u, p, cuerpo }) => {
-    const a = asistentePara(db, u, p.id)
-    if (!a.tareas) throw error(403, `A «${a.nombre}» no se le pueden pasar tareas desde LabCel (lo enciende un administrador)`)
-    json(res, 200, ventanas.mandarASesion(u, a.agente, a.sesion, cuerpo.texto))
+    json(res, 200, crearSolicitud(db, u, asistentePara(db, u, p.id), { texto: cuerpo.texto, conversacionId: cuerpo.conversacion_id }))
   })
+  ruta('POST', '/api/solicitudes', async (req, res, { u, cuerpo }) => {
+    json(res, 200, crearSolicitud(db, u, asistentePara(db, u, cuerpo.asistente_id), { texto: cuerpo.texto, conversacionId: cuerpo.conversacion_id }))
+  })
+  ruta('GET', '/api/solicitudes', async (req, res, { u }) => json(res, 200, solicitudesDe(db, u)))
+  ruta('DELETE', '/api/solicitudes/:id', async (req, res, { u, p }) => json(res, 200, cancelarSolicitud(db, u, p.id)))
+  ruta('GET', '/api/admin/solicitudes', async (req, res, { u }) => json(res, 200, solicitudesDe(db, u, { todas: true })), { admin: true })
   // La página del asistente: la consulta quien puede usar el asistente, sin preguntarle (no gasta).
   ruta('GET', '/api/asistentes/:id/pagina', async (req, res, { u, p }) => {
     const a = asistentePara(db, u, p.id)
@@ -198,6 +204,18 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { ok: true })
   })
 
+  // Con Codex por el plan del dueño de un agente (1.26): tope de preguntas por persona al día (dev sin tope).
+  // Se cuenta en la bitácora («pregunta_codex»); el día empieza a medianoche de la hora del servidor.
+  function topeCodex(u) {
+    const g = ajustes.general()
+    if (g.modo_prueba || g.obrero?.proveedor !== 'codex' || g.codex?.via !== 'ventanas') return
+    const tope = Number(g.codex.tope_dia) || 0
+    if (tope > 0 && u.rol !== 'dev') {
+      const n = db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'pregunta_codex' AND creado >= datetime('now', 'localtime', 'start of day', 'utc')").get(u.id).n
+      if (n >= tope) throw error(429, `Llegaste a tus ${tope} preguntas de hoy (Codex usa el plan del jefe). Pídele a un administrador que suba el tope o espera a mañana.`)
+    }
+    registrar(db, u.id, 'pregunta_codex', '')
+  }
   // Pregunta con respuesta en vivo (SSE): estado, plan, herramientas, aprobaciones y respuesta final.
   ruta('POST', '/api/conversaciones/:id/preguntar', async (req, res, { u, p, cuerpo }) => {
     const texto = String(cuerpo.texto || '').trim()
@@ -206,6 +224,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const adjuntos = ids.map((id) => db.prepare('SELECT * FROM adjuntos WHERE id = ? AND usuario_id = ?').get(id, u.id)).filter(Boolean)
     if (!texto && !adjuntos.length) throw error(400, 'Escribe algo')
     if (texto.length > 20000) throw error(400, 'Mensaje demasiado largo (máx. 20,000 caracteres)')
+    topeCodex(u)
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' })
     preguntasEnCurso++
     let abierto = true
@@ -842,11 +861,18 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       llaves: ajustes.llavesVisibles(),
       gasto_claude_mes: Number(proveedores.gastoClaudeMes().toFixed(4)),
       respaldo: proveedores.motivoRespaldo(),
+      // Servidores de ventanas conectados que dejan usar Codex con la cuenta de su dueño (1.26).
+      agentes_codex: ventanas.agentesConCodex(),
     })
   }, { dev: true })
   ruta('PUT', '/api/dev/ajustes', async (req, res, { u, cuerpo }) => {
     for (const [nombre, valor] of Object.entries(cuerpo.llaves || {})) ajustes.guardarLlave(nombre, valor)
-    const g = ajustes.guardarGeneral(cuerpo)
+    let g
+    try {
+      g = ajustes.guardarGeneral(cuerpo)
+    } catch (e) {
+      throw error(400, e.message) // ajuste inválido: aviso claro, no falla del servidor
+    }
     registrar(db, u.id, 'ajustes_dev', JSON.stringify({ ...g, llaves: Object.keys(cuerpo.llaves || {}) }))
     json(res, 200, { ok: true })
   }, { dev: true })

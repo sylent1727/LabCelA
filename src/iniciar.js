@@ -26,7 +26,10 @@ import { crearMapa } from './mapa.js'
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
   const ajustes = crearAjustes(db, sobrescribir.db ? null : config.datos)
-  const proveedores = crearProveedores({ ajustes, db })
+  // Ventanas compartidas (agentes de tmux): el servidor las sirve, el orquestador les pregunta (asistentes) y Codex puede
+  // correr con la cuenta de su dueño (1.26).
+  const ventanas = sobrescribir.ventanas || crearVentanas({ db })
+  const proveedores = crearProveedores({ ajustes, db, ventanas })
   const cabeza = sobrescribir.cabeza || proveedores.cabeza
   const obrero = sobrescribir.obrero || proveedores.obrero
   // Las skills viven con los datos del servidor (se suben desde la app); config puede agregar más carpetas.
@@ -52,8 +55,6 @@ export function armar(config, sobrescribir = {}) {
   const conectores = crearConectores({ db, ajustes, fetchImpl: sobrescribir.fetch })
   // Lector de archivos: PDF/Word/Excel/PowerPoint a texto; imágenes y PDF escaneados con el modelo que ve.
   const lector = crearLector({ db, vision: sobrescribir.vision || proveedores.lector, precios: config.precios })
-  // Ventanas compartidas (agentes de tmux): el servidor las sirve y el orquestador les pregunta (asistentes).
-  const ventanas = sobrescribir.ventanas || crearVentanas({ db })
   const orquestador = crearOrquestador({
     db,
     ventanas,

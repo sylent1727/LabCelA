@@ -167,13 +167,12 @@ test('asistentes: quién los ve, respuesta con su conversación, «a fondo» con
     assert.match(ev.find((e) => e.tipo === 'respuesta').texto, /No encontré eso en lo más reciente/)
     assert.equal(llamadasClaude.length, 2)
 
-    // 4) Tareas: apagadas por defecto; con permiso se escriben en su ventana con el nombre de quien la manda.
+    // 4) Tareas: apagadas por defecto; con permiso entran a la cola de su terminal (1.26: test/v126.test.mjs).
     assert.equal((await deJulio('POST', `/api/asistentes/${id}/tarea`, { texto: 'agenda la junta' })).status, 403)
     await admin('POST', '/api/admin/asistentes', { ...asis, id, tareas: true })
-    assert.equal((await deJulio('POST', `/api/asistentes/${id}/tarea`, { texto: 'agenda la junta' })).status, 200)
-    await agente.ciclo()
-    assert.ok(tecleado.some((t) => t.includes('[LabCel · Julio] agenda la junta')), JSON.stringify(tecleado))
-    assert.ok(db.prepare("SELECT 1 FROM bitacora WHERE accion = 'asistente_tarea'").get())
+    const sol = await (await deJulio('POST', `/api/asistentes/${id}/tarea`, { texto: 'agenda la junta' })).json()
+    assert.equal(sol.estado, 'en_cola')
+    assert.ok(db.prepare("SELECT 1 FROM bitacora WHERE accion = 'solicitud_creada'").get())
 
     // Sin el agente conectado: aviso claro, no se cuelga.
     assert.equal((await dePedro('POST', `/api/asistentes/${id}/tarea`, { texto: 'x' })).status, 403)

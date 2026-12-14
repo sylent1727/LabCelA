@@ -125,6 +125,8 @@ const MARCA_NO_SE = /^\s*NO_SE\b/
 
 export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSkills, navegador, puente, espacioDe, whatsapp = null, conectores = null, lector = null, ventanas = null, config = {} }) {
   const instrucciones = (config.instrucciones || '').trim()
+  // Para los avisos: quién hace el trabajo cuando no es Claude.
+  const nombreObrero = () => (obrero?.nombre === 'codex' ? 'Codex' : 'DeepSeek')
   const puestosWa = (usuario) => (whatsapp ? whatsapp.puestosDe(usuario).filter((p) => p.whatsapp) : [])
   const appsDe = (usuario) => (conectores ? conectores.de(usuario) : [])
   const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length : 0 })
@@ -449,7 +451,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       // En ahorro, Claude solo con «A fondo»: lo que iría a la cabeza lo hace un obrero con herramientas.
       if (ahorro && ruta.ruta === 'cabeza') {
         ruta = { ruta: 'herramientas', grupos: ruta.grupos, skills: ruta.skills }
-        emitir({ tipo: 'estado', texto: 'Modo ahorro: lo resuelve DeepSeek. Para Claude, usa «A fondo».' })
+        emitir({ tipo: 'estado', texto: `Modo ahorro: lo resuelve ${nombreObrero()}. Para Claude, usa «A fondo».` })
       }
     }
     emitir({ tipo: 'ruta', ruta: ruta.ruta })
@@ -497,7 +499,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         alTexto: campoEnVivo('respuesta', vivo),
       })
       gasto += anotar(usuario, conv.id, 'cabeza', plan)
-      if (plan.respaldo) emitir({ tipo: 'estado', texto: `Decidió DeepSeek en lugar de Claude: ${plan.respaldo}` })
+      if (plan.respaldo) emitir({ tipo: 'estado', texto: `Decidió ${nombreObrero()} en lugar de Claude: ${plan.respaldo}` })
       let p
       try {
         p = leerJson(plan.texto)

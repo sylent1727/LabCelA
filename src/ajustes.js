@@ -8,9 +8,14 @@ import path from 'node:path'
 
 export const LLAVES = ['anthropic', 'openrouter', 'deepseek', 'github']
 
+// Obrero de fábrica (1.26): DeepSeek V4 Flash por OpenRouter (dic 2026: 0.09/0.18 USD por MTok y caché a 0.018).
+// El viejo «deepseek/deepseek-chat» quedó en 0.32/0.89 sin caché: quien lo tenga guardado pasa solo al nuevo.
+export const MODELO_OBRERO = 'deepseek/deepseek-v4-flash'
+const MODELOS_OBRERO_VIEJOS = ['deepseek/deepseek-chat']
+
 export const AJUSTES_INICIALES = {
   // OpenRouter por defecto: una sola llave para DeepSeek (y otros modelos si se quiere).
-  obrero: { proveedor: 'openrouter', modelo: 'deepseek/deepseek-chat' },
+  obrero: { proveedor: 'openrouter', modelo: MODELO_OBRERO },
   // Claude solo para lo que lo necesita. Por defecto a través de OpenRouter (la misma llave que DeepSeek, sin cuenta
   // de API de Anthropic). Con llave propia de Anthropic: proveedor 'claude', modelo 'claude-opus-5-5'.
   // Si no hay llave o se llega al tope, decide DeepSeek.
@@ -28,7 +33,9 @@ export const AJUSTES_INICIALES = {
   ahorro: true,
   solo_consulta: true,
   carpeta_tickets: path.join(os.homedir(), 'tickets-equipo'),
-  codex: { comando: 'codex', modo: 'exec' },
+  // Codex: en este servidor (via «servidor») o con la cuenta del dueño de un agente de ventanas (via «ventanas», 1.26).
+  // tope_dia = preguntas por persona al día mientras el obrero sea Codex por un agente (0 = sin tope; dev no tiene tope).
+  codex: { comando: 'codex', modo: 'exec', via: 'servidor', agente: '', tope_dia: 40 },
   // Respuestas guardadas (Administración): apagadas por defecto; se prenden en Modo dev.
   respuestas_guardadas: false,
   carpeta_respaldo: '', // carpeta extra para copiar cada respaldo (p. ej. una de OneDrive / Google Drive / disco externo)
@@ -78,6 +85,8 @@ export function crearAjustes(db, carpetaDatos) {
       const g = { ...AJUSTES_INICIALES }
       const guardado = leer('general')
       if (guardado) Object.assign(g, JSON.parse(guardado))
+      g.codex = { ...AJUSTES_INICIALES.codex, ...(g.codex || {}) } // ajustes viejos sin los campos nuevos
+      if (g.obrero?.proveedor === 'openrouter' && MODELOS_OBRERO_VIEJOS.includes(g.obrero.modelo)) g.obrero = { ...g.obrero, modelo: MODELO_OBRERO }
       return g
     },
     guardarGeneral(cambios) {
@@ -88,6 +97,7 @@ export function crearAjustes(db, carpetaDatos) {
       if (cambios.lector) nuevo.lector = { ...actual.lector, ...cambios.lector }
       if (cambios.voz) nuevo.voz = { ...actual.voz, ...cambios.voz }
       if (cambios.codex) nuevo.codex = { ...actual.codex, ...cambios.codex }
+      nuevo.codex = { ...AJUSTES_INICIALES.codex, ...nuevo.codex }
       nuevo.voz.idioma = String(nuevo.voz.idioma || '').trim().toLowerCase()
       if (nuevo.voz.idioma && !/^[a-z]{2}$/.test(nuevo.voz.idioma)) throw new Error('El idioma de la voz va en 2 letras (es, en…) o vacío para detectarlo')
       if (nuevo.voz.proveedor !== 'openrouter') throw new Error('La voz se transcribe por OpenRouter')
@@ -104,6 +114,11 @@ export function crearAjustes(db, carpetaDatos) {
       if (!['claude', 'openrouter', 'deepseek'].includes(nuevo.cabeza.proveedor)) throw new Error('proveedor de cabeza inválido')
       if (!['openrouter', 'deepseek', 'claude', 'codex'].includes(nuevo.obrero.proveedor)) throw new Error('proveedor de obrero inválido')
       if (!['exec', 'exec-json'].includes(nuevo.codex.modo)) throw new Error('modo de Codex inválido')
+      if (!['servidor', 'ventanas'].includes(nuevo.codex.via)) throw new Error('Dónde corre Codex: servidor o ventanas')
+      nuevo.codex.agente = String(nuevo.codex.agente || '').trim().slice(0, 60)
+      if (nuevo.codex.via === 'ventanas' && !nuevo.codex.agente) throw new Error('Elige con qué servidor de ventanas corre Codex')
+      nuevo.codex.tope_dia = Math.round(Number(nuevo.codex.tope_dia))
+      if (!Number.isFinite(nuevo.codex.tope_dia) || nuevo.codex.tope_dia < 0 || nuevo.codex.tope_dia > 1000) throw new Error('El tope de preguntas a Codex va de 0 a 1000')
       nuevo.codex.comando = String(nuevo.codex.comando || '').trim()
       if (!nuevo.codex.comando || /[\r\n\0]/.test(nuevo.codex.comando)) throw new Error('Comando de Codex inválido')
       if (!['openrouter', 'claude'].includes(nuevo.lector.proveedor)) throw new Error('El lector de imágenes debe ser por OpenRouter o Claude directo (DeepSeek no ve imágenes)')

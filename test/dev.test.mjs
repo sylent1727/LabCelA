@@ -29,7 +29,7 @@ test('ajustes: la llave se guarda cifrada y solo se muestran 4 caracteres', () =
   assert.equal(a.general().codex.comando, 'codex')
   a.guardarGeneral({ solo_consulta: false, obrero: { proveedor: 'codex' }, codex: { comando: '/opt/codex', modo: 'exec-json' } })
   assert.equal(a.general().solo_consulta, false)
-  assert.deepEqual(a.general().codex, { comando: '/opt/codex', modo: 'exec-json' })
+  assert.deepEqual(a.general().codex, { comando: '/opt/codex', modo: 'exec-json', via: 'servidor', agente: '', tope_dia: 40 })
   assert.throws(() => a.guardarGeneral({ codex: { modo: 'shell' } }), /modo de Codex inválido/)
 })
 

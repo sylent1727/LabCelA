@@ -10,6 +10,7 @@ import { tokenNuevo } from './auth.js'
 import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
 import { guardarConsumo, resumenConsumo, detalleConsumo } from './consumo.js'
+import { pendientesDeAgente, aplicarReportes } from './solicitudes.js'
 
 const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex')
 export const PREFIJO = 'vt_'
@@ -230,7 +231,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
   const de = (a) => {
     let e = agentes.get(a.id)
     if (!e) {
-      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map(), esperando: new Map(), fondo: false }
+      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map(), esperando: new Map(), fondo: false, codex: false }
       agentes.set(a.id, e)
     }
     e.nombre = a.nombre
@@ -253,6 +254,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       e.equipo = String(cuerpo.equipo || '').slice(0, 80)
       e.cuenta = String(cuerpo.cuenta || '').slice(0, 40)
       e.fondo = cuerpo.fondo === true // el servidor permite preguntas «a fondo» (copia de la sesión de Claude Code)
+      e.codex = cuerpo.codex === true // su dueño dejó que LabCel le pregunte a Codex con su cuenta (1.26)
+      // Solicitudes a la terminal: lo que el agente ya escribió o ya le contestaron.
+      aplicarReportes(db, e.nombre, cuerpo.solicitudes)
       // Respuestas a lo que se le pidió (contexto de un asistente, pregunta a fondo).
       for (const [id, r] of Object.entries(cuerpo.respuestas || {})) {
         const p = e.esperando.get(id)
@@ -372,7 +376,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       // Ventanas con relevo automático encendido (por sesión de tmux).
       const reglas = new Map(db.prepare('SELECT sesion, umbral FROM relevos WHERE agente = ? AND activo = 1').all(e.nombre).map((r) => [r.sesion, r.umbral]))
       const relevo = e.ventanas.filter((v) => reglas.has(v.sesion)).map((v) => ({ pane: v.pane, umbral: reglas.get(v.sesion) }))
-      return { mirar, chat, reiniciarChat, ordenes, relevo }
+      return { mirar, chat, reiniciarChat, ordenes, relevo, solicitudes: pendientesDeAgente(db, e.nombre) }
     },
 
     // Lado app: ¿qué agentes y ventanas hay?
@@ -390,6 +394,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           }),
           aviso: e.aviso && ahora() - e.aviso.cuando < 60000 ? e.aviso.texto : '',
           fondo: e.fondo,
+          codex: e.codex,
         }))
     },
 
@@ -594,6 +599,25 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         }, ms)
         e.esperando.set(id, { resolve, reject, timer })
         e.cola.push({ ...orden, id, sesion })
+      })
+    },
+    // Codex con la cuenta del dueño del agente (1.26): nombres de los agentes conectados que lo permiten.
+    agentesConCodex() {
+      return [...agentes.values()].filter((x) => vivo(x) && x.codex).map((x) => x.nombre)
+    },
+    // Le pide algo a un agente (sin ventana de por medio), p. ej. { tipo: 'codex', prompt }.
+    pedirAgente(agente, orden, ms = 20000) {
+      const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))
+      if (!e) throw Object.assign(new Error(`El servidor «${agente}» no está conectado ahorita`), { codigo: 503 })
+      if (orden.tipo === 'codex' && !e.codex) throw Object.assign(new Error(`En «${agente}» no está encendido Codex para LabCel (se enciende con «cli.js ventanas … --codex»)`), { codigo: 503 })
+      const id = crypto.randomBytes(8).toString('hex')
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          e.esperando.delete(id)
+          reject(Object.assign(new Error('El servidor tardó demasiado en contestar'), { codigo: 504 }))
+        }, ms)
+        e.esperando.set(id, { resolve, reject, timer })
+        e.cola.push({ ...orden, id })
       })
     },
     // «Pasárselo al asistente»: escribe la tarea en su ventana (con quién la manda) y Enter. Queda en la bitácora.

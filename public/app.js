@@ -13,6 +13,7 @@ const ICONOS = {
   ondas: '<path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/>',
   volumen: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
   'volumen-no': '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h6"/>',
   foco: '<path d="M9 18h6M10 22h4"/><path d="M15.1 14c.2-1 .7-1.7 1.4-2.5A4.7 4.7 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.4 2.5"/>',
   detener: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
   marcador: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
@@ -110,8 +111,10 @@ async function refrescarYo() {
   $('[data-vt-modo="consumo"]').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
+  $('#a-terminal').hidden = !conTareas().length
+  if (conTareas().length) vigilarSolicitudes()
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
-  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: DeepSeek (${yo.cabeza.respaldo})` : ''
+  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})` : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
   $('#pc-estado').textContent = !yo.usuario.puede_pc
@@ -1148,15 +1151,17 @@ function accionesAsistente(msj, info) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'enlace'
-    b.textContent = 'Pasárselo al asistente'
-    b.title = 'Escribe la tarea en su ventana (con tu nombre) para que la haga'
+    b.textContent = 'Mandar como solicitud a su terminal'
+    b.title = 'Entra a la cola de su terminal (con tu nombre); se escribe cuando esté libre y su respuesta llega aquí'
     b.addEventListener('click', async () => {
-      const texto = prompt(`Tarea para «${info.nombre}». Se escribe en su ventana con tu nombre:`, info.pregunta)
+      const texto = prompt(`Solicitud para la terminal de «${info.nombre}». Se escribe con tu nombre cuando esté libre:`, info.pregunta)
       if (!texto?.trim()) return
       try {
-        await api('POST', `/api/asistentes/${info.id}/tarea`, { texto })
+        const r = await api('POST', `/api/asistentes/${info.id}/tarea`, { texto, conversacion_id: convActual })
         b.disabled = true
-        b.textContent = 'Enviado a su ventana'
+        b.textContent = `Solicitud #${r.id} en cola`
+        await abrirConv(r.conversacion_id)
+        vigilarSolicitudes()
       } catch (e) {
         alert(e.message)
       }
@@ -1165,6 +1170,78 @@ function accionesAsistente(msj, info) {
   }
   if (caja.children.length) msj.append(caja)
 }
+
+// ---------- solicitudes a la terminal (1.26) ----------
+// Asistentes (terminales) a los que esta persona puede mandar solicitudes.
+const conTareas = () => (yo?.asistentes || []).filter((a) => a.tareas)
+const ESTADO_SOLICITUD = { en_cola: 'en cola', enviada: 'escrita en la terminal, esperando respuesta', respondida: 'respondida', cancelada: 'cancelada', error: 'no se pudo' }
+const solicitudesVistas = new Map() // id → estado
+let ultimasSolicitudes = []
+let timerSolicitudes = null
+async function vigilarSolicitudes() {
+  clearTimeout(timerSolicitudes)
+  let lista = ultimasSolicitudes
+  try {
+    lista = await api('GET', '/api/solicitudes')
+  } catch {}
+  let recargar = false
+  for (const s of lista) {
+    const antes = solicitudesVistas.get(s.id)
+    if (antes && antes !== s.estado && s.conversacion_id === convActual) recargar = true
+    solicitudesVistas.set(s.id, s.estado)
+  }
+  ultimasSolicitudes = lista
+  if (recargar && !ocupado && convActual) await abrirConv(convActual)
+  else pintarSolicitudes()
+  const abiertas = lista.some((s) => s.estado === 'en_cola' || s.estado === 'enviada')
+  timerSolicitudes = setTimeout(vigilarSolicitudes, abiertas ? 10000 : 60000)
+}
+// Las abiertas de la conversación que se ve: en qué van, y «Cancelar» mientras sigan en cola.
+function pintarSolicitudes() {
+  const caja = $('#solicitudes-chat')
+  const abiertas = ultimasSolicitudes.filter((s) => s.conversacion_id === convActual && (s.estado === 'en_cola' || s.estado === 'enviada'))
+  caja.hidden = !abiertas.length
+  caja.innerHTML = abiertas
+    .map((s) => `<div class="solicitud"><span><strong>Solicitud #${s.id}</strong> a «${esc(s.asistente)}»: ${ESTADO_SOLICITUD[s.estado]}${s.estado === 'en_cola' && s.antes ? ` (hay ${s.antes} antes)` : ''}</span>
+      ${s.estado === 'en_cola' ? `<button type="button" class="enlace" data-cancelar-solicitud="${s.id}">Cancelar</button>` : ''}</div>`)
+    .join('')
+  $$('[data-cancelar-solicitud]', caja).forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm(`¿Cancelar la solicitud #${b.dataset.cancelarSolicitud}? Todavía no se escribe en la terminal.`)) return
+      try {
+        await api('DELETE', `/api/solicitudes/${b.dataset.cancelarSolicitud}`)
+        if (convActual) await abrirConv(convActual)
+        vigilarSolicitudes()
+      } catch (e) {
+        alert(e.message)
+      }
+    }),
+  )
+}
+// «Mandar a la terminal»: lo escrito en la caja se manda como solicitud (no lo contesta LabCel).
+$('#a-terminal').addEventListener('click', async () => {
+  const texto = $('#entrada').value.trim()
+  if (!texto) return alert('Escribe primero qué necesitas que haga la terminal.')
+  let lista = conTareas()
+  if (convAsistente) lista = lista.filter((a) => a.id === convAsistente.id)
+  if (!lista.length) return alert(convAsistente ? `A «${convAsistente.nombre}» no se le pueden mandar solicitudes.` : 'No tienes terminales a las que mandar solicitudes.')
+  let a = lista[0]
+  if (lista.length > 1) {
+    const n = prompt(`¿A qué terminal?\n${lista.map((x, i) => `${i + 1}. ${x.nombre}`).join('\n')}`, '1')
+    if (n === null) return
+    a = lista[Number(n) - 1]
+    if (!a) return alert('Ese número no está en la lista.')
+  }
+  if (!confirm(`Se manda a la terminal de «${a.nombre}» con tu nombre. Se escribe cuando esté libre y su respuesta llega a esta conversación.\n\n${texto.slice(0, 400)}`)) return
+  try {
+    const r = await api('POST', '/api/solicitudes', { asistente_id: a.id, texto, conversacion_id: convActual })
+    $('#entrada').value = ''
+    await abrirConv(r.conversacion_id)
+    vigilarSolicitudes()
+  } catch (e) {
+    alert(e.message)
+  }
+})
 
 // ---------- conversaciones ----------
 async function cargarConversaciones() {
@@ -1211,6 +1288,7 @@ async function abrirConv(id) {
   const cont = $('#mensajes')
   cont.innerHTML = msjs.length ? '' : '<div class="vacio">¿En qué te ayudo?</div>'
   for (const m of msjs) agregarMensaje(m.rol, m.texto)
+  pintarSolicitudes()
   cargarConversaciones()
 }
 function agregarMensaje(rol, texto) {
@@ -2517,14 +2595,22 @@ async function abrirDev() {
         ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
         ${llave('anthropic', 'Claude directo (API de Anthropic, opcional)', 'sk-ant-…')}
         ${llave('deepseek', 'DeepSeek directo (opcional, en lugar de OpenRouter)', 'sk-…')}
-        <p class="tenue">No hace falta cuenta de API de Anthropic: con la llave de OpenRouter la cabeza puede ser Claude (se paga por uso desde el mismo saldo de OpenRouter). El plan Pro/Max es personal y no puede mover una app para varias personas. Sin llave, todo lo decide DeepSeek.</p>
+        <p class="tenue">No hace falta cuenta de API de Anthropic: con la llave de OpenRouter la cabeza puede ser Claude (se paga por uso desde el mismo saldo de OpenRouter). El plan Pro/Max es personal y no puede mover una app para varias personas. Sin llave, todo lo decide el obrero (DeepSeek, o Codex con el plan del dueño de un servidor de ventanas).</p>
       </div>
       <div class="tarjeta"><h3>Modelos</h3>
         <div class="rejilla">
           <label class="campo">Obreros: proveedor <select id="d-obrero-prov">${['openrouter', 'deepseek', 'codex'].map((p) => `<option ${a.obrero.proveedor === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
-          <label class="campo">Obreros: modelo <input id="d-obrero-mod" value="${esc(a.obrero.modelo)}"></label>
-          <label class="campo">CLI de Codex: comando <input id="d-codex-comando" value="${esc(a.codex?.comando || 'codex')}"></label>
-          <label class="campo">CLI de Codex: modo <select id="d-codex-modo">${['exec', 'exec-json'].map((m) => `<option ${a.codex?.modo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+          <label class="campo">Obreros: modelo <input id="d-obrero-mod" list="modelos-obrero" value="${esc(a.obrero.modelo)}"><datalist id="modelos-obrero"><option value="deepseek/deepseek-v4-flash"><option value="anthropic/claude-haiku-5.5"></datalist></label>
+          <label class="campo">Codex: dónde corre <select id="d-codex-via">
+            <option value="ventanas" ${a.codex?.via === 'ventanas' ? 'selected' : ''}>Con la cuenta (plan) del dueño de un servidor de ventanas</option>
+            <option value="servidor" ${a.codex?.via !== 'ventanas' ? 'selected' : ''}>En este servidor (cuenta de LabCel)</option>
+          </select></label>
+          <label class="campo" data-codex-ventanas>Codex: servidor de ventanas <select id="d-codex-agente">${[...new Set([...(a.agentes_codex || []), a.codex?.agente].filter(Boolean))].map((n) => `<option ${a.codex?.agente === n ? 'selected' : ''}>${esc(n)}</option>`).join('') || '<option value="">(ninguno con Codex encendido)</option>'}</select>
+            <small class="tenue">Se enciende en el servidor con «cli.js ventanas … --codex». Corre en solo lectura, en una carpeta vacía.</small></label>
+          <label class="campo" data-codex-ventanas>Codex: preguntas por persona al día <input id="d-codex-tope" type="number" min="0" max="1000" step="1" value="${a.codex?.tope_dia ?? 40}">
+            <small class="tenue">Todo el equipo usa el mismo plan: si se acaba, también se frena su terminal. 0 = sin tope; dev no tiene tope.</small></label>
+          <label class="campo" data-codex-servidor>CLI de Codex: comando <input id="d-codex-comando" value="${esc(a.codex?.comando || 'codex')}"></label>
+          <label class="campo" data-codex-servidor>CLI de Codex: modo <select id="d-codex-modo">${['exec', 'exec-json'].map((m) => `<option ${a.codex?.modo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
           <label class="campo">Cabeza: conexión <select id="d-cabeza-prov">
             <option value="openrouter" ${a.cabeza.proveedor === 'openrouter' ? 'selected' : ''}>Claude por OpenRouter (misma llave que DeepSeek)</option>
             <option value="claude" ${a.cabeza.proveedor === 'claude' ? 'selected' : ''}>Claude directo (llave de Anthropic)</option>
@@ -2576,7 +2662,7 @@ async function abrirDev() {
         modo:$('#d-modo', c).value,
         tope_claude_mes_usd: Number($('#d-tope', c).value),
         obrero: { proveedor: $('#d-obrero-prov', c).value, modelo: $('#d-obrero-mod', c).value.trim() },
-        codex: { comando: $('#d-codex-comando', c).value.trim(), modo: $('#d-codex-modo', c).value },
+        codex: { comando: $('#d-codex-comando', c).value.trim(), modo: $('#d-codex-modo', c).value, via: $('#d-codex-via', c).value, agente: $('#d-codex-agente', c).value, tope_dia: Number($('#d-codex-tope', c).value) },
         cabeza: { proveedor: $('#d-cabeza-prov', c).value, modelo: $('#d-cabeza-mod', c).value.trim(), esfuerzo: $('#d-esfuerzo', c).value },
         lector: { proveedor: $('#d-lector-prov', c).value, modelo: $('#d-lector-mod', c).value.trim() },
         voz: { modelo: $('#d-voz-mod', c).value.trim(), idioma: $('#d-voz-idioma', c).value.trim() },
@@ -2596,6 +2682,14 @@ async function abrirDev() {
     }
     $('#d-cabeza-prov', c).addEventListener('change', () => ajustarCabeza(true))
     ajustarCabeza(false)
+    // Codex: solo se ven los campos de donde corre.
+    const ajustarCodex = () => {
+      const via = $('#d-codex-via', c).value
+      $$('[data-codex-ventanas]', c).forEach((x) => (x.hidden = via !== 'ventanas'))
+      $$('[data-codex-servidor]', c).forEach((x) => (x.hidden = via === 'ventanas'))
+    }
+    $('#d-codex-via', c).addEventListener('change', ajustarCodex)
+    ajustarCodex()
     $('#d-guardar', c).addEventListener('click', async () => {
       try {
         await guardar()

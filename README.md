@@ -32,7 +32,7 @@ Para que entren desde fuera de la oficina, el servidor debe tener una dirección
 2. Pestaña **Modo dev**:
    - Deja **Modo prueba** activado mientras armas todo: respuestas de ejemplo, no gasta nada.
    - **Llaves**: con la de **OpenRouter** basta (DeepSeek y también Claude). La de Anthropic es opcional. Se ven solo los últimos 4 caracteres.
-   - **Modelos**: obreros `deepseek/deepseek-chat` por OpenRouter; cabeza **Claude por OpenRouter** (`anthropic/claude-sonnet-5.5`, o `anthropic/claude-haiku-5.5` para gastar lo mínimo).
+   - **Modelos**: obreros `deepseek/deepseek-v4-flash` por OpenRouter; cabeza **Claude por OpenRouter** (`anthropic/claude-sonnet-5.5`, o `anthropic/claude-haiku-5.5` para gastar lo mínimo).
    - **Tope de Claude al mes** (USD). Al llegar, decide DeepSeek.
    - **Modo**: `auto` (recomendado), `sin Claude` (lo más barato) o `siempre cabeza`.
    - «Probar obreros» / «Probar cabeza» hacen una llamada mínima para comprobar la llave.

@@ -24,6 +24,11 @@ const MAX_MENSAJE = 6000
 const MAX_CONTEXTO = 60000 // de la conversación de un asistente, lo más reciente que se le pasa a LabCel
 const MAX_CONSULTAS = 2 // preguntas «a fondo» a la vez
 const ESPERA_CONSULTA = 4 * 60000
+const MAX_CODEX = 2 // preguntas a Codex a la vez (las demás esperan su turno)
+const ESPERA_CODEX = 3 * 60000
+const MAX_RESPUESTA_SOLICITUD = 12000
+// Va antes de cada pregunta a Codex: contesta con lo que trae el texto; los archivos de esta cuenta no son para el equipo.
+const AVISO_CODEX = 'Contesta SOLO con la información de este mensaje. No leas, listes ni busques archivos y no corras comandos: los archivos de esta computadora no son parte de la pregunta.\n\n'
 
 const anotar = (t) => {
   try {
@@ -538,11 +543,88 @@ function claudeReal({ cwd, args, entrada, ms }) {
   })
 }
 
+// Correr Codex con la cuenta de este usuario (la que ya inició sesión con «codex login»): solo lectura, en una carpeta
+// vacía, sin aprobaciones. La pregunta va por la entrada («-») y la respuesta final se lee de un archivo.
+function codexReal({ prompt, ms }) {
+  return new Promise((resolve) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-codex-'))
+    const final = path.join(cwd, 'respuesta.txt')
+    const args = ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--output-last-message', final, '-']
+    const hijo = spawn('bash', ['-lc', 'exec "${LABCEL_CODEX:-codex}" "$@"', 'codex', ...args], { cwd })
+    let salida = ''
+    let errores = ''
+    hijo.stdout.on('data', (d) => (salida = (salida + d).slice(-200000)))
+    hijo.stderr.on('data', (d) => (errores = (errores + d).slice(-4000)))
+    const timer = setTimeout(() => hijo.kill('SIGTERM'), ms)
+    hijo.on('error', (e) => (errores += e.message))
+    hijo.on('close', (codigo) => {
+      clearTimeout(timer)
+      let texto = ''
+      try {
+        texto = fs.readFileSync(final, 'utf8')
+      } catch {}
+      fs.rmSync(cwd, { recursive: true, force: true })
+      resolve({ codigo, salida: texto.trim() || salida.trim(), errores })
+    })
+    hijo.stdin.end(prompt)
+  })
+}
+
+// Lo que contestó la ventana después de la solicitud con esa marca. null = la marca no está en la conversación.
+// Se detiene si después alguien escribió otra cosa en esa ventana (eso ya no es la respuesta a la solicitud).
+function respuestaTras(archivo, marca) {
+  let texto = ''
+  try {
+    const tam = fs.statSync(archivo).size
+    const desde = Math.max(0, tam - 3 * MAX_LEER)
+    const buf = Buffer.alloc(tam - desde)
+    const fd = fs.openSync(archivo, 'r')
+    try {
+      fs.readSync(fd, buf, 0, buf.length, desde)
+    } finally {
+      fs.closeSync(fd)
+    }
+    texto = buf.toString('utf8')
+  } catch {
+    return null
+  }
+  const lineas = texto.split('\n').map((l) => {
+    try {
+      return JSON.parse(l)
+    } catch {
+      return null
+    }
+  })
+  const textoDe = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text || '').join('\n') : '')
+  const esPersona = (d) => d?.type === 'user' && !d.isSidechain && !d.isMeta && textoDe(d.message?.content).trim() && !(Array.isArray(d.message?.content) && d.message.content.some((b) => b?.type === 'tool_result'))
+  let i = -1
+  for (let k = lineas.length - 1; k >= 0; k--) if (esPersona(lineas[k]) && textoDe(lineas[k].message.content).includes(marca)) { i = k; break }
+  if (i < 0) return null
+  const partes = []
+  for (const d of lineas.slice(i + 1)) {
+    if (!d || d.isSidechain) continue
+    if (esPersona(d) && !/^<(local-command|command-|bash-)/.test(textoDe(d.message.content).trim())) break
+    if (d.type === 'assistant') {
+      const t = textoDe(d.message?.content).trim()
+      if (t) partes.push(t)
+    }
+  }
+  return { texto: partes.slice(-3).join('\n\n').slice(-MAX_RESPUESTA_SOLICITUD) }
+}
+
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, ritmo = {} }) {
+function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {} }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
+  // Solicitudes a la terminal (1.26): las abiertas que manda el servidor, lo que hay que reportarle y las ya escritas.
+  let solicitudes = []
+  const reportes = {} // id → { estado, texto?, error? }
+  const tecleadas = new Map() // id → cuándo se escribió
+  const libresSolicitud = new Map() // pane → vueltas seguidas libre
+  const CADA_SOLICITUD = ritmo.solicitud ?? 3000
+  let revisoSolicitudes = 0
+  let codexEnCurso = 0
   const CADA_INFO = ritmo.info ?? 10000 // tokens y notas de cada ventana
   const CADA_CONSUMO = ritmo.consumo ?? 60000 // consumo (usage) de cada carpeta
   const CADA_REPO = ritmo.repo ?? 120000 // git de cada carpeta
@@ -763,8 +845,31 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     return { ok: true, texto: j.result.trim(), costo: Number(j.total_cost_usd) || 0 }
   }
 
+  // Pregunta a Codex con la cuenta de este usuario (solo si su dueño lo encendió con --codex).
+  async function preguntaCodex(o) {
+    if (!codex) return { ok: false, error: 'En este servidor no está encendido Codex para LabCel (se enciende con «cli.js ventanas … --codex»).' }
+    const limite = Date.now() + ESPERA_CODEX
+    while (codexEnCurso >= MAX_CODEX) {
+      if (Date.now() > limite) return { ok: false, error: 'Codex está ocupado con otras preguntas; intenta en un momento.' }
+      await new Promise((ok) => setTimeout(ok, 200))
+    }
+    codexEnCurso++
+    try {
+      const r = await correrCodex({ prompt: AVISO_CODEX + String(o.prompt || '').slice(0, 400000), ms: ESPERA_CODEX })
+      if (r.codigo !== 0 || !r.salida) {
+        anotar(`codex falló (${r.codigo}): ${(r.errores || '').slice(-300)}`)
+        const ultima = (r.errores || '').trim().split('\n').pop()
+        return { ok: false, error: `Codex no pudo contestar${/login|auth|401/i.test(r.errores || '') ? ': la cuenta de Codex de este servidor no tiene sesión («codex login»)' : ultima ? `: ${ultima.slice(0, 300)}` : ''}` }
+      }
+      anotar(`codex: ${r.salida.length} caracteres`)
+      return { ok: true, texto: r.salida }
+    } finally {
+      codexEnCurso--
+    }
+  }
+
   function atender(o) {
-    const hacer = o.tipo === 'contexto' ? async () => contexto(o) : () => consulta(o)
+    const hacer = o.tipo === 'contexto' ? async () => contexto(o) : o.tipo === 'codex' ? () => preguntaCodex(o) : () => consulta(o)
     Promise.resolve()
       .then(hacer)
       .catch((e) => ({ ok: false, error: e.message }))
@@ -863,6 +968,67 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     await new Promise((ok) => setTimeout(ok, ritmo.tecla ?? 150))
     await tmux(['send-keys', '-t', `%${pane}`, 'Enter'])
   }
+  // ¿Esa ventana tiene una solicitud escrita que todavía no se contesta?
+  const solicitudEnCurso = (v) => solicitudes.some((s) => s.sesion === v.sesion && (s.estado === 'enviada' || tecleadas.has(s.id)) && reportes[s.id]?.estado !== 'respondida')
+  // Escribe un texto (una o varias líneas) y Enter.
+  const pegar = async (pane, texto) => {
+    if (!/[\r\n]/.test(texto)) return escribir(pane, texto)
+    await tmux(['load-buffer', '-b', 'labcel', '-'], texto)
+    await tmux(['paste-buffer', '-p', '-d', '-b', 'labcel', '-t', `%${pane}`])
+    await new Promise((ok) => setTimeout(ok, ritmo.tecla ?? 150))
+    await tmux(['send-keys', '-t', `%${pane}`, 'Enter'])
+  }
+  // Solicitudes: por ventana, una a la vez. Se escribe solo con la ventana libre dos revisiones seguidas, y la respuesta
+  // se toma cuando vuelve a quedar libre (terminó de trabajar). Si la marca ya está en la conversación, no se repite.
+  async function avanzarSolicitudes() {
+    if (!solicitudes.length || Date.now() - revisoSolicitudes < CADA_SOLICITUD) return
+    revisoSolicitudes = Date.now()
+    const porPane = new Map()
+    for (const s of solicitudes) {
+      if (reportes[s.id]) continue
+      const v = ventanas.find((x) => x.sesion === s.sesion)
+      if (!v) continue
+      if (!porPane.has(v.pane)) porPane.set(v.pane, { v, lista: [] })
+      porPane.get(v.pane).lista.push(s)
+    }
+    for (const [pane, { v, lista }] of porPane) {
+      if (relevos.get(pane)?.fase) continue // hay un relevo de memoria en curso: espera a que termine
+      let libre = false
+      try {
+        libre = ventanaLibre(await tmux(['capture-pane', '-p', '-t', `%${pane}`]))
+      } catch {}
+      const vueltas = libre ? (libresSolicitud.get(pane) || 0) + 1 : 0
+      libresSolicitud.set(pane, vueltas)
+      if (vueltas < 2) continue
+      const archivo = archivoDeSesion(casa, v.carpeta)
+      const marca = (id) => `solicitud #${id}]`
+      const enviada = lista.find((s) => s.estado === 'enviada' || tecleadas.has(s.id))
+      if (enviada) {
+        const r = archivo ? respuestaTras(archivo, marca(enviada.id)) : null
+        const desde = tecleadas.get(enviada.id)
+        if (r?.texto) {
+          reportes[enviada.id] = { estado: 'respondida', texto: r.texto }
+          anotar(`solicitud #${enviada.id} respondida en %${pane}`)
+        } else if (!r && desde && Date.now() - desde > (ritmo.perdida ?? 10 * 60000)) {
+          reportes[enviada.id] = { estado: 'error', error: 'No encontré la solicitud en la conversación de la terminal (¿se cambió de sesión?).' }
+        }
+        continue
+      }
+      const s = lista.find((x) => x.estado === 'en_cola')
+      if (!s) continue
+      if (archivo && respuestaTras(archivo, marca(s.id))) {
+        // Ya estaba escrita (el agente se reinició): no se repite.
+        tecleadas.set(s.id, Date.now())
+        reportes[s.id] = { estado: 'enviada' }
+        continue
+      }
+      await pegar(pane, String(s.texto))
+      tecleadas.set(s.id, Date.now())
+      reportes[s.id] = { estado: 'enviada' }
+      libresSolicitud.set(pane, 0)
+      anotar(`solicitud #${s.id} escrita en %${pane} (${String(s.texto).length} caracteres)`)
+    }
+  }
   // ¿Lo que se agregó a la conversación desde «tam» trae la marca de que ya guardó?
   function guardoMemoria(archivo, tam) {
     try {
@@ -911,6 +1077,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
       if (!r.fase) {
         if (r.libres < 2) continue
+        if (solicitudEnCurso(v)) continue // una solicitud escrita sin contestar: el relevo espera
         pedidosRelevo.delete(v.pane)
         if (!i.memoria) iniciarMemoria(v.carpeta)
         Object.assign(r, { fase: 'guardando', desde: ahora, archivo: i.archivo, tam: fs.statSync(i.archivo).size, libres: 0 })
@@ -975,6 +1142,11 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     } catch (e) {
       anotar(`relevo: ${e.message}`)
     }
+    try {
+      await avanzarSolicitudes()
+    } catch (e) {
+      anotar(`solicitudes: ${e.message}`)
+    }
     for (const v of ventanas) {
       const i = info.get(v.pane)
       v.contexto = i?.tokens || 0
@@ -1013,16 +1185,20 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     const listas = Object.keys(respuestas)
+    const reportados = Object.keys(reportes)
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])) }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, codex: !!codex, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])), solicitudes: Object.fromEntries(reportados.map((id) => [id, reportes[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
     if (!r.ok) throw new Error(`El servidor respondió ${r.status}`)
     for (const id of listas) delete respuestas[id] // ya llegaron
+    for (const id of reportados) delete reportes[id]
     const resp = await r.json()
+    solicitudes = Array.isArray(resp.solicitudes) ? resp.solicitudes.filter((s) => s && s.id && s.sesion && typeof s.texto === 'string') : []
+    for (const id of tecleadas.keys()) if (!solicitudes.some((s) => String(s.id) === String(id))) tecleadas.delete(id)
     reglasRelevo = new Map((resp.relevo || []).map((x) => [String(x.pane), Number(x.umbral) || 0]))
     const nuevas = (resp.mirar || []).filter((p) => !mirar.includes(p))
     for (const p of nuevas) ultimo.delete(p)
@@ -1033,7 +1209,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const p of chats.keys()) if (!conChat.includes(p)) chats.delete(p)
     aviso = ''
     for (const o of resp.ordenes || []) {
-      if (o.tipo === 'contexto' || o.tipo === 'consulta') {
+      if (o.tipo === 'contexto' || o.tipo === 'consulta' || o.tipo === 'codex') {
         atender(o)
         continue
       }
@@ -1087,7 +1263,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     // Si alguien empezó a mirar una ventana o se tecleó algo, la siguiente vuelta va enseguida.
-    return { mirando: mirar.length > 0 || consultando > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
+    return { mirando: mirar.length > 0 || consultando > 0 || codexEnCurso > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
   }
 
   async function correr() {
@@ -1107,12 +1283,12 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
 
   // Para las pruebas: esperar a que terminen las consultas en curso.
   const listo = async () => {
-    for (let i = 0; i < 200 && (consultando > 0 || !Object.keys(respuestas).length); i++) await new Promise((ok) => setTimeout(ok, 10))
+    for (let i = 0; i < 200 && (consultando > 0 || codexEnCurso > 0 || !Object.keys(respuestas).length); i++) await new Promise((ok) => setTimeout(ok, 10))
   }
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = { crearAgente, respuestaTras, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)
@@ -1123,6 +1299,7 @@ if (require.main === module) {
   } catch {}
   for (const [opcion, clave] of [['--servidor', 'servidor'], ['--llave', 'llave'], ['--socket', 'socket']]) if (valor(opcion)) conf[clave] = valor(opcion)
   if (args.includes('--fondo')) conf.fondo = true
+  if (args.includes('--codex')) conf.codex = true
   if (valor('--solo')) conf.solo = valor('--solo').split(',').map((s) => s.trim()).filter(Boolean)
   if (!conf.servidor || !conf.llave) {
     console.error('Falta --servidor y --llave (la llave la da «node src/cli.js ventanas …» en el servidor).')
