@@ -61,7 +61,7 @@ test('con llave, o sin ningún Codex conectado, se queda como estaba', async () 
   assert.equal(dos.pedidos[0].agente, 'mesa@vps')
 })
 
-test('pendientes automáticos con el plan: espera 30 min entre revisiones de la misma carpeta', () => {
+test('pendientes automáticos con el plan: espera 20 min entre revisiones de la misma carpeta', () => {
   const db = abrirBase(':memory:')
   let t = 1_000_000_000
   const v = { carpeta: '/p', actividad: t, sesion: 's' }

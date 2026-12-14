@@ -110,6 +110,35 @@ function mensajesDeLinea(linea) {
   return salida
 }
 
+// Último mensaje que escribió una PERSONA en la conversación (1.32: el mapa dice quién movió cada ventana).
+// Lee solo el final del archivo. { cuando (ms), texto (inicio) } o null.
+function ultimaPersona(archivo, max = 256 * 1024) {
+  let texto = ''
+  let desde = 0
+  try {
+    const tam = fs.statSync(archivo).size
+    desde = Math.max(0, tam - max)
+    const buf = Buffer.alloc(tam - desde)
+    const fd = fs.openSync(archivo, 'r')
+    try {
+      fs.readSync(fd, buf, 0, buf.length, desde)
+    } finally {
+      fs.closeSync(fd)
+    }
+    texto = buf.toString('utf8')
+  } catch {
+    return null
+  }
+  const lineas = texto.split('\n')
+  // Si se leyó desde la mitad del archivo, la primera línea puede venir cortada: se salta.
+  for (let i = lineas.length - 1; i >= (desde > 0 ? 1 : 0); i--) {
+    if (!lineas[i].includes('"user"')) continue
+    const m = mensajesDeLinea(lineas[i]).filter((x) => x.quien === 'persona').pop()
+    if (m) return { cuando: Date.parse(m.hora) || 0, texto: m.texto.replace(/\s+/g, ' ').trim().slice(0, 300) }
+  }
+  return null
+}
+
 // ---------- asistentes: su conversación de trabajo como texto (para que LabCel conteste con eso) ----------
 const textoBloque = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b && b.type === 'text' ? b.text : '')).join('\n') : '')
 const sinAvisos = (t) => String(t).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
@@ -947,7 +976,9 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       try {
         if (archivo) actividad = Math.round(fs.statSync(archivo).mtimeMs)
       } catch {}
-      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad })
+      // Quién escribió al último: solo se vuelve a leer si la conversación cambió.
+      const persona = archivo && i?.archivo === archivo && i.actividad === actividad ? i.persona : archivo ? ultimaPersona(archivo) : null
+      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad, persona })
     }
     for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
   }
@@ -1205,6 +1236,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       const i = info.get(v.pane)
       v.contexto = i?.tokens || 0
       v.actividad = i?.actividad || 0 // última vez que se movió su conversación (ms)
+      v.persona = i?.persona || null // último mensaje de una persona: { cuando, texto }
       v.memoria = !!i?.memoria
       v.relevo = relevos.get(v.pane)?.fase || ''
     }
@@ -1343,7 +1375,8 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   return { ciclo, correr, listo, detener: () => (parar = true) }
 }
 
-module.exports = { crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+module.exports = {
+  ultimaPersona, crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

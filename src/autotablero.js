@@ -19,7 +19,10 @@ export const SYSTEM_AUTOTABLERO = `Llevas al día el tablero de pendientes y la 
 - "agregar": pendientes concretos que alguien tiene que hacer y que NO están ya en el tablero (aunque estén escritos distinto). Cada uno: {"texto": "...", "quien": "..."}.
   - texto: corto y claro (máximo 15 palabras), en español, empezando con un verbo. Ej.: "Mandar a Vanessa el reporte de cobranza".
   - quien: quién lo debe hacer. Usa un nombre de la lista EQUIPO si es esa persona; "claude" si es trabajo que hará la misma ventana de Claude Code; "codex" si se le encargó a Codex; otro nombre solo si la conversación lo dice claramente; "" si no se sabe.
-- "estados": cambios de pendientes que YA están en el tablero, por su id: {"id": "...", "estado": "en_curso" | "hecho"}, solo cuando la conversación muestra claramente que se empezó o se terminó.
+- "estados": cambios de pendientes que YA están en el tablero, por su id: {"id": "...", "estado": "en_curso" | "hecho"}.
+  - "hecho" cuando la conversación muestra que ya quedó, aunque no lo digan con esas palabras: se entregó, se mandó, se publicó, se subió, se probó y funcionó, se contestó lo que se esperaba, o la persona dijo que ya está. Revisa CADA pendiente abierto contra la conversación: el equipo no quiere cerrarlos a mano.
+  - "en_curso" cuando alguien ya empezó a trabajarlo.
+  - Si no hay señal, no lo cambies.
 
 Reglas:
 - Solo cosas que valga la pena seguir (entregas, encargos, tareas que quedaron pendientes, lo que alguien prometió hacer). Nada de ideas sueltas, preguntas, cosas que ya se terminaron ni pasos internos pequeños de Claude (leer un archivo, correr una prueba).
@@ -79,7 +82,7 @@ export function limpiarFicha(f) {
 }
 
 export const ESPERA_AUTO = 10 * 60000 // mínimo entre dos revisiones de la misma carpeta
-export const ESPERA_AUTO_PLAN = 30 * 60000 // con el plan de Codex (tiene límite de uso): más espaciado
+export const ESPERA_AUTO_PLAN = 20 * 60000 // con el plan de Codex (tiene límite de uso): más espaciado
 const VIEJA = 7 * 86400000 // conversaciones sin movimiento en 7 días no se revisan
 const MAX_NUEVOS = 6
 const ORDEN = { pendiente: 0, en_curso: 1, hecho: 2 }

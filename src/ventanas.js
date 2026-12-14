@@ -280,6 +280,10 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           memoria: v.memoria === true, // tiene .labcel/memoria
           relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
           actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
+          // Último mensaje de una persona (1.32, para saber quién mueve cada ventana). Texto con secretos tapados.
+          persona: v.persona && typeof v.persona === 'object' && Number(v.persona.cuando) > 0
+            ? { cuando: Math.round(Number(v.persona.cuando)), texto: taparSecretos(String(v.persona.texto || '').replace(/\s+/g, ' ').trim().slice(0, 300)) }
+            : null,
         })).filter((v) => v.pane)
       }
       // Notas de memoria que cambiaron (por carpeta).
@@ -583,11 +587,25 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     misPendientes(usuario) {
       const r = []
       for (const t of db.prepare("SELECT agente, carpeta, sesion, lista FROM tableros WHERE error = ''").all()) {
+        // Para el botón «Ir»: la ventana viva de ese pendiente (si su servidor está conectado y la persona tiene acceso).
+        const e = [...agentes.values()].find((x) => x.nombre === t.agente && vivo(x))
+        const v = e?.ventanas.find((x) => x.carpeta === t.carpeta && x.sesion === t.sesion) || e?.ventanas.find((x) => x.carpeta === t.carpeta)
+        const ir = v && tieneAccesoVentana(db, usuario, e.id, v.sesion) ? { agenteId: e.id, pane: v.pane, titulo: `${e.nombre} › ${v.sesion}:${v.ventana}` } : null
         for (const p of JSON.parse(t.lista)) {
-          if (p.estado !== 'hecho' && esDeUsuario(p.quien, usuario)) r.push({ ...p, agente: t.agente, sesion: t.sesion, carpeta: t.carpeta })
+          if (p.estado !== 'hecho' && esDeUsuario(p.quien, usuario)) r.push({ ...p, agente: t.agente, sesion: t.sesion, carpeta: t.carpeta, ir })
         }
       }
       return r.sort((a, b) => (a.estado === b.estado ? String(b.actualizado).localeCompare(String(a.actualizado)) : a.estado === 'en_curso' ? -1 : 1))
+    },
+    // ¿Quién escribió ese mensaje? Alguien desde LabCel (lo recuerda al mandarlo) o la terminal (la cuenta dueña).
+    autorDe(agenteId, pane, texto) {
+      const e = agentes.get(agenteId)
+      const limpio = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200)
+      const m = String(texto || '').match(/^\[LabCel · ([^·\]]+?) · solicitud/)
+      if (m) return { quien: m[1].trim(), via: 'solicitud' }
+      const x = (e?.enviados.get(pane) || []).find((y) => limpio(y.texto) && limpio(y.texto) === limpio(texto))
+      if (x) return { quien: x.autor, via: 'labcel' }
+      return { quien: e?.cuenta || e?.nombre || 'la terminal', via: 'terminal' }
     },
     cambiarMio(usuario, { agente, carpeta, id, estado } = {}) {
       const e = [...agentes.values()].find((x) => x.nombre === agente && vivo(x))

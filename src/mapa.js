@@ -9,6 +9,8 @@ import { registrar } from './db.js'
 import { fechaHora } from './orquestador.js'
 
 const TRABAJANDO_MS = 3 * 60000 // conversación que se movió hace menos de esto = trabajando
+const RECIENTE_MS = 60 * 60000 // «quién trabaja en qué» y los avisos de choque miran la última hora
+const MAX_PEND_TARJETA = 5
 const MAX_PREGUNTA = 1000
 
 // Fijo (sin fechas ni nombres) para que la caché funcione.
@@ -26,10 +28,67 @@ const leerJsonSeguro = (t, porDefecto) => {
   }
 }
 
+// Quién trabaja en qué (última hora): una fila por persona con las ventanas que movió.
+export function equipoAhora(ts) {
+  const r = new Map()
+  for (const t of ts)
+    for (const p of t.personas || []) {
+      const x = r.get(p.quien) || { quien: p.quien, via: p.via || 'labcel', cuando: 0, ventanas: [] }
+      x.cuando = Math.max(x.cuando, p.cuando)
+      if (p.via === 'terminal') x.via = 'terminal'
+      x.ventanas.push({ agenteId: t.agenteId, pane: t.pane, sesion: t.sesion, proyecto: t.proyecto, cuando: p.cuando })
+      r.set(p.quien, x)
+    }
+  return [...r.values()].map((x) => ({ ...x, ventanas: x.ventanas.sort((a, b) => b.cuando - a.cuando) })).sort((a, b) => b.cuando - a.cuando)
+}
+
+// Para no pisarse: dos personas en la misma ventana, o dos ventanas con movimiento en el mismo repositorio.
+export function choques(ts, ahora = Date.now()) {
+  const avisos = []
+  for (const t of ts) {
+    const quienes = [...new Set((t.personas || []).map((p) => p.quien))]
+    if (quienes.length > 1) avisos.push({ tipo: 'ventana', sesiones: [t.sesion], texto: `En «${t.sesion}» escribieron ${quienes.join(' y ')} en la última hora: pónganse de acuerdo para no darle órdenes encontradas.` })
+  }
+  const porRepo = new Map()
+  for (const t of ts) {
+    if (!t.repo || !t.actividad || ahora - t.actividad > RECIENTE_MS) continue
+    const k = t.repo.remoto || t.repo.raiz || t.carpeta
+    porRepo.set(k, [...(porRepo.get(k) || []), t])
+  }
+  for (const [repo, vs] of porRepo) {
+    if (vs.length < 2) continue
+    const nombres = vs.map((t) => `«${t.sesion}»${t.repo.totalCambios ? ` (${t.repo.totalCambios} sin commit${t.repo.rama ? `, rama ${t.repo.rama}` : ''})` : ''}`)
+    avisos.push({ tipo: 'repo', sesiones: vs.map((t) => t.sesion), texto: `${nombres.join(' y ')} trabajan en el mismo código (${repo}): cuidado con pisarse los cambios.` })
+  }
+  return avisos
+}
+
 export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.now() }) {
   // Las ventanas que esta persona puede ver, con todo lo que se sabe de cada una.
+  // Quién escribió desde LabCel en cada ventana en la última hora (bitácora): Map «agente › sesion» → [{quien, cuando}].
+  function escritoresLabcel() {
+    const desde = new Date(ahora() - RECIENTE_MS).toISOString().replace('T', ' ').slice(0, 19)
+    const filas = db
+      .prepare(
+        `SELECT b.detalle, b.creado, COALESCE(NULLIF(u.nombre, ''), u.usuario) AS quien FROM bitacora b JOIN usuarios u ON u.id = b.usuario_id
+         WHERE b.accion IN ('ventana_escribir', 'decision_contestada') AND b.creado >= ? ORDER BY b.id DESC LIMIT 2000`,
+      )
+      .all(desde)
+    const r = new Map()
+    for (const f of filas) {
+      const m = String(f.detalle).match(/^(.+?) › ([^:›]+?)(?::| ›)/)
+      if (!m) continue
+      const k = `${m[1]}\0${m[2].trim()}`
+      const lista = r.get(k) || []
+      if (!lista.some((x) => x.quien === f.quien)) lista.push({ quien: f.quien, cuando: Date.parse(f.creado.replace(' ', 'T') + 'Z') || 0 })
+      r.set(k, lista)
+    }
+    return r
+  }
+
   function tarjetas(usuario) {
     const admin = ['admin', 'dev'].includes(usuario.rol)
+    const escritores = escritoresLabcel()
     const gasto = admin ? new Map(resumenConsumo(db, 1).ventanas.map((x) => [`${x.agente}\0${x.carpeta}`, x.hoy])) : new Map()
     const r = []
     for (const { e, v } of ventanas.vivas()) {
@@ -41,6 +100,10 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
       const abiertos = lista.filter((p) => p.estado !== 'hecho')
       const esperando = ficha ? leerJsonSeguro(ficha.esperando, []) : []
       const reciente = v.actividad && ahora() - v.actividad < TRABAJANDO_MS
+      // Quién la movió: el último mensaje de una persona (de LabCel o de la terminal) y quién escribió desde LabCel.
+      const persona = v.persona ? { ...v.persona, ...(ventanas.autorDe?.(e.id, v.pane, v.persona.texto) || { quien: '', via: 'terminal' }) } : null
+      const personas = [...(escritores.get(`${e.nombre}\0${v.sesion}`) || [])]
+      if (persona && ahora() - persona.cuando < RECIENTE_MS && !personas.some((x) => x.quien === persona.quien)) personas.push({ quien: persona.quien, cuando: persona.cuando, via: persona.via })
       r.push({
         agenteId: e.id,
         agente: e.nombre,
@@ -56,7 +119,17 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
         resumen: ficha?.resumen || '',
         fichaActualizada: ficha?.actualizado || null,
         esperando,
-        pendientes: { abiertos: abiertos.length, enCurso: abiertos.filter((p) => p.estado === 'en_curso').length, quienes: [...new Set(abiertos.map((p) => p.quien).filter(Boolean))].slice(0, 6) },
+        pendientes: {
+          abiertos: abiertos.length,
+          enCurso: abiertos.filter((p) => p.estado === 'en_curso').length,
+          quienes: [...new Set(abiertos.map((p) => p.quien).filter(Boolean))].slice(0, 6),
+          lista: abiertos
+            .sort((a, b) => (a.estado === b.estado ? 0 : a.estado === 'en_curso' ? -1 : 1))
+            .slice(0, MAX_PEND_TARJETA)
+            .map(({ id, texto, quien, estado }) => ({ id, texto, quien, estado })),
+        },
+        persona,
+        personas: personas.sort((a, b) => b.cuando - a.cuando),
         repo: repo ? { ...leerJsonSeguro(repo.datos, {}), actualizado: repo.actualizado } : null,
         gastoHoy: admin ? gasto.get(`${e.nombre}\0${v.carpeta}`) || 0 : null,
       })
@@ -79,6 +152,8 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
           .sort((a, b) => (!a[0]) - (!b[0]) || a[0].localeCompare(b[0], 'es'))
           .map(([area, vs]) => ({ area, ventanas: vs.sort((x, y) => orden[x.estado] - orden[y.estado] || x.sesion.localeCompare(y.sesion)) })),
         decisiones: ts.flatMap((t) => t.esperando.map((d, i) => ({ ...d, i, agenteId: t.agenteId, pane: t.pane, sesion: t.sesion, proyecto: t.proyecto }))),
+        equipo: equipoAhora(ts),
+        avisos: choques(ts),
         total: ts.length,
         sinFicha: ts.filter((t) => !t.fichaActualizada).length,
       }

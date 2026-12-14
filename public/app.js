@@ -203,6 +203,20 @@ function abrirVentanaEnChat({ agente, pane, titulo }) {
   vt.agente = null // corta la vuelta anterior (si había) antes de empezar la nueva
   elegirVentana(agente, pane, titulo)
 }
+// Desde el mapa o un pendiente: cambia al Chat con esa ventana abierta y, si se da, deja un texto listo para mandar.
+function irAVentanaEnChat({ agenteId, pane, titulo }, texto = '') {
+  if ($('#pagina-dialogo').open) $('#pagina-dialogo').close()
+  vt.enChat = { agente: agenteId, pane, titulo }
+  $('.pestanas button[data-pestana="chat"]').click() // su manejador abre vt.enChat en el Chat
+  if (!texto) return
+  const caja = $('#vt-texto')
+  caja.value = texto
+  setTimeout(() => {
+    caja.focus()
+    caja.setSelectionRange(caja.value.length, caja.value.length)
+  }, 60)
+}
+const textoPendiente = (texto) => `Sobre el pendiente «${texto}»: `
 // Regresa la vista a la pestaña Ventanas y deja el Chat como estaba.
 function devolverVistaVentana() {
   vt.enChat = null
@@ -257,7 +271,7 @@ const vtVisible = () => !$('#p-ventanas').hidden || (!!vt.enChat && !$('#p-chat'
 async function abrirVentanas() {
   const ciclo = ++vt.ciclo
   if (vt.agente === null) mostrarMapa()
-  while (ciclo === vt.ciclo && vtVisible()) {
+  while (ciclo === vt.ciclo && !$('#p-ventanas').hidden) {
     await pintarListaVentanas().catch((e) => ($('#vt-agentes').innerHTML = `<p class="error">${esc(e.message)}</p>`))
     if (vt.verMapa && Date.now() - (vt.mapaCuando || 0) > 15000) await pintarMapa()
     await new Promise((r) => setTimeout(r, 3000))
@@ -349,17 +363,12 @@ async function pintarListaVentanas() {
   caja.innerHTML = agentes
     .map(
       (a) => `<div class="vt-agente"><strong>${esc(a.nombre)}</strong>${a.aviso ? `<p class="error">${esc(a.aviso)}</p>` : ''}
-        ${a.ventanas.length ? '' : '<p class="tenue">Sin ventanas de tmux abiertas.</p>'}
-        ${a.ventanas
-          .map((v) => `<button class="vt-ventana ${vt.agente === a.id && vt.pane === v.pane ? 'activa' : ''}" data-vt-agente="${a.id}" data-vt-pane="${esc(v.pane)}" data-vt-titulo="${esc(`${a.nombre} › ${v.sesion}:${v.ventana}`)}">
-            ${esc(v.sesion)}:${esc(v.ventana)} <small>${esc(v.programa)}${gastoDe(a, v)?.hoy > 0 ? ` · <span class="gasto">hoy ${usd(gastoDe(a, v).hoy)}</span>` : ''} · ${esc(v.carpeta)}${v.contexto ? ` · ~${Math.round(v.contexto / 1000)}k tokens` : ''}${v.relevo ? ' · relevo en curso' : v.memoria ? ' · con memoria' : ''}</small></button>`)
-          .join('')}
+        <small class="tenue">${a.ventanas.length ? `${a.ventanas.length} ventana${a.ventanas.length === 1 ? '' : 's'}${(() => { const g = a.ventanas.reduce((n, v) => n + (gastoDe(a, v)?.hoy || 0), 0); return g > 0 ? ` · hoy ${usd(g)}` : '' })()}` : 'Sin ventanas de tmux abiertas.'}</small>
         <details ${admin ? '' : 'hidden'}><summary class="tenue">Nueva ventana con Claude Code</summary>
           <form class="vt-nueva" data-vt-agente="${a.id}"><input name="nombre" placeholder="Nombre (p. ej. brayan-gestorpro)" required maxlength="40"><input name="carpeta" placeholder="Carpeta (p. ej. ~/proyectos/gestorpro)"><button>Abrir</button></form>
         </details></div>`,
     )
     .join('')
-  $$('[data-vt-pane]', caja).forEach((b) => b.addEventListener('click', () => elegirVentana(Number(b.dataset.vtAgente), b.dataset.vtPane, b.dataset.vtTitulo)))
   $$('.vt-nueva', caja).forEach((form) =>
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault()
@@ -457,9 +466,13 @@ function mostrarMapa() {
   vt.mapaCuando = 0
   pintarMapa()
 }
-function abrirDesdeMapa(t) {
-  elegirVentana(t.agenteId, t.pane, `${t.agente} › ${t.sesion}:${t.ventana}`)
+function abrirDesdeMapa(t, texto = '') {
+  irAVentanaEnChat({ agenteId: t.agenteId, pane: t.pane, titulo: `${t.agente} › ${t.sesion}:${t.ventana}` }, texto)
 }
+const FILTROS_MAPA = { todas: 'Todas', trabajando: 'Trabajando', esperando: 'Esperan decisión', mias: 'Donde estoy yo', choques: 'Con aviso' }
+// ¿Esta persona aparece en la ventana? (escribió en la última hora o tiene pendientes ahí)
+const esMiaTarjeta = (t) => (t.personas || []).some((p) => esMio(p.quien)) || (t.pendientes.lista || []).some((p) => esMio(p.quien))
+const quienTexto = (p) => (p.via === 'terminal' ? `${p.quien} (terminal)` : p.via === 'solicitud' ? `${p.quien} (solicitud)` : p.quien)
 async function pintarMapa() {
   const caja = $('#vt-mapa-cuerpo')
   if (caja.contains(document.activeElement) && document.activeElement.matches('input, textarea')) return
@@ -476,7 +489,7 @@ async function pintarMapa() {
     ? `${d.total} ventana${d.total === 1 ? '' : 's'}${d.sinFicha ? ` · ${d.sinFicha} sin ficha todavía (se escribe sola cuando su conversación avanza)` : ''}`
     : ''
   const todas = d.areas.flatMap((a) => a.ventanas)
-  const clave = JSON.stringify(d)
+  const clave = JSON.stringify(d) + (vt.mapaFiltro || '')
   if (caja.dataset.clave === clave) return
   caja.dataset.clave = clave
   const codigo = (r) => {
@@ -498,6 +511,9 @@ async function pintarMapa() {
       <strong class="vt-tarjeta-proyecto">${esc(t.proyecto || 'Sin ficha todavía')}</strong>
       ${t.resumen ? `<p>${esc(t.resumen)}</p>` : '<p class="tenue">La ficha se escribe sola la próxima vez que avance su conversación.</p>'}
       ${t.esperando.length ? `<p class="vt-tarjeta-espera">Espera a ${t.esperando.map((x) => `<b>${esc(x.quien || 'alguien')}</b>`).join(', ')}</p>` : ''}
+      ${t.persona ? `<p class="vt-tarjeta-quien"><span class="tenue">Último mensaje:</span> <b>${esc(quienTexto(t.persona))}</b> <span class="tenue">· ${esc(hace(new Date(t.persona.cuando).toISOString()))}</span><br><span class="vt-tarjeta-cita">«${esc(t.persona.texto)}»</span></p>` : ''}
+      ${(t.personas || []).length > 1 ? `<p class="tenue vt-tarjeta-varios">En la última hora: ${t.personas.map((p) => esc(quienTexto(p))).join(', ')}</p>` : ''}
+      ${t.pendientes.lista?.length ? `<ul class="vt-tarjeta-pend">${t.pendientes.lista.map((p, j) => `<li class="${p.estado}"><span>${esc(p.texto)}${p.quien ? ` <small class="tenue">· ${esc(p.quien)}</small>` : ''}</span><button type="button" class="enlace" data-ir-pend="${todas.indexOf(t)}:${j}" title="Abrir esta ventana en el Chat para resolverlo">Ir</button></li>`).join('')}</ul>` : ''}
       <div class="vt-tarjeta-datos tenue">
         <span>Pendientes: ${t.pendientes.abiertos}${t.pendientes.enCurso ? ` (${t.pendientes.enCurso} en curso)` : ''}${t.pendientes.quienes.length ? ` · ${t.pendientes.quienes.map(esc).join(', ')}` : ''}</span>
         ${codigo(t.repo)}
@@ -505,6 +521,7 @@ async function pintarMapa() {
         <span class="vt-tarjeta-carpeta">${esc(t.carpeta)}</span>
       </div>
       ${detalleCodigo(t.repo)}
+      <div class="fila vt-tarjeta-acciones"><button type="button" data-abrir="${todas.indexOf(t)}">Abrir en el Chat</button></div>
     </article>`
   const decision = (x, i) => `<li class="vt-decision" data-d="${i}">
       <div><button type="button" class="enlace" data-abrir-d="${i}">${esc(x.sesion)}</button> espera a <b>${esc(x.quien || 'alguien')}</b>: ${esc(x.pregunta)}</div>
@@ -512,13 +529,44 @@ async function pintarMapa() {
         ? x.opciones.map((o, j) => `<button type="button" data-opcion="${j}">${esc(o.letra)}) ${esc(o.texto)}</button>`).join('')
         : '<input data-libre placeholder="Tu respuesta…" maxlength="2000"><button type="button" data-responder>Responder</button>'}</div>
     </li>`
+  const filtro = vt.mapaFiltro || 'todas'
+  const conAviso = new Set((d.avisos || []).flatMap((a) => a.sesiones))
+  const pasa = (t) => filtro === 'todas' || (filtro === 'mias' ? esMiaTarjeta(t) : filtro === 'choques' ? conAviso.has(t.sesion) : t.estado === filtro)
+  const areas = d.areas.map((a) => ({ ...a, ventanas: a.ventanas.filter(pasa) })).filter((a) => a.ventanas.length)
+  const equipo = d.equipo || []
   caja.innerHTML = `
+    ${(d.avisos || []).length ? `<section class="vt-avisos"><h3>Para no pisarse</h3><ul>${d.avisos.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul></section>` : ''}
+    <section class="vt-equipo"><h3>Quién trabaja en qué <small class="tenue">última hora</small></h3>
+      ${equipo.length
+        ? `<ul>${equipo.map((p) => `<li><b>${esc(p.via === 'terminal' ? `${p.quien} (terminal)` : p.quien)}</b> <span class="tenue">· ${esc(hace(new Date(p.cuando).toISOString()))}</span> — ${p.ventanas.map((v) => `<button type="button" class="enlace" data-ir-ventana="${esc(v.sesion)}">${esc(v.sesion)}</button>${v.proyecto ? ` <span class="tenue">(${esc(v.proyecto)})</span>` : ''}`).join(', ')}</li>`).join('')}</ul>`
+        : '<p class="tenue">Nadie ha escrito en las ventanas en la última hora.</p>'}
+    </section>
+    <div class="fila vt-filtros">${Object.entries(FILTROS_MAPA).map(([k, n]) => `<button type="button" data-filtro="${k}" class="${k === filtro ? 'activa' : ''}">${n}</button>`).join('')}</div>
     ${d.decisiones.length ? `<section class="vt-decisiones"><h3>Decisiones que esperan (${d.decisiones.length})</h3><ul>${d.decisiones.map(decision).join('')}</ul>
       <p class="tenue">Tu respuesta se escribe en esa ventana (como si la teclearas tú) y queda en la bitácora con tu nombre.</p></section>` : ''}
-    ${d.areas.length
-      ? d.areas.map((a) => `<section class="vt-area"><h3>${esc(a.area || 'Sin área todavía')} <small class="tenue">${a.ventanas.length}</small></h3><div class="vt-tarjetas">${a.ventanas.map(tarjeta).join('')}</div></section>`).join('')
-      : '<p class="tenue">No hay ventanas conectadas que puedas ver.</p>'}`
+    ${areas.length
+      ? areas.map((a) => `<section class="vt-area"><h3>${esc(a.area || 'Sin área todavía')} <small class="tenue">${a.ventanas.length}</small></h3><div class="vt-tarjetas">${a.ventanas.map(tarjeta).join('')}</div></section>`).join('')
+      : `<p class="tenue">${d.areas.length ? 'Ninguna ventana con ese filtro.' : 'No hay ventanas conectadas que puedas ver.'}</p>`}`
   caja.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => abrirDesdeMapa(todas[Number(b.dataset.abrir)])))
+  caja.querySelectorAll('[data-ir-pend]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const [i, j] = b.dataset.irPend.split(':').map(Number)
+      abrirDesdeMapa(todas[i], textoPendiente(todas[i].pendientes.lista[j].texto))
+    }),
+  )
+  caja.querySelectorAll('[data-ir-ventana]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const t = todas.find((x) => x.sesion === b.dataset.irVentana)
+      if (t) abrirDesdeMapa(t)
+    }),
+  )
+  caja.querySelectorAll('[data-filtro]').forEach((b) =>
+    b.addEventListener('click', () => {
+      vt.mapaFiltro = b.dataset.filtro
+      caja.dataset.clave = ''
+      pintarMapa()
+    }),
+  )
   caja.querySelectorAll('.vt-decision').forEach((li) => {
     const x = d.decisiones[Number(li.dataset.d)]
     $('[data-abrir-d]', li).addEventListener('click', () => abrirDesdeMapa({ ...x, agente: todas.find((t) => t.agenteId === x.agenteId)?.agente || '', ventana: todas.find((t) => t.agenteId === x.agenteId && t.pane === x.pane)?.ventana || '' }))
@@ -864,8 +912,15 @@ function verMisPendientes() {
     caja.innerHTML = mios.length
       ? `<ul>${mios.map((p, i) => `<li class="pend ${p.estado}" data-i="${i}"><span class="pend-texto">${esc(p.texto)}</span>
           <small class="tenue lugar">${esc(p.asistente?.nombre || p.sesion)}${p.actualizado ? ` · ${esc(hace(p.actualizado))}` : ''}</small>
+          ${p.ir ? '<button type="button" class="enlace" data-ir title="Abrir su ventana en el Chat para resolverlo">Ir</button>' : ''}
           <select data-estado>${Object.entries(ESTADOS_PEND).map(([k, t]) => `<option value="${k}" ${k === p.estado ? 'selected' : ''}>${t}</option>`).join('')}</select></li>`).join('')}</ul>`
       : '<p class="tenue">No tienes pendientes abiertos.</p>'
+    caja.querySelectorAll('[data-ir]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const p = mios[Number(b.closest('[data-i]').dataset.i)]
+        irAVentanaEnChat(p.ir, textoPendiente(p.texto))
+      }),
+    )
     caja.querySelectorAll('[data-estado]').forEach((s) =>
       s.addEventListener('change', () => {
         const p = mios[Number(s.closest('[data-i]').dataset.i)]
