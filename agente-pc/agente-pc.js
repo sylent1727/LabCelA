@@ -203,7 +203,8 @@ async function ejecutar(o, opciones = {}) {
       return abrirEnPc({ objetivo: o.objetivo, con: o.con })
     // --- pantalla (estilo cowork): ver la ventana al frente, clic, escribir y teclas ---
     case 'pantalla': {
-      const r = await pantalla().ver({ ventana: o.ventana })
+      // Con el nombre de la ventana se lee sin traerla al frente (salvo que se pida la captura).
+      const r = await pantalla().ver({ ventana: o.ventana, alFrente: !!o.imagen })
       if (o.imagen) {
         try {
           const c = await pantalla().captura()
@@ -233,11 +234,41 @@ async function ejecutar(o, opciones = {}) {
 
 // Ciclo de escucha: pide órdenes al servidor (long-poll), las hace y devuelve el resultado.
 // alEstado(texto) recibe avisos para mostrar; detener() lo para.
-function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, alEstado = () => {} }) {
+// Una línea corta para el aviso naranja de la app (qué está haciendo ahora).
+function textoAviso(o) {
+  const corto = (t, n = 60) => { const v = String(t ?? '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v }
+  switch (o.tipo) {
+    case 'pantalla': return o.ventana ? `Revisando «${corto(o.ventana, 40)}»` : 'Revisando la pantalla'
+    case 'clic': return o.nombre ? `Clic en «${corto(o.nombre, 40)}»` : 'Dando clic'
+    case 'rueda': return 'Desplazando'
+    case 'teclear': return 'Escribiendo'
+    case 'tecla': return `Tecla ${corto(o.tecla, 30)}`
+    case 'abrir': return `Abriendo ${corto(o.objetivo, 50)}`
+    case 'comando': return 'Ejecutando un comando'
+    case 'leer': case 'listar': return 'Revisando archivos'
+    case 'escribir': return 'Guardando un archivo'
+    default: return 'Trabajando'
+  }
+}
+
+// alActividad(true, texto) al empezar cada orden; alActividad(false) tras ESPERA_LIBRE sin órdenes (la app quita el borde naranja).
+const ESPERA_LIBRE = 2500
+function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, alEstado = () => {}, alActividad = () => {}, esperaLibre = ESPERA_LIBRE }) {
   const BASE = String(servidor).replace(/\/+$/, '')
   let vivo = true
   let control = null
   let estado = 'conectando'
+  let libre = null
+  // Sin órdenes un momento: se quita el aviso y se regresa la ventana que la persona tenía.
+  function terminarTanda() {
+    libre = null
+    try {
+      modPantalla?.devolverFoco?.()
+    } catch {}
+    try {
+      alActividad(false)
+    } catch {}
+  }
   const avisar = (e, texto) => {
     estado = e
     alEstado(texto)
@@ -266,12 +297,17 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
         const orden = await r.json()
         anotar(`orden ${orden.tipo} ${orden.comando || orden.ruta || orden.objetivo || ''}`)
         alEstado(`→ ${orden.tipo}: ${orden.comando || orden.ruta || orden.objetivo || ''}`)
+        clearTimeout(libre)
+        try {
+          alActividad(true, textoAviso(orden))
+        } catch {}
         let resultado
         try {
           resultado = await ejecutar(orden, { soloLectura, confirmar })
         } catch (e) {
           resultado = { error: e.message }
         }
+        libre = setTimeout(terminarTanda, esperaLibre)
         anotar(`resultado ${orden.id} ${resultado.error ? 'ERROR ' + resultado.error : 'ok'}`)
         await fetch(`${BASE}/api/puente/resultado`, {
           method: 'POST',
@@ -293,6 +329,10 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
   return {
     detener() {
       vivo = false
+      if (libre) {
+        clearTimeout(libre)
+        terminarTanda()
+      }
       control?.abort()
       modPantalla?.cerrar()
     },
@@ -302,7 +342,7 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
   }
 }
 
-module.exports = { ejecutar, crearAgente, RX_SECRETO, esRutaDeCodigo }
+module.exports = { ejecutar, crearAgente, textoAviso, RX_SECRETO, esRutaDeCodigo }
 
 // ---------- uso por línea de comandos ----------
 if (require.main === module) {

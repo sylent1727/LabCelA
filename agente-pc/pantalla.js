@@ -95,11 +95,14 @@ function pedirWin(orden, ms = 45000) {
 }
 
 let ventanaWin = 0 // ventana con la que se trabaja (la última que se vio)
-async function verWin(filtro) {
+// Lo que la persona tenía antes de que LabCel tomara el control: al terminar se le regresa (devolverFoco).
+let persona = null
+async function verWin(filtro, alFrente = true) {
   const n = nutWin()
   const r = await pedirWin({ tipo: 'ver', ventana: filtro, activa: n.getActiveWindow(), excluir: EXCLUIR })
   ventanaWin = Number(r.hwnd) || 0
-  await alFrenteWin()
+  // Leer una ventana por su nombre no la trae al frente: la persona sigue trabajando en lo suyo.
+  if (alFrente) await alFrenteWin()
   // Si Windows escala la pantalla distinto para la accesibilidad y para el ratón, se ajustan las posiciones.
   const p = n.getScreenSize()
   const f = r.ancho ? p.width / r.ancho : 1
@@ -111,7 +114,9 @@ async function verWin(filtro) {
 async function alFrenteWin() {
   if (!ventanaWin) return
   const n = nutWin()
-  if (n.getActiveWindow() === ventanaWin) return
+  const activa = n.getActiveWindow()
+  if (activa === ventanaWin) return
+  if (!persona) persona = { ventana: activa, raton: n.getMousePos() }
   try {
     n.focusWindow(ventanaWin)
   } catch {
@@ -119,6 +124,25 @@ async function alFrenteWin() {
     return
   }
   await esperar(250)
+}
+
+// Mover el ratón a la vista (no de golpe), para que la persona vea a dónde va.
+async function moverWin(n, x, y) {
+  let desde
+  try {
+    desde = n.getMousePos()
+  } catch {}
+  const d = desde ? Math.hypot(x - desde.x, y - desde.y) : 0
+  if (d > 4) {
+    const pasos = Math.min(30, Math.max(8, Math.round(d / 40)))
+    for (let i = 1; i < pasos; i++) {
+      const t = i / pasos
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2 // empieza y termina suave
+      n.moveMouse(Math.round(desde.x + (x - desde.x) * e), Math.round(desde.y + (y - desde.y) * e))
+      await esperar(12)
+    }
+  }
+  n.moveMouse(x, y)
 }
 
 // Teclas al formato del componente («Control+a» → tecla «a» con «control»).
@@ -417,9 +441,9 @@ const num = (v, nombre) => {
 module.exports = {
   // { ventana, app, ancho, alto, elementos: [{ t, n, x, y, p }] }
   // ventana (opcional): parte del título o del nombre de la app a usar; si no, la que está al frente.
-  async ver({ ventana = '' } = {}) {
+  async ver({ ventana = '', alFrente = true } = {}) {
     const filtro = String(ventana || '').trim().slice(0, 80)
-    if (win) return verWin(filtro)
+    if (win) return verWin(filtro, alFrente || !filtro)
     if (mac) {
       const r = await jxa(JXA_VER, { excluir: EXCLUIR, ventana: filtro.toLowerCase() })
       pidMac = r.pid || null
@@ -438,8 +462,8 @@ module.exports = {
     if (win) {
       const n = nutWin()
       await alFrenteWin()
-      n.moveMouse(o.x, o.y)
-      await esperar(40)
+      await moverWin(n, o.x, o.y)
+      await esperar(60)
       if (o.veces === 2) n.mouseClick(o.boton, true)
       else for (let i = 0; i < o.veces; i++) n.mouseClick(o.boton, false)
       await esperar(250)
@@ -453,7 +477,7 @@ module.exports = {
     if (win) {
       const n = nutWin()
       await alFrenteWin()
-      n.moveMouse(o.x, o.y)
+      await moverWin(n, o.x, o.y)
       n.scrollMouse(0, -120 * o.muescas)
       await esperar(200)
       return { ok: true }
@@ -478,6 +502,20 @@ module.exports = {
     }
     if (mac) return jxa(JXA_TECLAS, { ...teclaMac(tecla), pid: pidMac })
     return noDisponible()
+  },
+  // Al terminar una tanda de acciones: regresa la ventana (y el ratón) que la persona tenía, si no cambió ella misma.
+  devolverFoco() {
+    const p = persona
+    persona = null
+    if (!win || !p || !nut) return false
+    try {
+      if (nut.getActiveWindow() !== ventanaWin || !p.ventana) return false
+      nut.focusWindow(p.ventana)
+      if (p.raton) nut.moveMouse(p.raton.x, p.raton.y)
+      return true
+    } catch {
+      return false
+    }
   },
   cerrar() {
     ayudante?.hijo.kill()

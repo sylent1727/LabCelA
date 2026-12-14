@@ -352,3 +352,7 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .vt-decision-opciones { flex-wrap: wrap; gap: .4rem; margin-top: .3rem; }
 .vt-decision-opciones button { text-align: left; white-space: normal; }
 .vt-decision-opciones input { flex: 1; min-width: 12rem; }
+
+/* Modo automático de la PC (1.31) */
+.pc-auto { border-left: 3px solid var(--acento, #e8743b); padding: .2rem 0 .2rem .7rem; margin: .8rem 0; }
+.pc-auto p { margin: .2rem 0 0; }

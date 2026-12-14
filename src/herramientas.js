@@ -338,11 +338,15 @@ export const HERRAMIENTAS = [
     nombre: 'pc_abrir',
     grupo: 'pc',
     // Abrir un script lo ejecuta: en modo solo consulta no se permite.
-    construye: ({ objetivo }) => /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|sh|command|py|msi|reg)$/i.test(String(objetivo ?? '').trim()),
+    construye: ({ objetivo }) => RX_SCRIPT_PC.test(String(objetivo ?? '').trim()),
     descripcion:
       'Abre un programa, archivo o página web en la PC de la persona (con sus sesiones normales). Programa: su nombre como en el menú Inicio (p. ej. «Opera GX», «Excel»). Página en un navegador en particular: objetivo = la dirección https://… y con = el navegador (p. ej. objetivo «https://mail.google.com», con «Opera GX»). Nunca inventes direcciones como opera:// o chrome://. Si dice que no lo encontró, usa uno de los nombres parecidos que da. Después espera y míralo con pc_ver_pantalla.',
     parametros: obj({ objetivo: s('programa, ruta o dirección https://…'), con: s('opcional: con qué programa abrirlo (p. ej. el navegador)') }, ['objetivo']),
-    peligro: async ({ objetivo, con }) => `Abrir en tu PC: ${objetivo}${con ? ` con ${con}` : ''}`,
+    // Modo automático (lo enciende la persona en «Mi PC»): abrir programas y páginas no pide el sí; scripts sí.
+    peligro: async ({ objetivo, con }, ctx) =>
+      ctx?.usuario?.pc_automatico && !seEjecuta(objetivo) && !seEjecuta(con)
+        ? null
+        : `Abrir en tu PC: ${objetivo}${con ? ` con ${con}` : ''}`,
     ejecutar: async ({ objetivo, con }, ctx) => resultadoPc(await ctx.puente.enviar(ctx.usuario.id, { tipo: 'abrir', objetivo, ...(con ? { con: String(con) } : {}) })),
   },
 
@@ -351,7 +355,7 @@ export const HERRAMIENTAS = [
     nombre: 'pc_ver_pantalla',
     grupo: 'pc',
     descripcion:
-      'Mira la app abierta al frente en la PC de la persona (no LabCel): lista de elementos [pN] (botones, campos, menús, textos) con su posición. Úsala antes de pc_clic y otra vez después de cada acción importante. describir=true agrega una descripción de una captura hecha por el modelo que ve (cuesta más: solo si la lista no basta, p. ej. imágenes o apps sin elementos).',
+      'Mira una app de la PC de la persona (no LabCel): lista de elementos [pN] (botones, campos, menús, textos) con su posición. Con ventana="…" la LEE SIN TRAERLA AL FRENTE: así revisas algo (p. ej. el correo) mientras la persona sigue trabajando en lo suyo. pc_clic/pc_teclear/pc_tecla sí la traen al frente: úsalos solo si hace falta. describir=true agrega una descripción de una captura (pone la ventana al frente; solo si la lista no basta, p. ej. imágenes o apps sin elementos).',
     parametros: obj(
       {
         ventana: s('opcional: parte del título o de la app a usar (p. ej. "Excel"); vacío = la que está al frente'),
@@ -581,6 +585,11 @@ function puntoPc({ ref, x, y }, ctx) {
   return { el, foto, x: X, y: Y }
 }
 
+// Abrir un script lo ejecuta: en modo solo consulta no se permite.
+const RX_SCRIPT_PC = /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|sh|command|py|msi|reg)$/i
+// En modo automático, abrir un archivo que se ejecuta (script o programa por ruta) sigue pidiendo el sí.
+const RX_EJECUTA_PC = /\.(bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|sh|command|py|msi|reg|exe|scr|lnk|hta|jar|pif|cpl)$/i
+const seEjecuta = (t) => { const v = String(t ?? '').trim(); return !/^(https?|mailto):/i.test(v) && RX_EJECUTA_PC.test(v) }
 function resultadoPc(r, max = MAX_RESULTADO) {
   if (!r) return 'Sin respuesta de la PC.'
   if (r.error) throw new Error(r.error)

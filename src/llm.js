@@ -37,13 +37,22 @@ export function proveedorCodex({ comando = 'codex', modo = 'exec', timeoutMs = 1
         (esquemaJson ? 'Si arriba te piden responder con un JSON, ese JSON va como TEXTO dentro de "texto".\n' : '') +
         'Herramientas: ' + JSON.stringify(permitidas.map(({ nombre, descripcion, parametros }) => ({ nombre, descripcion, parametros }))) + '\n' +
         'Conversación:\n' + mensajes.map(linea).join('\n') + '\nLímite de respuesta: ' + maxTokens + ' tokens.'
+      // Imágenes (capturas, fotos): Codex las ve con --image. PDF no.
+      const partes = mensajes.flatMap((m) => m.partes || [])
+      if (partes.some((pa) => pa.tipo === 'pdf')) throw new Error('Codex no lee PDF; para PDF escaneados hace falta la llave de OpenRouter (Modo dev → Llaves).')
+      const imagenes = partes.filter((pa) => pa.tipo === 'imagen' && pa.datos).slice(0, 4).map((pa) => ({ media: pa.media || 'image/png', datos: pa.datos }))
       const args = ['exec', '--sandbox', 'read-only', '--ask-for-approval', 'never']
       if (modo === 'exec-json') args.push('--json')
       args.push(prompt)
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-codex-'))
+      imagenes.forEach((im, i) => {
+        const archivo = path.join(cwd, `imagen-${i + 1}.${/jpe?g/.test(im.media) ? 'jpg' : /webp/.test(im.media) ? 'webp' : 'png'}`)
+        fs.writeFileSync(archivo, Buffer.from(im.datos, 'base64'))
+        args.splice(1, 0, '--image', archivo) // justo después de «exec» (las siguientes opciones cierran la lista)
+      })
       let stdout
       try {
-        ;({ stdout } = await ejecutar(comando, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }))
+        ;({ stdout } = await ejecutar(comando, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, imagenes }))
       } finally {
         fs.rmSync(cwd, { recursive: true, force: true })
       }

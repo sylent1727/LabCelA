@@ -48,9 +48,10 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
   const p = proveedorCodex({
     modo: 'exec',
     timeoutMs,
-    ejecutar: async (_comando, args, { timeout }) => {
+    ejecutar: async (_comando, args, { timeout, imagenes = [] }) => {
       if (!ventanas) throw new Error('No hay servidor de ventanas para Codex')
-      const r = await ventanas.pedirAgente(agente, { tipo: 'codex', prompt: args.at(-1) }, (timeout || timeoutMs) + 15000)
+      const orden = { tipo: 'codex', prompt: args.at(-1), ...(imagenes.length ? { imagenes } : {}) }
+      const r = await ventanas.pedirAgente(agente, orden, (timeout || timeoutMs) + 15000)
       return { stdout: taparSecretos(String(r.texto || '')) } // por si leyó algo con llaves o contraseñas
     },
   })
@@ -112,6 +113,16 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     if (codexPlan?.agente !== agente) codexPlan = { agente, p: proveedorCodexVentanas({ ventanas, agente }) }
     return codexPlan.p
   }
+  // Igual para el lector (fotos y capturas de pantalla): sin llave, el plan de Codex las ve (PDF no).
+  const LLAVE_LECTOR = (g) => (g.lector.proveedor === 'claude' ? 'anthropic' : 'openrouter')
+  function lectorConPlan() {
+    const { g } = armar()
+    if (g.modo_prueba || fabrica || ajustes.llave(LLAVE_LECTOR(g))) return null
+    const agente = agenteCodex()
+    if (!agente) return null
+    if (codexPlan?.agente !== agente) codexPlan = { agente, p: proveedorCodexVentanas({ ventanas, agente }) }
+    return codexPlan.p
+  }
 
   const gastoClaudeMes = () =>
     db.prepare(`SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE modelo LIKE '%claude%' AND strftime('%Y-%m', creado) = strftime('%Y-%m', 'now')`).get().t
@@ -162,19 +173,19 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
   // Lector de imágenes/PDF escaneados. Si es Claude, respeta el tope mensual (no hay respaldo: DeepSeek no ve imágenes).
   const lector = {
     get modelo() {
-      return armar().lector.modelo
+      return (lectorConPlan() || armar().lector).modelo
     },
     // Por qué no se puede leer una imagen ahora (o null si sí se puede).
     motivoNo() {
       const { g } = armar()
-      if (g.modo_prueba) return null
+      if (g.modo_prueba || lectorConPlan()) return null
       const llave = g.lector.proveedor === 'claude' ? 'anthropic' : 'openrouter'
       if (!ajustes.llave(llave)) return `falta la llave de ${llave === 'anthropic' ? 'Claude' : 'OpenRouter'} para leer imágenes`
       if (/claude/.test(g.lector.modelo) && g.tope_claude_mes_usd > 0 && gastoClaudeMes() >= g.tope_claude_mes_usd)
         return `se llegó al tope de Claude del mes (${g.tope_claude_mes_usd} USD); súbelo en Modo dev para leer imágenes`
       return null
     },
-    chat: (p) => armar().lector.chat(p),
+    chat: (p) => (lectorConPlan() || armar().lector).chat(p),
   }
 
   // Oyente: voz → texto. En modo prueba devuelve una frase fija (no gasta).

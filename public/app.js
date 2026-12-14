@@ -118,6 +118,8 @@ async function refrescarYo() {
   $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? `Con el plan de Codex (${yo.cabeza.respaldo})` : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
+  $('#pc-auto-caja').hidden = !yo.usuario.puede_pc
+  $('#pc-automatico').checked = !!yo.usuario.pc_automatico
   $('#pc-estado').textContent = !yo.usuario.puede_pc
     ? 'El administrador no te ha habilitado el acceso a tu PC.'
     : yo.pc_conectada
@@ -2191,6 +2193,15 @@ $('#pc-conectar').addEventListener('click', async () => {
     setTimeout(refrescarYo, 1500)
   } catch (e) {
     alert(e.message)
+  }
+})
+$('#pc-automatico').addEventListener('change', async (e) => {
+  try {
+    await api('PUT', '/api/yo/pc-automatico', { activo: e.target.checked })
+    yo.usuario.pc_automatico = e.target.checked
+  } catch (err) {
+    e.target.checked = !e.target.checked
+    alert(err.message)
   }
 })
 $('#pc-desconectar').addEventListener('click', async () => {

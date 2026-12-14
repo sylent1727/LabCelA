@@ -87,5 +87,6 @@ export function publico(u) {
     puede_navegador: !!u.puede_navegador,
     puede_autorizar: !!u.puede_autorizar,
     whatsapp: u.whatsapp || '',
+    pc_automatico: !!u.pc_automatico,
   }
 }

@@ -545,11 +545,17 @@ function claudeReal({ cwd, args, entrada, ms }) {
 
 // Correr Codex con la cuenta de este usuario (la que ya inició sesión con «codex login»): solo lectura, en una carpeta
 // vacía, sin aprobaciones. La pregunta va por la entrada («-») y la respuesta final se lee de un archivo.
-function codexReal({ prompt, ms }) {
+function codexReal({ prompt, ms, imagenes = [] }) {
   return new Promise((resolve) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-codex-'))
     const final = path.join(cwd, 'respuesta.txt')
     const args = ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--output-last-message', final, '-']
+    // Capturas o fotos que manda LabCel: Codex las ve con --image (van justo después de «exec»).
+    imagenes.forEach((im, i) => {
+      const archivo = path.join(cwd, `imagen-${i + 1}.${/jpe?g/.test(im.media) ? 'jpg' : /webp/.test(im.media) ? 'webp' : 'png'}`)
+      fs.writeFileSync(archivo, Buffer.from(String(im.datos), 'base64'))
+      args.splice(1, 0, '--image', archivo)
+    })
     const hijo = spawn('bash', ['-lc', 'exec "${LABCEL_CODEX:-codex}" "$@"', 'codex', ...args], { cwd })
     let salida = ''
     let errores = ''
@@ -885,7 +891,11 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     codexEnCurso++
     try {
-      const r = await correrCodex({ prompt: AVISO_CODEX + String(o.prompt || '').slice(0, 400000), ms: ESPERA_CODEX })
+      const imagenes = (Array.isArray(o.imagenes) ? o.imagenes : [])
+        .slice(0, 4)
+        .filter((im) => im && typeof im.datos === 'string' && im.datos.length < 12_000_000)
+        .map((im) => ({ media: String(im.media || 'image/png'), datos: im.datos }))
+      const r = await correrCodex({ prompt: AVISO_CODEX + String(o.prompt || '').slice(0, 400000), ms: ESPERA_CODEX, imagenes })
       if (r.codigo !== 0 || !r.salida) {
         anotar(`codex falló (${r.codigo}): ${(r.errores || '').slice(-300)}`)
         const ultima = (r.errores || '').trim().split('\n').pop()

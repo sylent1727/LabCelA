@@ -124,6 +124,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     })
   })
 
+  // Modo automático de su PC (1.31): abrir programas y páginas sin pedir el sí. Lo delicado lo sigue pidiendo.
+  ruta('PUT', '/api/yo/pc-automatico', async (req, res, { u, cuerpo }) => {
+    const activo = cuerpo.activo === true
+    db.prepare('UPDATE usuarios SET pc_automatico = ? WHERE id = ?').run(activo ? 1 : 0, u.id)
+    registrar(db, u.id, 'pc_automatico', activo ? 'encendido' : 'apagado')
+    json(res, 200, { ok: true, pc_automatico: activo })
+  })
   ruta('POST', '/api/clave', async (req, res, { u, cuerpo }) => {
     if (!cuerpo.nueva || cuerpo.nueva.length < 8) throw error(400, 'La contraseña nueva debe tener al menos 8 caracteres')
     if (!iniciarSesion(db, u.usuario, cuerpo.actual)) throw error(401, 'La contraseña actual no coincide')

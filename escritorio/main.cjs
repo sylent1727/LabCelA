@@ -14,6 +14,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const { pathToFileURL } = require('node:url')
 const { crearAgente } = require('../agente-pc/agente-pc.js')
+const { crearAviso } = require('./aviso-control.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -588,9 +589,25 @@ manejar('labcel:conectarPC', desdeServidor, async ({ servidor, llave, confirmar 
   guardarPC(llave, confirmar)
   return true
 })
+// Borde naranja + «Detener» mientras el asistente usa esta PC (se arma la primera vez que hace falta).
+let aviso = null
+const elAviso = () =>
+  (aviso ||= crearAviso({
+    alDetener: () => {
+      agente?.detener()
+      agente = null
+      ventana?.webContents.send('labcel:estadoPC', 'Detenido desde el aviso naranja. Pulsa «Conectar esta PC» para volver a dejarlo usarla.')
+    },
+  }))
 function iniciarAgentePC(llave, confirmar) {
   agente?.detener()
   agente = crearAgente({
+    alActividad: (activo, texto) => {
+      try {
+        if (activo) elAviso().mostrar(texto)
+        else aviso?.ocultar()
+      } catch {}
+    },
     servidor: origenPermitido,
     llave,
     confirmar: confirmar
