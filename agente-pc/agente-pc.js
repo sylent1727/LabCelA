@@ -251,8 +251,10 @@ function textoAviso(o) {
   }
 }
 
-// alActividad(true, texto) al empezar cada orden; alActividad(false) tras ESPERA_LIBRE sin órdenes (la app quita el borde naranja).
-const ESPERA_LIBRE = 2500
+// alActividad(true, texto) al empezar cada orden; alActividad(false) cuando el servidor avisa que terminó la tarea
+// (orden «fin_tanda») o, por si no avisa, tras ESPERA_LIBRE sin órdenes (la app quita el borde naranja y regresa la
+// ventana y el ratón de la persona). Entre dos pasos la IA puede tardar varios segundos pensando: no se suelta antes.
+const ESPERA_LIBRE = 45000
 function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, alEstado = () => {}, alActividad = () => {}, esperaLibre = ESPERA_LIBRE }) {
   const BASE = String(servidor).replace(/\/+$/, '')
   let vivo = true
@@ -295,6 +297,18 @@ function crearAgente({ servidor, llave, soloLectura = false, confirmar = null, a
         if (r.status === 204) continue
         if (!r.ok) throw new Error(`servidor ${r.status}`)
         const orden = await r.json()
+        if (orden.tipo === 'fin_tanda') {
+          if (libre) {
+            clearTimeout(libre)
+            terminarTanda()
+          }
+          await fetch(`${BASE}/api/puente/resultado`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ id: orden.id, resultado: { salida: 'ok' } }),
+          })
+          continue
+        }
         anotar(`orden ${orden.tipo} ${orden.comando || orden.ruta || orden.objetivo || ''}`)
         alEstado(`→ ${orden.tipo}: ${orden.comando || orden.ruta || orden.objetivo || ''}`)
         clearTimeout(libre)

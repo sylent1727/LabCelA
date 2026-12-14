@@ -378,7 +378,16 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
   // ---------- punto de entrada ----------
   // sinGuardadas = true: la persona dijo «no es lo que buscaba» a una respuesta guardada; esta vez contesta la IA.
-  async function preguntar({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, sinGuardadas = false, emitir = () => {}, pedirAprobacion = async () => false }) {
+  // Al terminar una pregunta que usó la PC, se le avisa que ya acabó: quita el borde y regresa la ventana de la persona.
+  async function preguntar(args) {
+    const desde = Date.now()
+    try {
+      return await preguntarSinAviso(args)
+    } finally {
+      if (puente?.usadaDesde?.(args.usuario.id, desde)) puente.enviar(args.usuario.id, { tipo: 'fin_tanda' }).catch(() => {})
+    }
+  }
+  async function preguntarSinAviso({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, sinGuardadas = false, emitir = () => {}, pedirAprobacion = async () => false }) {
     const tope = usuario.tope_diario_usd
     if (tope > 0 && gastoHoy(usuario.id) >= tope) {
       const aviso = `Llegaste a tu tope de hoy (${tope} USD). Pídele al administrador que lo suba o espera a mañana.`

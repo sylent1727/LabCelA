@@ -37,12 +37,17 @@ export function crearPuente({ esperaMs = 25000, limiteOrdenMs = 120000 } = {}) {
         e.resultados.set(id, { resolve, reject, timer })
       })
       const paquete = { id, ...orden }
+      if (orden.tipo !== 'fin_tanda') e.ultimaOrden = Date.now()
       const esperando = e.esperando.shift()
       if (esperando) esperando(paquete)
       else e.pendientes.push(paquete)
       return p
     },
 
+    // ¿Se le mandó algo a la PC desde ese momento? (para avisarle al final que la tarea terminó)
+    usadaDesde(usuarioId, desde) {
+      return (estado.get(usuarioId)?.ultimaOrden || 0) >= desde
+    },
     // Lado PC: espera la siguiente orden (o null si no hubo en `esperaMs`).
     esperarOrden(usuarioId, info) {
       const e = de(usuarioId)
