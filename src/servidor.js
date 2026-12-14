@@ -509,6 +509,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
   })
+  ruta('POST', '/api/ventanas/:agente/:pane/imagen', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, await ventanas.imagen(u, p.agente, p.pane, cuerpo))
+  }, { max: 15 * 1024 * 1024 })
   // Memoria del proyecto de esa ventana (lo ve quien ve la ventana); crearla y el relevo, solo admin/dev.
   ruta('GET', '/api/ventanas/:agente/:pane/memoria', async (req, res, { u, p }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))

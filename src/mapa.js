@@ -10,6 +10,8 @@ import { fechaHora } from './orquestador.js'
 
 const TRABAJANDO_MS = 3 * 60000 // conversación que se movió hace menos de esto = trabajando
 const RECIENTE_MS = 60 * 60000 // «quién trabaja en qué» y los avisos de choque miran la última hora
+// La hora de la ficha va sin milisegundos y los relojes pueden diferir un poco.
+const MARGEN_FICHA_MS = 5000
 const MAX_PEND_TARJETA = 5
 const MAX_PREGUNTA = 1000
 
@@ -86,22 +88,39 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
     return r
   }
 
+  // De las ventanas de una carpeta, la que tiene la ficha: la que revisó el lector (misma sesión de tmux) o, si ya no
+  // está, la de conversación más reciente.
+  function duenoDeFicha(vivas, e, v, ficha) {
+    if (!ficha) return false
+    const misma = vivas.filter((x) => x.e === e && x.v.carpeta === v.carpeta)
+    if (misma.length < 2) return true
+    const deSesion = misma.filter((x) => x.v.sesion === ficha.sesion)
+    const candidatas = deSesion.length ? deSesion : misma
+    const mejor = candidatas.reduce((a, b) => ((b.v.actividad || 0) > (a.v.actividad || 0) ? b : a))
+    return mejor.v.pane === v.pane
+  }
+
   function tarjetas(usuario) {
     const admin = ['admin', 'dev'].includes(usuario.rol)
     const escritores = escritoresLabcel()
     const gasto = admin ? new Map(resumenConsumo(db, 1).ventanas.map((x) => [`${x.agente}\0${x.carpeta}`, x.hoy])) : new Map()
     const r = []
-    for (const { e, v } of ventanas.vivas()) {
+    const vivas = ventanas.vivas()
+    for (const { e, v } of vivas) {
       if (!tieneAccesoVentana(db, usuario, e.id, v.sesion)) continue
       const ficha = db.prepare('SELECT * FROM fichas_ventanas WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
+      const persona = v.persona ? { ...v.persona, ...(ventanas.autorDe?.(e.id, v.pane, v.persona.texto) || { quien: '', via: 'terminal' }) } : null
       const repo = db.prepare('SELECT datos, actualizado FROM repos_ventanas WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
       const tablero = db.prepare('SELECT lista FROM tableros WHERE agente = ? AND carpeta = ?').get(e.nombre, v.carpeta)
       const lista = tablero ? leerJsonSeguro(tablero.lista, []) : []
       const abiertos = lista.filter((p) => p.estado !== 'hecho')
-      const esperando = ficha ? leerJsonSeguro(ficha.esperando, []) : []
+      // La ficha es de la carpeta: sus decisiones van solo en la ventana que el lector revisó (no repetidas en cada
+      // ventana de esa carpeta), y no si alguien escribió en esa ventana después de que se leyó (ya la contestó).
+      const dueno = duenoDeFicha(vivas, e, v, ficha)
+      const contestada = persona && ficha?.actualizado && persona.cuando > Date.parse(`${String(ficha.actualizado).replace(' ', 'T')}Z`) + MARGEN_FICHA_MS
+      const esperando = ficha && dueno && !contestada ? leerJsonSeguro(ficha.esperando, []) : []
       const reciente = v.actividad && ahora() - v.actividad < TRABAJANDO_MS
       // Quién la movió: el último mensaje de una persona (de LabCel o de la terminal) y quién escribió desde LabCel.
-      const persona = v.persona ? { ...v.persona, ...(ventanas.autorDe?.(e.id, v.pane, v.persona.texto) || { quien: '', via: 'terminal' }) } : null
       const personas = [...(escritores.get(`${e.nombre}\0${v.sesion}`) || [])]
       if (persona && ahora() - persona.cuando < RECIENTE_MS && !personas.some((x) => x.quien === persona.quien)) personas.push({ quien: persona.quien, cuando: persona.cuando, via: persona.via })
       r.push({

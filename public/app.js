@@ -1196,6 +1196,55 @@ $('#vt-form').addEventListener('submit', (ev) => {
     vtPintarChat()
   }
 })
+// Fotos pegadas o arrastradas al chat de una ventana (1.32.1): se guardan en la carpeta de esa ventana y su ruta queda
+// en el mensaje para que Claude la abra.
+const TIPOS_FOTO = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+const leerBase64 = (archivo) =>
+  new Promise((ok, mal) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result).split(',')[1] || '')
+    r.onerror = () => mal(new Error('No pude leer la imagen'))
+    r.readAsDataURL(archivo)
+  })
+async function vtSubirFotos(archivos) {
+  const fotos = archivos.filter((a) => TIPOS_FOTO.includes(a.type))
+  if (!fotos.length || vt.agente === null) return false
+  const { agente, pane } = vt
+  const caja = $('#vt-texto')
+  const estado = $('#vt-estado')
+  for (const [i, foto] of fotos.slice(0, 5).entries()) {
+    if (foto.size > 10 * 1024 * 1024) {
+      estado.textContent = 'Esa imagen pesa más de 10 MB'
+      continue
+    }
+    estado.textContent = `Subiendo imagen${fotos.length > 1 ? ` ${i + 1} de ${fotos.length}` : ''}…`
+    try {
+      const r = await api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/imagen`, { media: foto.type, datos: await leerBase64(foto) })
+      const antes = caja.value && !/\s$/.test(caja.value) ? ' ' : ''
+      caja.value += `${antes}[Imagen: ${r.ruta}] `
+      estado.textContent = 'Imagen lista: va en tu mensaje.'
+    } catch (e) {
+      estado.textContent = `No pude subir la imagen: ${e.message}`
+    }
+  }
+  caja.focus()
+  return true
+}
+$('#vt-texto').addEventListener('paste', (ev) => {
+  const archivos = [...(ev.clipboardData?.files || [])]
+  if (!archivos.some((a) => TIPOS_FOTO.includes(a.type))) return
+  ev.preventDefault()
+  vtSubirFotos(archivos)
+})
+$('#vt-texto').addEventListener('dragover', (ev) => {
+  if ([...(ev.dataTransfer?.items || [])].some((x) => x.kind === 'file')) ev.preventDefault()
+})
+$('#vt-texto').addEventListener('drop', (ev) => {
+  const archivos = [...(ev.dataTransfer?.files || [])]
+  if (!archivos.length) return
+  ev.preventDefault()
+  vtSubirFotos(archivos)
+})
 $('#vt-texto').addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
     ev.preventDefault()

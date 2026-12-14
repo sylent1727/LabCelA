@@ -50,7 +50,7 @@ function tmuxReal(socket) {
 // ---------- la conversación de Claude Code de una ventana (para verla como chat) ----------
 // Claude Code guarda cada sesión en ~/.claude/projects/<carpeta con todo lo que no es letra o número cambiado por «-»>/
 // <sesión>.jsonl. La de la ventana = la más reciente de la carpeta donde está la ventana.
-function archivoDeSesion(casa, carpeta) {
+function archivoDeSesion(casa, carpeta, ajenos = null) {
   if (!carpeta) return null
   const base = path.join(casa, '.claude', 'projects')
   for (const nombre of new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])) {
@@ -62,6 +62,7 @@ function archivoDeSesion(casa, carpeta) {
       continue
     }
     for (const a of archivos) {
+      if (ajenos && ajenos.has(path.join(base, nombre, a))) continue
       try {
         const t = fs.statSync(path.join(base, nombre, a)).mtimeMs
         if (!mejor || t > mejor.t) mejor = { ruta: path.join(base, nombre, a), t }
@@ -70,6 +71,122 @@ function archivoDeSesion(casa, carpeta) {
     if (mejor) return mejor.ruta
   }
   return null
+}
+
+// Claude Code anota cada sesión abierta en ~/.claude/sessions/<pid>.json ({ pid, sessionId, cwd }). Solo los .json
+// (nunca otros archivos de esa carpeta) y solo de procesos vivos.
+function procesoVivo(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e.code === 'EPERM'
+  }
+}
+function sesionesClaude(casa, vivo = procesoVivo) {
+  const dir = path.join(casa, '.claude', 'sessions')
+  let nombres = []
+  try {
+    nombres = fs.readdirSync(dir).filter((a) => /^\d+\.json$/.test(a))
+  } catch {
+    return []
+  }
+  const r = []
+  for (const a of nombres) {
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(dir, a), 'utf8'))
+      const pid = Number(d.pid)
+      if (!Number.isInteger(pid) || pid <= 1 || !/^[\w-]{8,80}$/.test(String(d.sessionId || '')) || typeof d.cwd !== 'string') continue
+      if (vivo(pid)) r.push({ pid, sesion: d.sessionId, cwd: d.cwd })
+    } catch {}
+  }
+  return r
+}
+// El .jsonl de una sesión (está en la carpeta del proyecto donde empezó).
+function archivoPorSesion(casa, carpeta, sesion) {
+  const base = path.join(casa, '.claude', 'projects')
+  for (const nombre of new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])) {
+    const ruta = path.join(base, nombre, `${sesion}.jsonl`)
+    if (fs.existsSync(ruta)) return ruta
+  }
+  return null
+}
+// pid → pid del padre (Linux: /proc). Vacío donde no hay /proc: entonces se usa la regla de siempre.
+function procesosReal() {
+  const padres = new Map()
+  let nombres = []
+  try {
+    nombres = fs.readdirSync('/proc').filter((a) => /^\d+$/.test(a))
+  } catch {
+    return padres
+  }
+  for (const a of nombres) {
+    try {
+      const st = fs.readFileSync(`/proc/${a}/stat`, 'utf8')
+      const ppid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1])
+      if (ppid) padres.set(Number(a), ppid)
+    } catch {}
+  }
+  return padres
+}
+// Qué conversación es de qué ventana: la sesión de Claude cuyo proceso cuelga del proceso de la ventana (pane_pid).
+// { porPane: pane → archivo | '' (Claude abierto sin conversación todavía), vivos: archivos de sesiones vivas }
+function enlazarSesiones({ casa, ventanas, sesiones, padres }) {
+  const porPane = new Map()
+  const vivos = new Set()
+  if (!sesiones.length || !padres.size) return { porPane, vivos, activo: false }
+  const panePorPid = new Map(ventanas.filter((v) => v.pid).map((v) => [v.pid, v.pane]))
+  for (const se of sesiones) {
+    const archivo = archivoPorSesion(casa, se.cwd, se.sesion)
+    if (archivo) vivos.add(archivo)
+    let p = se.pid
+    for (let n = 0; p > 1 && n < 64; n++) {
+      if (panePorPid.has(p)) {
+        const pane = panePorPid.get(p)
+        // Varias sesiones bajo una ventana (p. ej. un subproceso): gana la que tiene archivo más reciente.
+        const previo = porPane.get(pane)
+        const t = (x) => { try { return x ? fs.statSync(x).mtimeMs : 0 } catch { return 0 } }
+        if (previo === undefined || t(archivo) > t(previo)) porPane.set(pane, archivo || '')
+        break
+      }
+      p = padres.get(p)
+    }
+  }
+  return { porPane, vivos, activo: true }
+}
+
+// Imágenes pegadas en el chat de una ventana (1.32.1): se guardan en la carpeta de la ventana para que Claude las lea.
+const TIPOS_IMAGEN = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
+const MAX_IMAGEN = 10 * 1024 * 1024
+const DIAS_IMAGEN = 7
+function esImagen(buf, ext) {
+  if (ext === 'png') return buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  if (ext === 'jpg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+  if (ext === 'gif') return buf.subarray(0, 4).toString('latin1') === 'GIF8'
+  if (ext === 'webp') return buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP'
+  return false
+}
+function guardarImagen(carpeta, media, datos, ahora = new Date()) {
+  const ext = TIPOS_IMAGEN[String(media || '').toLowerCase()]
+  if (!ext) throw new Error('Solo imágenes PNG, JPG, WEBP o GIF')
+  const buf = Buffer.from(String(datos || ''), 'base64')
+  if (!buf.length || buf.length > MAX_IMAGEN) throw new Error('La imagen está vacía o pesa más de 10 MB')
+  if (!esImagen(buf, ext)) throw new Error('El archivo no es una imagen válida')
+  const dir = path.join(carpeta, '.labcel', 'imagenes')
+  fs.mkdirSync(dir, { recursive: true })
+  excluirDeGit(carpeta)
+  // Las de más de una semana se borran.
+  for (const a of fs.readdirSync(dir)) {
+    try {
+      const ruta = path.join(dir, a)
+      if (ahora.getTime() - fs.statSync(ruta).mtimeMs > DIAS_IMAGEN * 86400000) fs.unlinkSync(ruta)
+    } catch {}
+  }
+  const p2 = (n) => String(n).padStart(2, '0')
+  const nombre = `pegada-${ahora.getFullYear()}${p2(ahora.getMonth() + 1)}${p2(ahora.getDate())}-${p2(ahora.getHours())}${p2(ahora.getMinutes())}${p2(ahora.getSeconds())}-${require('crypto').randomBytes(3).toString('hex')}.${ext}`
+  const ruta = path.join(dir, nombre)
+  fs.writeFileSync(ruta, buf, { mode: 0o600 })
+  return ruta
 }
 
 const corto = (t) => (t.length > MAX_MENSAJE ? `${t.slice(0, MAX_MENSAJE)}…` : t)
@@ -345,13 +462,16 @@ function iniciarMemoria(carpeta) {
   } catch (e) {
     anotar(`no pude agregar el permiso de las notas en ${ajustes}: ${e.message}`)
   }
+  excluirDeGit(carpeta)
+}
+// Que git no vea lo de LabCel (.labcel/ y CLAUDE.local.md) en ese repo.
+function excluirDeGit(carpeta) {
   const excluir = path.join(carpeta, '.git', 'info', 'exclude')
-  if (fs.existsSync(path.join(carpeta, '.git'))) {
-    fs.mkdirSync(path.dirname(excluir), { recursive: true })
-    const ya = fs.existsSync(excluir) ? fs.readFileSync(excluir, 'utf8') : ''
-    const faltan = ['.labcel/', 'CLAUDE.local.md'].filter((l) => !ya.split(/\r?\n/).includes(l))
-    if (faltan.length) fs.appendFileSync(excluir, (ya && !ya.endsWith('\n') ? '\n' : '') + faltan.join('\n') + '\n')
-  }
+  if (!fs.existsSync(path.join(carpeta, '.git'))) return
+  fs.mkdirSync(path.dirname(excluir), { recursive: true })
+  const ya = fs.existsSync(excluir) ? fs.readFileSync(excluir, 'utf8') : ''
+  const faltan = ['.labcel/', 'CLAUDE.local.md'].filter((l) => !ya.split(/\r?\n/).includes(l))
+  if (faltan.length) fs.appendFileSync(excluir, (ya && !ya.endsWith('\n') ? '\n' : '') + faltan.join('\n') + '\n')
 }
 // Tamaño aproximado de la conversación (tokens): lo que entró a la última respuesta de Claude, más lo que escribió.
 // ---------- código de cada carpeta (1.25): repo, rama, últimos commits y cambios sin guardar ----------
@@ -676,10 +796,10 @@ function leerSkills(base) {
   return lista.length ? { lista, marca: marcas.join('|') } : null
 }
 
-const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}'].join('\t')
+const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {} }) {
+function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
   // Solicitudes a la terminal (1.26): las abiertas que manda el servidor, lo que hay que reportarle y las ya escritas.
   let solicitudes = []
@@ -758,10 +878,27 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       .split('\n')
       .filter(Boolean)
       .map((l) => {
-        const [pane, sesion, ventana, carpeta, programa, ancho, alto] = l.split('\t')
-        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto) }
+        const [pane, sesion, ventana, carpeta, programa, ancho, alto, pid] = l.split('\t')
+        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto), pid: Number(pid) || 0 }
       })
       .filter((v) => /^\d+$/.test(v.pane) && (!solo.length || solo.some((s) => v.sesion.toLowerCase().includes(s.toLowerCase()))))
+  }
+
+  // La conversación de cada ventana: la de SU proceso de Claude si se sabe; si no, la más reciente de la carpeta que no
+  // sea de otra sesión abierta (antes: siempre la más reciente, y dos Claude en la misma carpeta se confundían).
+  let enlaces = { cuando: 0, porPane: new Map(), vivos: new Set(), activo: false }
+  function archivoDe(v) {
+    if (!v) return null
+    if (Date.now() - enlaces.cuando > 3000) {
+      try {
+        enlaces = { cuando: Date.now(), ...enlazarSesiones({ casa, ventanas, sesiones: sesionesClaude(casa, vivo), padres: procesos() }) }
+      } catch (e) {
+        enlaces = { cuando: Date.now(), porPane: new Map(), vivos: new Set(), activo: false }
+        anotar(`no pude ver qué conversación es de cada ventana: ${e.message}`)
+      }
+    }
+    if (enlaces.porPane.has(v.pane)) return enlaces.porPane.get(v.pane) || null
+    return archivoDeSesion(casa, v.carpeta, enlaces.activo ? enlaces.vivos : null)
   }
 
   const capturar = async (pane) => (await tmux(['capture-pane', '-p', '-e', '-S', `-${LINEAS_HISTORIA}`, '-t', `%${pane}`])).replace(/\s+$/, '')
@@ -769,7 +906,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   // Lo nuevo de la conversación de esa ventana (o todo, si es la primera vez / cambió de sesión). null = nada nuevo.
   function leerChat(pane, deNuevo) {
     const v = ventanas.find((x) => x.pane === pane)
-    const ruta = v && archivoDeSesion(casa, v.carpeta)
+    const ruta = v && archivoDe(v)
     let c = chats.get(pane)
     if (!ruta) {
       chats.delete(pane)
@@ -817,7 +954,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   // La ventana (de esa sesión de tmux) cuya conversación de Claude Code existe.
   function ventanaConSesion(sesion) {
     for (const v of ventanas.filter((x) => x.sesion === sesion)) {
-      const archivo = archivoDeSesion(casa, v.carpeta)
+      const archivo = archivoDe(v)
       if (archivo) return { v, archivo }
     }
     throw new Error(`La ventana «${sesion}» no tiene una conversación de Claude Code`)
@@ -937,8 +1074,17 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
   }
 
+  function imagenPegada(o) {
+    const v = ventanas.find((x) => x.pane === String(o.pane))
+    if (!v || !v.carpeta) throw new Error('Esa ventana ya no existe')
+    const ruta = guardarImagen(v.carpeta, o.media, o.datos)
+    anotar(`imagen pegada en %${v.pane}: ${ruta}`)
+    return { ok: true, ruta }
+  }
+
   function atender(o) {
-    const hacer = o.tipo === 'contexto' ? async () => contexto(o) : o.tipo === 'codex' ? () => preguntaCodex(o) : () => consulta(o)
+    const hacer =
+      o.tipo === 'contexto' ? async () => contexto(o) : o.tipo === 'codex' ? () => preguntaCodex(o) : o.tipo === 'imagen' ? async () => imagenPegada(o) : () => consulta(o)
     Promise.resolve()
       .then(hacer)
       .catch((e) => ({ ok: false, error: e.message }))
@@ -971,7 +1117,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const v of ventanas) {
       const i = info.get(v.pane)
       if (i && i.carpeta === v.carpeta && ahora - i.cuando < CADA_INFO) continue
-      const archivo = archivoDeSesion(casa, v.carpeta)
+      const archivo = archivoDe(v)
       let actividad = 0
       try {
         if (archivo) actividad = Math.round(fs.statSync(archivo).mtimeMs)
@@ -1085,7 +1231,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       const vueltas = libre ? (libresSolicitud.get(pane) || 0) + 1 : 0
       libresSolicitud.set(pane, vueltas)
       if (vueltas < 2) continue
-      const archivo = archivoDeSesion(casa, v.carpeta)
+      const archivo = archivoDe(v)
       const marca = (id) => `solicitud #${id}]`
       const enviada = lista.find((s) => s.estado === 'enviada' || tecleadas.has(s.id))
       if (enviada) {
@@ -1237,6 +1383,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       v.contexto = i?.tokens || 0
       v.actividad = i?.actividad || 0 // última vez que se movió su conversación (ms)
       v.persona = i?.persona || null // último mensaje de una persona: { cuando, texto }
+      v.conversacion = i?.archivo ? path.basename(i.archivo, '.jsonl') : ''
       v.memoria = !!i?.memoria
       v.relevo = relevos.get(v.pane)?.fase || ''
     }
@@ -1296,7 +1443,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const p of chats.keys()) if (!conChat.includes(p)) chats.delete(p)
     aviso = ''
     for (const o of resp.ordenes || []) {
-      if (o.tipo === 'contexto' || o.tipo === 'consulta' || o.tipo === 'codex') {
+      if (o.tipo === 'contexto' || o.tipo === 'consulta' || o.tipo === 'codex' || o.tipo === 'imagen') {
         atender(o)
         continue
       }
@@ -1376,7 +1523,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
 }
 
 module.exports = {
-  ultimaPersona, crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
+  ultimaPersona, sesionesClaude, enlazarSesiones, guardarImagen, crearAgente, respuestaTras, leerSkills, tmuxReal, mensajesDeLinea, archivoDeSesion, textoDeLinea, ventanaLibre, tokensDe, iniciarMemoria, leerPagina, crearContador, repoDe, limpiarRemoto, leerTablero, cambiarTablero, aplicarCambio, normalizarTablero, PROMPT_GUARDAR, PROMPT_RETOMAR, PROMPT_PAGINA }
 
 if (require.main === module) {
   const args = process.argv.slice(2)

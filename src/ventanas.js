@@ -281,6 +281,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
           actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
           // Último mensaje de una persona (1.32, para saber quién mueve cada ventana). Texto con secretos tapados.
+          conversacion: /^[\w-]{1,80}$/.test(String(v.conversacion || '')) ? String(v.conversacion) : '', // id de la conversación de Claude
           persona: v.persona && typeof v.persona === 'object' && Number(v.persona.cuando) > 0
             ? { cuando: Math.round(Number(v.persona.cuando)), texto: taparSecretos(String(v.persona.texto || '').replace(/\s+/g, ' ').trim().slice(0, 300)) }
             : null,
@@ -726,6 +727,17 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       }
       registrar(db, usuario.id, 'ventana_escribir', `${e.nombre} › ${v.sesion}:${v.ventana} › ${orden.tipo === 'tecla' ? `[${orden.valor}]` : taparSecretos(orden.valor)}`)
       return { ok: true }
+    },
+
+    // Imagen pegada en el chat de una ventana (1.32.1): el agente la guarda en la carpeta de la ventana y regresa la ruta,
+    // que la persona manda en su mensaje para que Claude la lea.
+    async imagen(usuario, agenteId, pane, { media, datos } = {}) {
+      const { e, v } = buscar(agenteId, pane)
+      if (!/^image\/(png|jpeg|webp|gif)$/.test(String(media || ''))) throw Object.assign(new Error('Solo imágenes PNG, JPG, WEBP o GIF'), { codigo: 400 })
+      if (typeof datos !== 'string' || !datos || datos.length > 14_000_000) throw Object.assign(new Error('La imagen está vacía o pesa más de 10 MB'), { codigo: 400 })
+      const r = await this.pedir(e.nombre, v.sesion, { tipo: 'imagen', pane: v.pane, media, datos }, 30000)
+      registrar(db, usuario.id, 'ventana_imagen', `${e.nombre} › ${v.sesion}:${v.ventana} › ${r.ruta}`)
+      return { ok: true, ruta: String(r.ruta || '') }
     },
 
     // Lado app: abrir una ventana nueva con Claude Code en una carpeta de esa cuenta.

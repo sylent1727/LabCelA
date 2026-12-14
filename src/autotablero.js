@@ -172,7 +172,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
         n++
       }
       const antes = fila(...clave)?.cambios || 0
-      guardar(...clave, { visto: v.actividad || 0, revisado: new Date(ahora()).toISOString(), error: '', cambios: antes + n })
+      guardar(...clave, { visto: v.actividad || 0, conversacion: v.conversacion || '', revisado: new Date(ahora()).toISOString(), error: '', cambios: antes + n })
       return n
     } catch (err) {
       guardar(...clave, { error: String(err.message || err).slice(0, 300), revisado: new Date(ahora()).toISOString() })
@@ -184,13 +184,16 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
   function porRevisar() {
     const r = []
     const vistas = new Set()
-    for (const { e, v } of ventanas.vivas()) {
+    const orden = [...ventanas.vivas()].sort((x, y) => (y.v.actividad || 0) - (x.v.actividad || 0))
+    for (const { e, v } of orden) {
       const k = `${e.nombre}\0${v.carpeta}`
       if (!v.carpeta || !v.actividad || vistas.has(k)) continue
       vistas.add(k)
       const f = fila(e.nombre, v.carpeta)
       if (ahora() - v.actividad > VIEJA) continue
-      if (f && v.actividad <= f.visto) continue
+      // Conversación distinta a la que se leyó (otra sesión de Claude en esa carpeta): toca releer aunque sea más vieja.
+      const otra = f && v.conversacion && f.conversacion !== v.conversacion
+      if (f && v.actividad <= f.visto && !otra) continue
       if (f && ahora() - f.ultimo < (obrero.nombre === 'codex' ? Math.max(espera, ESPERA_AUTO_PLAN) : espera)) continue
       r.push({ e, v })
     }
