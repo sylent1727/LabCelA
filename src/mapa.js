@@ -100,6 +100,11 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
     return mejor.v.pane === v.pane
   }
 
+  function duenoNombre(vivas, e, v, ficha) {
+    const x = vivas.find((y) => y.e === e && y.v.carpeta === v.carpeta && duenoDeFicha(vivas, e, y.v, ficha))
+    return x ? x.v.sesion : ''
+  }
+
   function tarjetas(usuario) {
     const admin = ['admin', 'dev'].includes(usuario.rol)
     const escritores = escritoresLabcel()
@@ -119,6 +124,8 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
       const dueno = duenoDeFicha(vivas, e, v, ficha)
       const contestada = persona && ficha?.actualizado && persona.cuando > Date.parse(`${String(ficha.actualizado).replace(' ', 'T')}Z`) + MARGEN_FICHA_MS
       const esperando = ficha && dueno && !contestada ? leerJsonSeguro(ficha.esperando, []) : []
+      // Otra ventana de la misma carpeta tiene la ficha y los pendientes: aquí no se repiten.
+      const compartida = ficha && !dueno ? duenoNombre(vivas, e, v, ficha) : ''
       const reciente = v.actividad && ahora() - v.actividad < TRABAJANDO_MS
       // Quién la movió: el último mensaje de una persona (de LabCel o de la terminal) y quién escribió desde LabCel.
       const personas = [...(escritores.get(`${e.nombre}\0${v.sesion}`) || [])]
@@ -133,6 +140,8 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
         programa: v.programa,
         actividad: v.actividad || null,
         estado: reciente ? 'trabajando' : esperando.length ? 'esperando' : 'parada',
+        reciente: !!(v.actividad && ahora() - v.actividad < RECIENTE_MS), // se movió en la última hora: va hasta arriba
+        compartida,
         proyecto: ficha?.proyecto || '',
         area: ficha?.area || '',
         resumen: ficha?.resumen || '',

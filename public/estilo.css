@@ -373,3 +373,11 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .vt-tarjeta-pend li.en_curso span::before { content: 'En curso · '; color: var(--acento); }
 .vt-tarjeta-acciones { margin-top: .5rem; }
 .vt-lista-nota { font-size: .8rem; margin-top: .6rem; }
+
+/* 1.32.4: trabajando ahora, decisiones con respuesta libre y el tema resaltado en el chat */
+.vt-ahora > h3 { color: var(--acento); }
+.vt-tarjeta.trabajando { border-color: var(--acento, #c0582b); box-shadow: 0 0 0 1px var(--acento, #c0582b) inset; }
+.vt-decision-ir { margin-left: .5rem; font-size: .9em; }
+.vt-decision-libre { margin-top: .3rem; gap: .4rem; }
+.vt-decision-libre input { flex: 1; }
+.msj.vt-resaltado { outline: 2px solid var(--acento, #c0582b); outline-offset: 3px; }

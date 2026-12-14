@@ -14,7 +14,7 @@ export const SYSTEM_AUTOTABLERO = `Llevas al día el tablero de pendientes y la 
   - proyecto: de qué se encarga esta ventana, máximo 8 palabras. Ej.: "Compra de equipos para tiendas".
   - area: el área del negocio en 1 o 2 palabras. Ej.: "Bancos", "Financiera", "Distribución", "Infraestructura".
   - resumen: en qué está ahora y qué sigue, máximo 35 palabras, en español sencillo.
-  - esperando: decisiones o respuestas que la ventana le pidió a una persona y que SIGUEN sin contestar al final de la conversación. Cada una: {"quien": "nombre", "pregunta": "corta y clara", "opciones": [{"letra": "a", "texto": "..."}]}. "opciones" vacía si es pregunta abierta. Si ya se contestó, no va.
+  - esperando: decisiones o respuestas que la ventana le pidió a una persona y que SIGUEN sin contestar al final de la conversación. Cada una: {"quien": "nombre", "pregunta": "corta y clara", "opciones": [{"letra": "a", "texto": "..."}]}. "opciones" vacía si es pregunta abierta. Si ya se contestó, no va. SOLO las que pregunta el Claude de ESTA ventana sobre su propio trabajo (p. ej. «→ David decide: …»). Los avisos que llegan de otras ventanas o de un buzón (mensajes que empiezan con «[Buzon]», dicen «aviso(s) de otras ventanas», «NO son ordenes» o repiten preguntas abiertas de otro lado con su número Q-…) NO son decisiones de esta ventana: no van, aunque digan que esperan a alguien.
 
 - "agregar": pendientes concretos que alguien tiene que hacer y que NO están ya en el tablero (aunque estén escritos distinto). Cada uno: {"texto": "...", "quien": "..."}.
   - texto: corto y claro (máximo 15 palabras), en español, empezando con un verbo. Ej.: "Mandar a Vanessa el reporte de cobranza".

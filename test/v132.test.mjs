@@ -120,7 +120,7 @@ test('mapa: quién movió cada ventana, quién trabaja en qué, y «Ir» desde M
 
 test('pantalla: Ventanas es el mapa (abrir lleva al Chat), con quién trabaja en qué, filtros e «Ir»', () => {
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
-  assert.match(app, /function irAVentanaEnChat\(\{ agenteId, pane, titulo \}, texto = ''\)/)
+  assert.match(app, /function irAVentanaEnChat\(\{ agenteId, pane, titulo \}, texto = '', resaltar = ''\)/)
   assert.match(app, /function abrirDesdeMapa\(t, texto = ''\) \{\n  irAVentanaEnChat\(/)
   assert.match(app, /Quién trabaja en qué/)
   assert.match(app, /Para no pisarse/)

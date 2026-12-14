@@ -141,6 +141,11 @@ test('servidor: cada ventana su conversación, decisiones sin repetir ni ya cont
     m = (await api('GET', '/api/ventanas/mapa')).datos
     assert.deepEqual(m.decisiones.map((d) => d.sesion), ['consola'])
     assert.equal(t('otra').esperando.length, 0)
+    // 1.32.4: la otra ventana de la carpeta no repite resumen ni pendientes; «Trabajando ahora» = se movió en la última hora.
+    assert.equal(t('otra').compartida, 'consola')
+    assert.equal(t('consola').compartida, '')
+    assert.equal(t('consola').reciente, true)
+    assert.equal(t('otra').reciente, false)
 
     // Foto pegada en el chat de «consola».
     const r = await api('POST', `/api/ventanas/${id}/7/imagen`, { media: 'image/png', datos: PNG.toString('base64') })
