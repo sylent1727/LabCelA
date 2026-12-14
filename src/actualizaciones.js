@@ -8,6 +8,9 @@ const RX_ARCHIVO = /^[\w.-]+$/
 
 export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
   let cache = null // { repo, cuando, release }
+  // Instaladores bajándose ahorita (1.32.8): el servidor no se reinicia para actualizarse mientras haya alguno, o la
+  // descarga queda cortada y la app dice «sha512 checksum mismatch».
+  let descargando = 0
 
   const cabeceras = (extra = {}) => {
     const token = ajustes.llave('github')
@@ -67,6 +70,7 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
   return {
     ultimo,
     olvidar: () => (cache = null),
+    descargas: () => descargando,
     // Manda al cliente un archivo del último Release (latest.yml, el .exe, el .dmg…).
     async enviar(nombre, res) {
       if (!RX_ARCHIVO.test(nombre)) throw Object.assign(new Error('Nombre inválido'), { codigo: 400 })
@@ -85,13 +89,33 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
         ...(/\.(exe|dmg|zip)$/.test(nombre) ? { 'content-disposition': `attachment; filename="${nombre}"` } : {}),
         'cache-control': 'no-store',
       })
+      const instalador = /\.(exe|dmg|zip)$/.test(nombre)
+      if (instalador) descargando++
       const lector = r.body.getReader()
-      for (;;) {
-        const { done, value } = await lector.read()
-        if (done) break
-        if (!res.write(value)) await new Promise((ok) => res.once('drain', ok))
+      // Si la app se desconecta, se deja de bajar de GitHub (y no se queda esperando un «drain» que nunca llega).
+      let cerrada = false
+      const alCerrar = () => {
+        cerrada = true
+        lector.cancel().catch(() => {})
+        res.emit('drain')
       }
-      res.end()
+      res.once?.('close', alCerrar)
+      try {
+        for (;;) {
+          const { done, value } = await lector.read()
+          if (done || cerrada) break
+          if (!res.write(value)) await new Promise((ok) => res.once('drain', ok))
+        }
+        if (!cerrada) res.end()
+      } catch (e) {
+        // A media descarga ya no se puede mandar un error: se corta la conexión para que la app lo sepa (no un
+        // archivo incompleto que parezca bueno).
+        if (res.destroy) res.destroy(e)
+        else throw e
+      } finally {
+        res.off?.('close', alCerrar)
+        if (instalador) descargando--
+      }
     },
   }
 }

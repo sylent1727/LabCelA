@@ -869,7 +869,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // ¿Alguien la está usando? Solo desde la misma computadora: lo pregunta el actualizador automático (VPS o app).
   ruta('GET', '/api/servidor/ocupado', async (req, res) => {
     if (!esLocal(req)) throw error(403, 'Solo desde el mismo servidor')
-    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size, preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size })
+    // 1.32.8: también las descargas de la actualización de la app (si el servidor se reinicia a media descarga, falla).
+    const descargas = actualizaciones?.descargas?.() || 0
+    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size + descargas, preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size, descargas })
   }, { publica: true })
 
   // ---------- primera instalación (sin terminal) ----------

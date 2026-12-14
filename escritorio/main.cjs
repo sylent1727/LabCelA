@@ -159,6 +159,7 @@ const masNueva = (a, b) => {
 }
 let actualizador = null
 let avisada = null
+let reintentoDirecto = false // 1.32.8: si bajar por el servidor falla, se vuelve a intentar una vez directo de GitHub
 let busquedaManual = false // «Buscar actualizaciones…» del menú: se ofrece aunque esa versión ya no se haya podido instalar
 let descargandoMac = false
 // Baja el .dmg a Descargas y lo compara con el sha512 publicado en latest-mac.yml (si lo hay).
@@ -307,8 +308,19 @@ async function buscarActualizacion(manual = false) {
             actualizador.quitAndInstall(true, true)
           }
         })
-        actualizador.on('error', (e) => manual && dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message }))
+        actualizador.on('error', (e) => {
+          // La descarga por el servidor del equipo se cortó o llegó mal (p. ej. «sha512 checksum mismatch» porque el
+          // servidor se reinició a media descarga): una vez más, directo de GitHub, sin molestar a la persona.
+          if (!reintentoDirecto) {
+            reintentoDirecto = true
+            actualizador.setFeedURL({ provider: 'generic', url: `https://github.com/${REPO_PUBLICO}/releases/latest/download` })
+            actualizador.checkForUpdates().catch(() => {})
+            return
+          }
+          if (busquedaManual) dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message })
+        })
       }
+      reintentoDirecto = false
       actualizador.setFeedURL({ provider: 'generic', url: base })
       busquedaManual = manual
       if (manual) avisada = null
