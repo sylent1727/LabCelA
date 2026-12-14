@@ -114,7 +114,7 @@ async function refrescarYo() {
   $('#a-terminal').hidden = !conTareas().length
   if (conTareas().length) vigilarSolicitudes()
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
-  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})` : ''
+  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? `Con el plan de Codex (${yo.cabeza.respaldo})` : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
   $('#pc-estado').textContent = !yo.usuario.puede_pc

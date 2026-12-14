@@ -343,7 +343,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           salida = `ERROR: ${e.message}`
           error = true
         }
-        mensajes.push({ rol: 'tool', id: c.id, texto: salida, error })
+        mensajes.push({ rol: 'tool', id: c.id, nombre: c.nombre, texto: salida, error })
       }
     }
     // Se acabaron los pasos: pide la entrega con lo que haya.

@@ -60,7 +60,10 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
 export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null }) {
   let cache = null
 
-  ajustes.alCambiar(() => (cache = null))
+  ajustes.alCambiar(() => {
+    cache = null
+    codexPlan = null
+  })
 
   function construir(p, papel) {
     const g = ajustes.general()
@@ -91,6 +94,25 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     return cache
   }
 
+  // Sin llave para el obrero elegido, pero con un servidor de ventanas que tiene Codex encendido: todo (chat, pendientes
+  // automáticos, mapa, asistentes) va con el plan de Codex de ese servidor, sin configurar nada (1.28).
+  const LLAVE_DE = { openrouter: 'openrouter', deepseek: 'deepseek', claude: 'anthropic' }
+  let codexPlan = null // { agente, p }
+  function agenteCodex() {
+    const vivos = ventanas?.agentesConCodex?.() || []
+    if (!vivos.length) return null
+    const elegido = ajustes.general().codex?.agente
+    return vivos.includes(elegido) ? elegido : vivos[0]
+  }
+  function obreroActual() {
+    const { g } = armar()
+    if (g.modo_prueba || fabrica || g.obrero.proveedor === 'codex' || ajustes.llave(LLAVE_DE[g.obrero.proveedor])) return armar().obrero
+    const agente = agenteCodex()
+    if (!agente) return armar().obrero // sin Codex a la mano: el error de siempre («Falta la llave…»)
+    if (codexPlan?.agente !== agente) codexPlan = { agente, p: proveedorCodexVentanas({ ventanas, agente }) }
+    return codexPlan.p
+  }
+
   const gastoClaudeMes = () =>
     db.prepare(`SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE modelo LIKE '%claude%' AND strftime('%Y-%m', creado) = strftime('%Y-%m', 'now')`).get().t
 
@@ -107,31 +129,31 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
 
   const obrero = {
     get nombre() {
-      return armar().obrero.nombre
+      return obreroActual().nombre
     },
     get modelo() {
-      return armar().obrero.modelo
+      return obreroActual().modelo
     },
-    chat: (p) => armar().obrero.chat(p),
+    chat: (p) => obreroActual().chat(p),
   }
 
   const cabeza = {
     get nombre() {
-      return motivoRespaldo() ? armar().obrero.nombre : armar().cabeza.nombre
+      return motivoRespaldo() ? obrero.nombre : armar().cabeza.nombre
     },
     get modelo() {
-      return motivoRespaldo() ? armar().obrero.modelo : armar().cabeza.modelo
+      return motivoRespaldo() ? obrero.modelo : armar().cabeza.modelo
     },
     async chat(p) {
       const motivo = motivoRespaldo()
-      if (motivo) return { ...(await armar().obrero.chat(p)), respaldo: motivo }
+      if (motivo) return { ...(await obrero.chat(p)), respaldo: motivo }
       try {
         return await armar().cabeza.chat(p)
       } catch (e) {
         // Claude falló: contesta DeepSeek para no dejar a la persona sin respuesta.
         // Si ya iba escribiendo en vivo, se borra lo que alcanzó a salir (alTexto(null) = empezar de nuevo).
         p.alTexto?.(null)
-        const r = await armar().obrero.chat(p)
+        const r = await obrero.chat(p)
         return { ...r, respaldo: `Claude no respondió (${e.message.slice(0, 120)})` }
       }
     },

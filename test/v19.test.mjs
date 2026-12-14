@@ -6,7 +6,7 @@ import path from 'node:path'
 import { proveedorCodex } from '../src/llm.js'
 import { listarTickets, leerTicket } from '../src/tickets.js'
 
-test('proveedor Codex usa el CLI aislado y conserva solo herramientas permitidas', async () => {
+test('proveedor Codex usa el CLI aislado y recibe las herramientas que ya filtró el orquestador (1.28)', async () => {
   let llamada
   const proveedor = proveedorCodex({
     comando: '/usr/bin/codex-falso',
@@ -28,7 +28,7 @@ test('proveedor Codex usa el CLI aislado y conserva solo herramientas permitidas
   assert.equal(llamada.comando, '/usr/bin/codex-falso')
   assert.deepEqual(llamada.args.slice(0, 5), ['exec', '--sandbox', 'read-only', '--ask-for-approval', 'never'])
   assert.match(llamada.args.at(-1), /pc_leer/)
-  assert.doesNotMatch(llamada.args.at(-1), /whatsapp_enviar/)
+  assert.match(llamada.args.at(-1), /whatsapp_enviar/) // la aprobación la pide el orquestador al ejecutar
   assert.equal(resultado.texto, 'Leído')
   assert.deepEqual(resultado.llamadas[0].args, { ruta: '/tmp/nota.txt' })
   assert.equal(fs.existsSync(llamada.opciones.cwd), false, 'limpia la carpeta temporal al acabar')

@@ -79,6 +79,7 @@ export function limpiarFicha(f) {
 }
 
 export const ESPERA_AUTO = 10 * 60000 // mínimo entre dos revisiones de la misma carpeta
+export const ESPERA_AUTO_PLAN = 30 * 60000 // con el plan de Codex (tiene límite de uso): más espaciado
 const VIEJA = 7 * 86400000 // conversaciones sin movimiento en 7 días no se revisan
 const MAX_NUEVOS = 6
 const ORDEN = { pendiente: 0, en_curso: 1, hecho: 2 }
@@ -187,7 +188,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
       const f = fila(e.nombre, v.carpeta)
       if (ahora() - v.actividad > VIEJA) continue
       if (f && v.actividad <= f.visto) continue
-      if (f && ahora() - f.ultimo < espera) continue
+      if (f && ahora() - f.ultimo < (obrero.nombre === 'codex' ? Math.max(espera, ESPERA_AUTO_PLAN) : espera)) continue
       r.push({ e, v })
     }
     return r

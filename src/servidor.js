@@ -208,7 +208,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // Se cuenta en la bitácora («pregunta_codex»); el día empieza a medianoche de la hora del servidor.
   function topeCodex(u) {
     const g = ajustes.general()
-    if (g.modo_prueba || g.obrero?.proveedor !== 'codex' || g.codex?.via !== 'ventanas') return
+    // Cuenta cuando el obrero de este momento es el plan de Codex de un servidor de ventanas (elegido o porque no hay llave).
+    if (g.modo_prueba || proveedores.obrero.modelo !== 'codex-plan') return
     const tope = Number(g.codex.tope_dia) || 0
     if (tope > 0 && u.rol !== 'dev') {
       const n = db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'pregunta_codex' AND creado >= datetime('now', 'localtime', 'start of day', 'utc')").get(u.id).n
