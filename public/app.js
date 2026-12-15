@@ -1235,6 +1235,8 @@ $('#vt-form').addEventListener('submit', (ev) => {
   vtMandar({ texto })
   vtMandar({ tecla: 'Enter' })
   $('#vt-texto').value = ''
+  // Contestó un pendiente con «Ir»: el servidor ya lo marcó hecho; se refresca «Mis pendientes».
+  if (/^\s*Sobre el pendiente «/.test(texto)) vt.cola.then(() => actualizarMisPendientes()).catch(() => {})
   if (vt.modo === 'chat') {
     vt.pendientes.push({ texto, cuando: Date.now() })
     vtPintarChat()

@@ -81,6 +81,11 @@ const limpiarPendiente = (p) => ({
   actualizado: String(p.actualizado || '').slice(0, 40),
   por: String(p.por || '').slice(0, 60),
 })
+// «Sobre el pendiente «texto»: respuesta» (lo que deja escrito «Ir»): el texto del pendiente si trae respuesta; si no, ''.
+export function pendienteContestado(mensaje) {
+  const m = String(mensaje || '').match(/^\s*Sobre el pendiente «([\s\S]+?)»:\s*(\S[\s\S]*)$/)
+  return m && m[2].trim().length > 1 ? m[1].trim() : ''
+}
 // Lo mismo que hace el agente en el archivo (agente-ventanas: aplicarCambio), para que LabCel lo muestre al momento.
 export function aplicarCambioTablero(lista, c, ahora = new Date().toISOString()) {
   const nueva = lista.map((p) => ({ ...p }))
@@ -740,6 +745,16 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         e.enviados.set(v.pane, lista.slice(0, 40))
       }
       registrar(db, usuario.id, 'ventana_escribir', `${e.nombre} › ${v.sesion}:${v.ventana} › ${orden.tipo === 'tecla' ? `[${orden.valor}]` : taparSecretos(orden.valor)}`)
+      // Contestó un pendiente suyo con «Ir» (1.32.10): se marca hecho al momento (antes esperaba al lector automático,
+      // que tarda 10-20 min y a veces no lo marcaba). Solo los de esa persona; si falla, el mensaje igual se mandó.
+      const hecho = orden.tipo === 'texto' ? pendienteContestado(orden.valor) : ''
+      if (hecho) {
+        try {
+          const fila = db.prepare("SELECT lista FROM tableros WHERE agente = ? AND carpeta = ? AND error = ''").get(e.nombre, v.carpeta)
+          const p = fila && JSON.parse(fila.lista).find((x) => x.estado !== 'hecho' && x.texto.trim() === hecho && esDeUsuario(x.quien, usuario))
+          if (p) this._cambiarTablero(usuario, e, v, { accion: 'estado', id: p.id, estado: 'hecho' })
+        } catch {}
+      }
       return { ok: true }
     },
 
