@@ -16,6 +16,7 @@ const { pathToFileURL } = require('node:url')
 const { crearAgente } = require('../agente-pc/agente-pc.js')
 const { crearAviso } = require('./aviso-control.cjs')
 const instalacion = require('./instalacion.cjs')
+const { origenTrasRedireccion } = require('./origen.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -455,6 +456,13 @@ async function abrirSegunConf() {
     } else if (conf.modo === 'remoto' && conf.servidor) {
       origenPermitido = new URL(conf.servidor).origin
       await ventana.loadURL(conf.servidor)
+      // http:// que el servidor mandó a https:// (mismo dominio): ese es el bueno, y se guarda.
+      const real = origenTrasRedireccion(conf.servidor, ventana.webContents.getURL())
+      if (real !== origenPermitido) {
+        origenPermitido = real
+        conf = { ...conf, servidor: real }
+        guardarConf(conf)
+      }
       reconectarPC()
       avisarSiServidorViejo(conf.servidor)
     } else mostrarInicio()
@@ -481,7 +489,13 @@ const desdeInicio = (e) => {
 }
 const manejar = (canal, guardia, fn) =>
   ipcMain.handle(canal, async (e, ...args) => {
-    if (!guardia(e)) throw new Error('No permitido')
+    if (!guardia(e)) {
+      let de = ''
+      try {
+        de = new URL(e.senderFrame.url).origin
+      } catch {}
+      throw new Error(`No permitido: la página viene de ${de || 'otro lado'} y la app está configurada para ${origenPermitido || 'ningún servidor'}`)
+    }
     return fn(...args)
   })
 
