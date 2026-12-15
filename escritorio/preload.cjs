@@ -19,6 +19,7 @@ if (location.protocol === 'file:') {
     desconectarPC: () => ipcRenderer.invoke('labcel:desconectarPC'),
     estadoPC: () => ipcRenderer.invoke('labcel:estadoPC'),
     alCambiarPC: (fn) => ipcRenderer.on('labcel:estadoPC', (_e, texto) => fn(String(texto))),
+    alProgresoActualizacion: (fn) => ipcRenderer.on('labcel:progresoActualizacion', (_e, p) => fn(p && typeof p === 'object' ? p : {})),
     cambiarServidor: () => ipcRenderer.invoke('labcel:cambiarServidor'),
   })
 }

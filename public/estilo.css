@@ -38,6 +38,15 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .lista-conv li .x { visibility: hidden; color: var(--tenue); }
 .lista-conv li:hover .x { visibility: visible; }
 .pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
+/* Descarga de la actualización (1.32.12) */
+.actualizacion { display: grid; gap: .35rem; padding: .55rem .65rem; margin-bottom: .4rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--panel); font-size: .82rem; }
+.act-texto { line-height: 1.3; }
+.act-texto strong { display: block; }
+.act-barra { height: 6px; border-radius: 999px; background: var(--borde); overflow: hidden; }
+.act-barra span { display: block; height: 100%; width: 0; background: var(--acento); border-radius: 999px; transition: width .4s ease; }
+.actualizacion.listo .act-barra span { background: #3c9a5f; }
+.actualizacion.error { border-color: #c0504d; }
+.actualizacion.error .act-barra { display: none; }
 
 .principal { display: flex; flex-direction: column; min-height: 0; }
 .pestanas, .sub-pestanas { display: flex; flex-wrap: wrap; gap: .3rem; padding: .6rem 1rem; border-bottom: 1px solid var(--borde); }

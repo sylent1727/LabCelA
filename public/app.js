@@ -3262,6 +3262,25 @@ arrancar()
 
 // En la app de escritorio, muestra en «Mi PC» lo que está haciendo el agente de esta computadora.
 if (escritorio?.alCambiarPC) escritorio.alCambiarPC((t) => ($('#pc-estado').textContent = t))
+// Descarga de la actualización (1.32.12): cuánto va y cuánto falta, abajo a la izquierda (en todas las pestañas).
+if (escritorio?.alProgresoActualizacion) {
+  let reloj = null
+  escritorio.alProgresoActualizacion((p) => {
+    const caja = $('#actualizacion')
+    clearTimeout(reloj)
+    caja.hidden = false
+    caja.classList.toggle('listo', !!p.listo)
+    caja.classList.toggle('error', !!p.error)
+    const titulo = document.createElement('strong')
+    titulo.textContent = p.error ? 'No se pudo bajar la actualización' : p.listo ? `La versión ${p.version || 'nueva'} ya se bajó` : `Bajando la versión ${p.version || 'nueva'}`
+    const detalle = document.createElement('span')
+    detalle.className = 'tenue'
+    detalle.textContent = p.error || (p.listo ? 'Te pregunto si la instalo.' : `${p.reintento ? 'Otra vez, directo de GitHub · ' : ''}${p.texto || ''}. Puedes seguir trabajando.`)
+    $('.act-texto', caja).replaceChildren(titulo, detalle)
+    $('.act-barra span', caja).style.width = `${p.listo ? 100 : Math.max(1, Math.min(100, Number(p.porcentaje) || 0))}%`
+    if (p.listo || p.error) reloj = setTimeout(() => (caja.hidden = true), p.error ? 30000 : 15000)
+  })
+}
 
 // ---------- conversaciones del equipo (solo lectura) ----------
 async function adminConversaciones(c, usuarioId) {

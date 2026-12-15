@@ -17,6 +17,7 @@ const { crearAgente } = require('../agente-pc/agente-pc.js')
 const { crearAviso } = require('./aviso-control.cjs')
 const instalacion = require('./instalacion.cjs')
 const { origenTrasRedireccion } = require('./origen.cjs')
+const { textoProgreso } = require('./progreso.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -163,8 +164,21 @@ let avisada = null
 let reintentoDirecto = false // 1.32.8: si bajar por el servidor falla, se vuelve a intentar una vez directo de GitHub
 let busquedaManual = false // «Buscar actualizaciones…» del menú: se ofrece aunque esa versión ya no se haya podido instalar
 let descargandoMac = false
+// Avance de la descarga (1.32.12): barra en la página (abajo a la izquierda) y en el ícono de la barra de tareas / Dock.
+let versionBajando = ''
+let avisoProgresoEn = 0
+function avisarProgreso(p) {
+  const fin = p.listo || p.error
+  if (!fin && Date.now() - avisoProgresoEn < 400) return
+  avisoProgresoEn = Date.now()
+  const datos = { version: versionBajando, ...p, texto: fin ? '' : textoProgreso(p) }
+  try {
+    ventana?.setProgressBar(fin ? -1 : Math.max(0.01, Math.min(1, (Number(p.porcentaje) || 0) / 100)))
+    ventana?.webContents.send('labcel:progresoActualizacion', datos)
+  } catch {}
+}
 // Baja el .dmg a Descargas y lo compara con el sha512 publicado en latest-mac.yml (si lo hay).
-async function descargarDmg(base, nombre) {
+async function descargarDmg(base, nombre, alAvance = () => {}) {
   const crypto = require('node:crypto')
   const destino = path.join(app.getPath('downloads'), nombre)
   let esperado = null
@@ -181,7 +195,16 @@ async function descargarDmg(base, nombre) {
   const temporal = `${destino}.descargando`
   const { Readable } = require('node:stream')
   const { pipeline } = require('node:stream/promises')
-  await pipeline(Readable.fromWeb(r.body), fs.createWriteStream(temporal))
+  const total = Number(r.headers.get('content-length')) || 0
+  const fuente = Readable.fromWeb(r.body)
+  const inicio = Date.now()
+  let bajado = 0
+  fuente.on('data', (c) => {
+    bajado += c.length
+    const velocidad = bajado / Math.max(0.5, (Date.now() - inicio) / 1000)
+    alAvance({ porcentaje: total ? (bajado / total) * 100 : 0, bajado, total, velocidad })
+  })
+  await pipeline(fuente, fs.createWriteStream(temporal))
   if (esperado && sha(temporal) !== esperado) {
     fs.rmSync(temporal, { force: true })
     throw new Error('El instalador descargado no coincide con el publicado (se borró). Intenta de nuevo.')
@@ -285,7 +308,11 @@ async function buscarActualizacion(manual = false) {
         actualizador = require('electron-updater').autoUpdater
         actualizador.autoDownload = true
         actualizador.autoInstallOnAppQuit = true
+        actualizador.on('download-progress', (p) =>
+          avisarProgreso({ porcentaje: p.percent, bajado: p.transferred, total: p.total, velocidad: p.bytesPerSecond }),
+        )
         actualizador.on('update-downloaded', async (i) => {
+          avisarProgreso({ listo: true, version: i.version })
           if (avisada === i.version) return
           // Ya se intentó y Windows no la dejó instalar: no se vuelve a pedir sola (ver instalacion.cjs).
           if (!busquedaManual && !local && instalacion.callarAviso(conf, i.version)) return
@@ -316,8 +343,10 @@ async function buscarActualizacion(manual = false) {
             reintentoDirecto = true
             actualizador.setFeedURL({ provider: 'generic', url: `https://github.com/${REPO_PUBLICO}/releases/latest/download` })
             actualizador.checkForUpdates().catch(() => {})
+            avisarProgreso({ porcentaje: 0, reintento: true })
             return
           }
+          avisarProgreso({ error: String(e.message || e).slice(0, 200) })
           if (busquedaManual) dialog.showMessageBox(ventana, { type: 'error', message: 'No se pudo actualizar', detail: e.message })
         })
       }
@@ -325,8 +354,10 @@ async function buscarActualizacion(manual = false) {
       actualizador.setFeedURL({ provider: 'generic', url: base })
       busquedaManual = manual
       if (manual) avisada = null
+      versionBajando = info.version
       await actualizador.checkForUpdates()
-      if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version}… te aviso cuando esté lista.` })
+      // Sin aviso que haya que cerrar: la barra de abajo a la izquierda dice cuánto falta.
+      if (manual) avisarProgreso({ porcentaje: 0 })
     } else {
       // Mac: sin firma de Apple la app no puede reemplazarse sola. Se descarga SOLA el instalador a «Descargas»
       // (verificado con el sha512 del Release) y al terminar se ofrece abrirlo: solo hay que arrastrar la app.
@@ -339,8 +370,16 @@ async function buscarActualizacion(manual = false) {
       }
       descargandoMac = true
       try {
-        if (manual) dialog.showMessageBox(ventana, { message: `Bajando la versión ${info.version} a tu carpeta Descargas… te aviso cuando esté lista.` })
-        const archivo = await descargarDmg(base, dmg)
+        versionBajando = info.version
+        avisarProgreso({ porcentaje: 0 })
+        let archivo
+        try {
+          archivo = await descargarDmg(base, dmg, (p) => avisarProgreso(p))
+        } catch (e) {
+          avisarProgreso({ error: String(e.message || e).slice(0, 200) })
+          throw e
+        }
+        avisarProgreso({ listo: true, version: info.version })
         avisada = info.version
         const d = await dialog.showMessageBox(ventana, {
           type: 'info',
