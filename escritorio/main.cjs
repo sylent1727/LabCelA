@@ -18,6 +18,7 @@ const { crearAviso } = require('./aviso-control.cjs')
 const instalacion = require('./instalacion.cjs')
 const { origenTrasRedireccion } = require('./origen.cjs')
 const { textoProgreso } = require('./progreso.cjs')
+const macActualizar = require('./mac-actualizar.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -278,7 +279,7 @@ async function revisarInstalacion() {
   if (r.resultado === 'ninguno') return
   guardarConf(conf)
   if (r.resultado !== 'fallida' || !ventana) return
-  const t = instalacion.textoFallida({ version: r.version, actual: app.getVersion(), controlInteligente: await instalacion.controlInteligenteActivo() })
+  const t = instalacion.textoFallida({ version: r.version, actual: app.getVersion(), sistema: process.platform, controlInteligente: process.platform === 'win32' && (await instalacion.controlInteligenteActivo()) })
   const d = await dialog.showMessageBox(ventana, { type: 'warning', cancelId: 0, defaultId: 0, ...t }).catch(() => ({ response: 0 }))
   if (d.response === 1) shell.openExternal(`https://github.com/${REPO_PUBLICO}/releases/latest`)
 }
@@ -381,14 +382,26 @@ async function buscarActualizacion(manual = false) {
         }
         avisarProgreso({ listo: true, version: info.version })
         avisada = info.version
+        // 1.32.13: si esta cuenta puede cambiar la app, se reemplaza sola (sin arrastrar nada); si no, a mano.
+        const appMac = macActualizar.rutaApp(app.getPath('exe'))
+        const sola = macActualizar.puedeReemplazar(appMac)
         const d = await dialog.showMessageBox(ventana, {
           type: 'info',
-          buttons: ['Abrir instalador', 'Después'],
+          buttons: sola ? ['Reiniciar y actualizar', 'Después'] : ['Abrir instalador', 'Después'],
           cancelId: 1,
-          message: `LabCel IA ${info.version} ya se descargó`,
-          detail: `Está en Descargas (${path.basename(archivo)}). Ábrelo, arrastra LabCel IA a Aplicaciones y elige «Reemplazar». Luego vuelve a abrir la app.`,
+          message: `LabCel IA ${info.version} está lista`,
+          detail: sola
+            ? 'La app se cierra, se cambia sola por la nueva y se vuelve a abrir en unos segundos. No tienes que arrastrar nada. Tu sesión se queda.'
+            : `Esta cuenta de la Mac no puede cambiar la app sola. El instalador está en Descargas (${path.basename(archivo)}): primero cierra LabCel IA (Cmd+Q), luego ábrelo, arrastra LabCel IA a Aplicaciones y elige «Reemplazar».`,
         })
-        if (d.response === 0) shell.openPath(archivo)
+        if (d.response === 0 && sola) {
+          const script = macActualizar.escribirScript(path.join(app.getPath('temp'), 'labcel-actualizar'))
+          const bitacora = path.join(app.getPath('userData'), 'actualizar-mac.log')
+          guardarConf(instalacion.anotarIntento(conf, app.getVersion(), info.version))
+          require('node:child_process').spawn('/bin/bash', [script, archivo, appMac, String(process.pid), bitacora], { detached: true, stdio: 'ignore' }).unref()
+          saliendo = true
+          app.quit()
+        } else if (d.response === 0) shell.openPath(archivo)
       } finally {
         descargandoMac = false
       }

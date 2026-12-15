@@ -40,7 +40,15 @@ function controlInteligenteActivo() {
   )
 }
 
-function textoFallida({ version, actual, controlInteligente }) {
+function textoFallida({ version, actual, controlInteligente, sistema = 'win32' }) {
+  if (sistema === 'darwin')
+    return {
+      message: `No se pudo instalar LabCel IA ${version}`,
+      detail:
+        `La app no se pudo cambiar sola (puede que esta cuenta de la Mac no tenga permiso sobre Aplicaciones). Sigues en la ${actual} y todo funciona: la pantalla, el chat y la IA vienen del servidor del equipo.\n\n` +
+        'Para instalarla a mano: cierra LabCel IA (Cmd+Q), abre el instalador que quedó en Descargas, arrastra LabCel IA a Aplicaciones y elige «Reemplazar».',
+      buttons: ['Entendido', 'Abrir la página de descarga'],
+    }
   return {
     message: `No se pudo instalar LabCel IA ${version}`,
     detail:
