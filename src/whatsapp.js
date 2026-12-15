@@ -45,6 +45,37 @@ export async function leerChatImagenes({ whatsapp, lector, usuario, puestoId, ch
 }
 
 const URL_WA = 'https://web.whatsapp.com/'
+
+// ---------- a qué chat (1.32.9) ----------
+// Un número de teléfono (10 dígitos = México, se le pone 52; con lada, tal cual). '' si no es número.
+export function numeroDeChat(chat) {
+  const t = String(chat ?? '').trim()
+  if (!/^\+?[\d\s().-]{10,20}$/.test(t)) return ''
+  const d = t.replace(/\D/g, '')
+  if (d.length === 10) return `52${d}`
+  return d.length >= 11 && d.length <= 15 ? d : ''
+}
+// Para comparar nombres de chats: sin acentos, sin mayúsculas, sin espacios de más.
+export const normalChat = (t) =>
+  String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+// Con varios chats que se llaman igual (p. ej. «Supervision CCF» persona y grupo): el del tipo pedido; sin tipo, la
+// PERSONA. candidatos = [{ i, grupo: true | false | null }] (null = no se sabe). Devuelve el índice o -1.
+export function elegirCandidato(candidatos, tipo = '') {
+  if (!candidatos.length) return -1
+  const quiere = tipo === 'grupo'
+  const exacto = candidatos.find((c) => c.grupo === quiere)
+  if (exacto) return exacto.i
+  if (tipo === 'grupo' || tipo === 'persona') return candidatos.find((c) => c.grupo === null)?.i ?? -1
+  return candidatos.find((c) => c.grupo === null)?.i ?? candidatos[0].i
+}
+// ¿El chat abierto es un grupo? (cabecera con «info del grupo» o la lista de participantes con «Tú»)
+const ES_GRUPO_ABIERTO = () => {
+  const h = document.querySelector('#main header')
+  if (!h) return null
+  if (/info(\.|rmaci[oó]n)? del grupo|group info|participantes|members/i.test(h.innerText)) return true
+  if ([...h.querySelectorAll('span[title]')].some((s) => /,/.test(s.getAttribute('title') || '') && /(^|,\s*)(t[uú]|you)(\s*,|$)/i.test(s.getAttribute('title') || ''))) return true
+  return false
+}
 // Nombres con los que la IA (o la persona) pide su propio WhatsApp en lugar del de un puesto.
 export const RX_MIO = /^(|m[ií]o|mi whatsapp|personal|el m[ií]o|navegador|mi navegador|yo)$/i
 const RX_NO_LEIDO = /no le[ií]do|sin leer|unread/i
@@ -119,25 +150,64 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     )
   }
 
-  async function abrirChat(p, nombre) {
+  // Abre un chat por nombre (o número). tipo = 'persona' | 'grupo' | '' (con dos que se llaman igual, gana la persona).
+  // Devuelve { nombre, grupo } del chat abierto.
+  async function abrirChat(p, nombre, tipo = '') {
     const objetivo = String(nombre || '').trim()
     if (!objetivo) throw new Error('Falta el nombre del chat')
-    const exacta = p.locator(`${SELECTORES.listaChats} span[title="${objetivo.replace(/"/g, '\\"')}"]`).first()
-    if (await exacta.count()) {
-      await exacta.click()
-    } else {
-      // Buscarlo con el buscador de WhatsApp.
-      const buscador = p.locator(SELECTORES.buscador).first()
+    const esGrupo = async () => p.evaluate(ES_GRUPO_ABIERTO).catch(() => null)
+    // Un número: se abre directo (aunque en la lista salga con el nombre del contacto, o no esté guardado).
+    const numero = numeroDeChat(objetivo)
+    if (numero) {
+      await p.goto(`${url}send?phone=${numero}`, { waitUntil: 'domcontentloaded', timeout: 45000 })
+      const listo = await Promise.race([
+        p.locator(SELECTORES.cajaEscribir).first().waitFor({ timeout: 40000 }).then(() => true),
+        p.getByText(/no es v[aá]lido|is invalid|isn.t on whatsapp|no est[aá] en whatsapp/i).first().waitFor({ timeout: 40000 }).then(() => false),
+      ]).catch(() => null)
+      if (listo === false) throw new Error(`El número ${objetivo} no tiene WhatsApp`)
+      if (!listo) throw new Error(`No se abrió el chat del número ${objetivo}`)
+      await p.waitForTimeout(800)
+      const titulo = await p.locator(SELECTORES.tituloChatAbierto).first().textContent().catch(() => '')
+      return { nombre: (titulo || objetivo).trim(), grupo: false }
+    }
+    // Siempre con el buscador: así salen TODOS los que se llaman así (persona y grupo), no solo los recientes.
+    const buscador = p.locator(SELECTORES.buscador).first()
+    await buscador.click()
+    await p.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
+    await p.keyboard.type(objetivo, { delay: 20 })
+    await p.waitForTimeout(1500)
+    const titulos = p.locator(`${SELECTORES.listaChats} span[title]`)
+    const todos = await titulos.evaluateAll((els) => els.map((e) => e.getAttribute('title') || ''))
+    let iguales = todos.map((t, i) => ({ t, i })).filter((x) => normalChat(x.t) === normalChat(objetivo))
+    if (!iguales.length) iguales = todos.map((t, i) => ({ t, i })).filter((x) => normalChat(x.t).includes(normalChat(objetivo)))
+    if (!iguales.length) throw new Error(`No encontré el chat «${objetivo}»`)
+    // Uno solo: ese. Varios: se abre cada uno (sin escribir nada) hasta dar con el tipo pedido; sin tipo, la persona.
+    const vistos = []
+    for (const c of iguales.slice(0, 4)) {
+      await titulos.nth(c.i).click()
+      await p.locator(SELECTORES.chatAbierto).waitFor({ timeout: 10000 })
+      await p.waitForTimeout(700)
+      const grupo = await esGrupo()
+      vistos.push({ i: c.i, grupo, t: c.t })
+      if (iguales.length === 1) {
+        // Pidió el grupo y solo hay una persona (o al revés): no se manda al que no es.
+        if (tipo && grupo !== null && grupo !== (tipo === 'grupo')) throw new Error(`No encontré ${tipo === 'grupo' ? 'un grupo' : 'una persona'} que se llame «${objetivo}»`)
+        return { nombre: c.t, grupo }
+      }
+      if (grupo === (tipo === 'grupo')) return { nombre: c.t, grupo }
+      // Volver a los resultados para probar el siguiente.
       await buscador.click()
       await p.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
       await p.keyboard.type(objetivo, { delay: 20 })
-      await p.waitForTimeout(1500)
-      const candidato = p.locator(`${SELECTORES.listaChats} span[title]`).filter({ hasText: objetivo }).first()
-      if (!(await candidato.count())) throw new Error(`No encontré el chat «${objetivo}»`)
-      await candidato.click()
+      await p.waitForTimeout(1200)
     }
+    const k = elegirCandidato(vistos, tipo)
+    if (k < 0) throw new Error(`No encontré ${tipo === 'grupo' ? 'un grupo' : 'una persona'} que se llame «${objetivo}»`)
+    await titulos.nth(k).click()
     await p.locator(SELECTORES.chatAbierto).waitFor({ timeout: 10000 })
     await p.waitForTimeout(800)
+    const elegido = vistos.find((v) => v.i === k)
+    return { nombre: elegido.t, grupo: elegido.grupo }
   }
 
   async function leerMensajes(p, max = 40) {
@@ -233,28 +303,28 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         await asegurarVinculado(p, esPersonal(id))
         return leerLista(p, max)
       }),
-    leer: (id, chat, max) =>
+    leer: (id, chat, max, tipo = '') =>
       enFila(id, async () => {
         const p = await paginaDe(id)
         await asegurarVinculado(p, esPersonal(id))
-        await abrirChat(p, chat)
+        await abrirChat(p, chat, tipo)
         return leerMensajes(p, max)
       }),
     // Igual que leer, más las últimas fotos del chat (para que el modelo lector las describa).
-    leerConImagenes: (id, chat, max, maxImagenes = 4) =>
+    leerConImagenes: (id, chat, max, maxImagenes = 4, tipo = '') =>
       enFila(id, async () => {
         const p = await paginaDe(id)
         await asegurarVinculado(p, esPersonal(id))
-        await abrirChat(p, chat)
+        await abrirChat(p, chat, tipo)
         return { mensajes: await leerMensajes(p, max), imagenes: await leerImagenes(p, maxImagenes) }
       }),
-    enviar: (id, chat, texto) =>
+    enviar: (id, chat, texto, tipo = '') =>
       enFila(id, async () => {
         const t = String(texto || '').trim()
         if (!t) throw new Error('El mensaje está vacío')
         const p = await paginaDe(id)
         await asegurarVinculado(p, esPersonal(id))
-        await abrirChat(p, chat)
+        const abierto = await abrirChat(p, chat, tipo)
         const caja = p.locator(SELECTORES.cajaEscribir).first()
         await caja.click()
         const lineas = t.split('\n')
@@ -264,7 +334,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         }
         await p.keyboard.press('Enter')
         await p.waitForTimeout(1200)
-        return `Enviado a «${chat}».`
+        return `Enviado a «${abierto.nombre || chat}»${abierto.grupo === true ? ' (grupo)' : abierto.grupo === false ? ' (persona)' : ''}.`
       }),
   }
 }

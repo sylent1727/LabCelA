@@ -69,6 +69,7 @@
       </nav>
 
       <section id="p-chat" class="panel">
+        <div class="chat-col">
         <div id="aprobaciones-pendientes" class="aprobaciones-pendientes" hidden></div>
         <div id="chat-ventana" class="chat-ventana" hidden></div>
         <div id="resumen-wa" class="resumen-wa" hidden></div>
@@ -103,8 +104,19 @@
           <button type="button" id="leer-voz" class="icono" title="Leer las respuestas en voz alta" aria-label="Leer en voz alta" data-ico="volumen-no"></button>
           <button type="button" id="a-fondo" class="icono" aria-pressed="false" hidden title="A fondo: la siguiente pregunta la piensa Claude, con respuesta completa (cuesta más). Úsalo para lo difícil o importante." aria-label="A fondo" data-ico="foco"></button>
           <button type="button" id="a-terminal" class="icono" hidden title="Mandar a la terminal: lo que escribiste se manda como solicitud a la terminal (con tu nombre). Se escribe cuando esté libre y su respuesta llega a esta conversación." aria-label="Mandar a la terminal" data-ico="terminal"></button>
+          <button type="button" id="ver-nav" class="icono" hidden title="Ver el navegador a un lado: lo que hace la IA, en vivo, sin dejar de chatear" aria-label="Ver el navegador a un lado" data-ico="globo"></button>
           <button class="primario" id="enviar">Enviar</button>
         </form>
+        </div>
+        <div id="chat-nav-borde" class="chat-nav-borde" hidden title="Arrastra para cambiar el ancho"></div>
+        <aside id="chat-nav" class="chat-nav" hidden aria-label="Navegador">
+          <div class="chat-nav-cabeza">
+            <strong>Navegador</strong>
+            <span class="tenue">Lo que hace la IA, en vivo. Puedes usarlo tú también.</span>
+            <button type="button" class="nav-icono" id="chat-nav-grande" title="Abrir en grande (pestaña Navegador)" aria-label="Abrir en grande">&#10530;</button>
+            <button type="button" class="nav-icono" id="chat-nav-cerrar" title="Cerrar el panel" aria-label="Cerrar el panel">&#215;</button>
+          </div>
+        </aside>
       </section>
 
       <section id="p-whatsapp" class="panel" hidden>

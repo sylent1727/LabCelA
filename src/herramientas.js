@@ -11,6 +11,9 @@ import { buscar } from './conocimiento.js'
 import { tipoDe } from './archivos.js'
 import { leerChatImagenes } from './whatsapp.js'
 // Parámetro «puesto» de las herramientas de WhatsApp (1.32.7: también el WhatsApp propio).
+// A qué chat (1.32.9): por nombre o por número; si una persona y un grupo se llaman igual, «tipo» decide.
+const CHAT_WA = 'nombre del chat como sale en WhatsApp, o el número de teléfono si la persona dio un número (10 dígitos en México)'
+const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si una persona y un grupo se llaman igual: «grupo» SOLO si la persona dijo «al grupo»; si no, persona' }
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona (el que abrió en su panel Navegador)'
 import { listarTickets, leerTicket } from './tickets.js'
 
@@ -494,12 +497,12 @@ export const HERRAMIENTAS = [
     grupo: 'whatsapp',
     descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Con imagenes=true también lee las últimas fotos del chat (tickets, comprobantes, equipos). Ojo: lo marca como leído en el teléfono.',
     parametros: obj(
-      { puesto: s(PUESTO_WA), chat: s('nombre exacto del chat o grupo'), imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
+      { puesto: s(PUESTO_WA), chat: s(CHAT_WA), tipo: TIPO_WA, imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
       ['puesto', 'chat'],
     ),
-    ejecutar: async ({ puesto, chat, imagenes }, ctx) => {
+    ejecutar: async ({ puesto, chat, imagenes, tipo }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
-      if (!imagenes) return (await ctx.whatsapp.leer(p.id, chat, 40)).join('\n') || 'Sin mensajes.'
+      if (!imagenes) return (await ctx.whatsapp.leer(p.id, chat, 40, tipo || '')).join('\n') || 'Sin mensajes.'
       const r = await leerChatImagenes({ whatsapp: ctx.whatsapp, lector: ctx.lector, usuario: ctx.usuario, puestoId: p.id, chat })
       return `${r.mensajes.join('\n') || 'Sin mensajes.'}\n\n${r.imagenes.length ? `Fotos del chat:\n${r.imagenes.join('\n')}` : '(sin fotos)'}`
     },
@@ -507,13 +510,13 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
-    detalleAutorizacion: ({ puesto, chat }) => `destinatario WhatsApp: ${puesto} / ${chat}`,
+    detalleAutorizacion: ({ puesto, chat, tipo }) => `destinatario WhatsApp: ${puesto} / ${chat}${tipo === 'grupo' ? ' (grupo)' : ''}`,
     descripcion: 'Envía un mensaje por WhatsApp a un chat: el de un puesto o «mío» (el de la persona, abierto en su panel Navegador; úsalo cuando dice «mi WhatsApp»). Busca el chat por su nombre. Siempre pide el sí de la persona antes.',
-    parametros: obj({ puesto: s(PUESTO_WA), chat: s('nombre del chat como sale en WhatsApp'), texto: s('mensaje completo') }),
-    peligro: async ({ chat, texto }) => `Enviar por WhatsApp a «${chat}»:\n${String(texto).slice(0, 500)}`,
-    ejecutar: async ({ puesto, chat, texto }, ctx) => {
+    parametros: obj({ puesto: s(PUESTO_WA), chat: s(CHAT_WA), tipo: TIPO_WA, texto: s('mensaje completo') }, ['puesto', 'chat', 'texto']),
+    peligro: async ({ chat, texto, tipo }) => `Enviar por WhatsApp a «${chat}»${tipo === 'grupo' ? ' (el grupo)' : ''}:\n${String(texto).slice(0, 500)}`,
+    ejecutar: async ({ puesto, chat, texto, tipo }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
-      return ctx.whatsapp.enviar(p.id, chat, texto)
+      return ctx.whatsapp.enviar(p.id, chat, texto, tipo || '')
     },
   },
 

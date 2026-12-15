@@ -44,7 +44,18 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .pestanas button, .sub-pestanas button { border: 0; background: none; border-radius: 6px; }
 .pestanas button.activa, .sub-pestanas button.activa { background: var(--acento-claro); color: var(--acento); font-weight: 600; }
 .panel { flex: 1; overflow: auto; padding: 1rem 1.2rem; min-height: 0; }
-#p-chat { display: flex; flex-direction: column; padding: 0; }
+#p-chat { display: flex; padding: 0; overflow: hidden; }
+.chat-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* Navegador a un lado del Chat (1.32.9) */
+.chat-nav { flex: none; width: var(--ancho-nav, 44%); min-width: 320px; max-width: 75%; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--borde); background: var(--panel); }
+.chat-nav-borde { flex: none; width: 5px; margin-right: -5px; position: relative; z-index: 2; cursor: col-resize; }
+.chat-nav-borde:hover, .chat-nav-borde.arrastrando { background: var(--acento); }
+.chat-nav-cabeza { display: flex; align-items: center; gap: .5rem; padding: .25rem .4rem .25rem .8rem; border-bottom: 1px solid var(--borde); }
+.chat-nav-cabeza span { flex: 1; min-width: 0; font-size: .8rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-nav .nav-marco { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+#chat-nav .nav-pestana { width: 9rem; }
+#chat-nav .nav-pie { display: none; }
+@media (max-width: 900px) { .chat-nav { min-width: 0; width: 50%; } }
 .mensajes { flex: 1; overflow: auto; padding: 1.2rem; display: flex; flex-direction: column; gap: .8rem; }
 .vacio { color: var(--tenue); margin: auto; text-align: center; max-width: 30rem; }
 .msj { max-width: 52rem; padding: .7rem .95rem; border-radius: var(--radio); line-height: 1.5; overflow-wrap: anywhere; }
@@ -92,7 +103,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .chip.error small { color: var(--mal); }
 .chip button { padding: 0 .25rem; color: var(--tenue); }
 /* Una ventana abierta desde el Chat (1.30): la vista de la pestaña Ventanas se muda aquí. */
-#p-chat.en-ventana > :not(#chat-ventana) { display: none !important; }
+#p-chat.en-ventana .chat-col > :not(#chat-ventana) { display: none !important; }
 .chat-ventana { flex: 1; display: flex; min-height: 0; padding: .8rem 1.2rem; }
 .chat-ventana .vt-vista { flex: 1; }
 .ventanas-lateral summary { cursor: pointer; margin: .2rem 0 .3rem; }
@@ -158,7 +169,7 @@ a { color: var(--acento); }
 
 /* ---------- Navegador (se ve y se usa como un navegador normal) ---------- */
 #p-navegador { display: flex; flex-direction: column; padding: .6rem; }
-#p-navegador .nav-marco { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+:is(#p-navegador, #chat-nav) .nav-marco { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .nav-pestanas { display: flex; align-items: flex-end; gap: 2px; padding: .4rem .5rem 0; background: var(--fondo); overflow-x: auto; scrollbar-width: none; }
 .nav-pestana { display: flex; align-items: center; gap: .35rem; min-width: 0; width: 13rem; max-width: 13rem; padding: .4rem .45rem .4rem .75rem; border: 0; border-radius: 9px 9px 0 0; background: transparent; color: var(--tenue); font-size: .85rem; cursor: pointer; }
 .nav-pestana:hover { background: color-mix(in srgb, var(--panel) 55%, transparent); border-color: transparent; }
@@ -176,9 +187,9 @@ a { color: var(--acento); }
 .nav-direccion:focus-within { border-color: var(--acento); background: var(--panel); }
 .nav-direccion input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; font-size: .92rem; }
 .nav-candado { font-size: .8rem; color: var(--tenue); }
-#p-navegador .nav-vista { position: relative; flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; background: #fff; outline: none; }
-#p-navegador .nav-vista img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top left; max-width: none; cursor: default; user-select: none; }
-#p-navegador .nav-vista.enfocada { box-shadow: inset 0 0 0 2px var(--acento); }
+:is(#p-navegador, #chat-nav) .nav-vista { position: relative; flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: hidden; background: #fff; outline: none; }
+:is(#p-navegador, #chat-nav) .nav-vista img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top left; max-width: none; cursor: default; user-select: none; }
+:is(#p-navegador, #chat-nav) .nav-vista.enfocada { box-shadow: inset 0 0 0 2px var(--acento); }
 #nav-teclado { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
 .nav-aviso { position: absolute; inset: auto 1rem 1rem; padding: .7rem .9rem; border-radius: 10px; background: rgba(31,29,26,.88); color: #fff; font-size: .9rem; display: flex; gap: .7rem; align-items: center; justify-content: space-between; }
 .nav-aviso button { background: #fff; color: #1f1d1a; border: 0; }

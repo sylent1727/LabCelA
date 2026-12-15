@@ -17,6 +17,7 @@ const ICONOS = {
   foco: '<path d="M9 18h6M10 22h4"/><path d="M15.1 14c.2-1 .7-1.7 1.4-2.5A4.7 4.7 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.4 2.5"/>',
   detener: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
   marcador: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+  globo: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>',
   candado: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 }
 const icono = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n] || ''}</svg>`
@@ -112,6 +113,8 @@ async function refrescarYo() {
   $('[data-vt-modo="consumo"]').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
+  $('#ver-nav').hidden = !yo.usuario.puede_navegador
+  if (!yo.usuario.puede_navegador && nav.enChat) cerrarNavEnChat()
   $('#a-terminal').hidden = !conTareas().length
   if (conTareas().length) vigilarSolicitudes()
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
@@ -174,7 +177,11 @@ $$('.pestanas button').forEach((b) =>
   b.addEventListener('click', () => {
     $$('.pestanas button').forEach((x) => x.classList.toggle('activa', x === b))
     $$('.panel').forEach((p) => (p.hidden = p.id !== `p-${b.dataset.pestana}`))
-    if (b.dataset.pestana === 'navegador') verNavegador()
+    if (b.dataset.pestana === 'navegador') {
+      $('#p-navegador').append($('.nav-marco')) // el mismo navegador, en grande
+      verNavegador()
+    }
+    if (b.dataset.pestana === 'chat' && nav.enChat) abrirNavEnChat()
     if (b.dataset.pestana === 'whatsapp') abrirWhatsApp()
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
@@ -1803,7 +1810,10 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
   else if (ev.tipo === 'plan') {
     if (ev.nota) linea(ev.nota)
     ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
-  } else if (ev.tipo === 'herramienta') linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
+  } else if (ev.tipo === 'herramienta') {
+    linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
+    if (usaSuNavegador(ev)) navSolo()
+  }
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
   else if (ev.tipo === 'aprobacion_contestada') {
     const d = document.querySelector(`.aprobar[data-aprobacion="${ev.id}"]`)
@@ -2085,7 +2095,7 @@ $('#conv-saltar').addEventListener('click', () => vozAlta.callar())
 // La página corre en el servidor; aquí se muestra en vivo (capturas seguidas) y todo lo que hace la persona
 // (clic, rueda, teclado, pegar) se manda tal cual. Las órdenes van en fila para que lleguen en orden.
 const nav = { ciclo: 0, rapidoHasta: 0, estadoEn: 0, urlImg: null, ventana: false, cola: Promise.resolve(), ultimoTam: '' }
-const navVisible = () => !$('#p-navegador').hidden
+const navVisible = () => !$('#p-navegador').hidden || (!!nav.enChat && !$('#p-chat').hidden)
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 function navAviso(texto, boton) {
   const a = $('#nav-aviso')
@@ -2199,13 +2209,29 @@ async function verNavegador() {
   const img = $('#nav-img')
   nav.enVivo = true
   img.onload = null
+  const enVivo = () => {
+    nav.enVivo = true
+    nav.videoEn = Date.now()
+    img.src = `/api/navegador/video?t=${Date.now()}`
+  }
   img.onerror = () => (nav.enVivo = false)
-  img.src = `/api/navegador/video?t=${Date.now()}`
+  enVivo()
   while (ciclo === nav.ciclo && navVisible()) {
     try {
+      // Se cortó la vista en vivo (p. ej. el navegador aún se estaba abriendo): se reintenta cada 5 s.
+      // También si en 5 s no llegó ningún cuadro (el navegador no siempre avisa que la transmisión terminó).
+      if ((!nav.enVivo || !img.naturalWidth) && !document.hidden && Date.now() - nav.videoEn > 5000) enVivo()
       if (!document.hidden && Date.now() - nav.estadoEn > 1500) {
         nav.estadoEn = Date.now()
         navPintarEstado(await api('GET', '/api/navegador/estado'))
+        // La página no tiene el tamaño del panel (p. ej. el aviso llegó mientras el navegador se abría): se repite.
+        const im = $('#nav-img')
+        const vv = $('#nav-vista')
+        if (!nav.ventana && im.naturalWidth && vv.clientWidth && (Math.abs(im.naturalWidth - vv.clientWidth) > 8 || Math.abs(im.naturalHeight - vv.clientHeight) > 8) && Date.now() - (nav.tamEn || 0) > 5000) {
+          nav.tamEn = Date.now()
+          nav.ultimoTam = ''
+          navTamano()
+        }
       }
       if (!nav.enVivo && !document.hidden) await navCuadro()
     } catch (e) {
@@ -2318,6 +2344,60 @@ $('#nav-teclado').addEventListener('compositionend', (e) => {
   const texto = e.target.value
   e.target.value = ''
   if (texto) navTexto(texto)
+})
+
+// ---------- navegador a un lado del Chat (1.32.9): como el de Claude ----------
+// El mismo navegador (.nav-marco) se muda a una columna del Chat: se ve en vivo lo que hace la IA y se puede usar,
+// sin dejar de chatear. Se abre solo cuando la IA usa el navegador (o «mi WhatsApp», que vive ahí).
+const RX_WA_MIO = /"puesto"\s*:\s*"(m[ií]o|mi whatsapp|personal|el m[ií]o|navegador|mi navegador|yo)"/i
+const usaSuNavegador = (ev) => /^navegador_/.test(ev.nombre || '') || (/^whatsapp_/.test(ev.nombre || '') && RX_WA_MIO.test(ev.args || ''))
+function abrirNavEnChat() {
+  if (!yo?.usuario?.puede_navegador) return
+  nav.enChat = true
+  const marco = $('.nav-marco')
+  if (marco.parentElement !== $('#chat-nav')) $('#chat-nav').append(marco)
+  $('#chat-nav').hidden = $('#chat-nav-borde').hidden = false
+  $('#ver-nav').classList.add('activo')
+  if (!$('#p-chat').hidden) verNavegador()
+}
+function cerrarNavEnChat() {
+  nav.enChat = false
+  nav.cerradoEn = Date.now()
+  $('#chat-nav').hidden = $('#chat-nav-borde').hidden = true
+  $('#ver-nav').classList.remove('activo')
+  $('#p-navegador').append($('.nav-marco'))
+}
+// Solo: si la persona lo cerró hace poco, no se vuelve a abrir; si está en la pestaña Navegador, ya lo ve.
+function navSolo() {
+  if (nav.enChat || !$('#p-navegador').hidden || Date.now() - (nav.cerradoEn || 0) < 120000) return
+  abrirNavEnChat()
+}
+$('#ver-nav').addEventListener('click', () => (nav.enChat ? cerrarNavEnChat() : abrirNavEnChat()))
+$('#chat-nav-cerrar').addEventListener('click', cerrarNavEnChat)
+$('#chat-nav-grande').addEventListener('click', () => $('.pestanas button[data-pestana="navegador"]').click())
+{
+  const guardado = localStorage.getItem('ancho-nav')
+  if (/^\d+px$/.test(guardado || '')) $('#p-chat').style.setProperty('--ancho-nav', guardado)
+}
+$('#chat-nav-borde').addEventListener('pointerdown', (e) => {
+  const borde = e.currentTarget
+  borde.setPointerCapture(e.pointerId)
+  borde.classList.add('arrastrando')
+  const caja = $('#p-chat').getBoundingClientRect()
+  const mover = (ev) => {
+    const px = Math.round(Math.min(caja.width * 0.75, Math.max(320, caja.right - ev.clientX)))
+    $('#p-chat').style.setProperty('--ancho-nav', `${px}px`)
+  }
+  borde.addEventListener('pointermove', mover)
+  borde.addEventListener(
+    'pointerup',
+    () => {
+      borde.removeEventListener('pointermove', mover)
+      borde.classList.remove('arrastrando')
+      localStorage.setItem('ancho-nav', $('#p-chat').style.getPropertyValue('--ancho-nav'))
+    },
+    { once: true },
+  )
 })
 
 // ---------- mi PC ----------

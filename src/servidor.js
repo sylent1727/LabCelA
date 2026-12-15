@@ -383,7 +383,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     let pendiente = null
     let ocupado = false
     const mandar = (img) => {
-      if (res.destroyed) return
+      if (res.destroyed || res.writableEnded) return
       if (ocupado) return void (pendiente = img)
       const ok = res.write(Buffer.concat([Buffer.from(`Content-Type: image/jpeg\r\nContent-Length: ${img.length}\r\n\r\n`), img, Buffer.from('\r\n--cuadro\r\n')]))
       if (ok) return
@@ -398,7 +398,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     let detener = null
     let cerrado = false
     res.on('close', () => ((cerrado = true), detener?.()))
-    detener = await nav.video(u, mandar)
+    // Si no se pudo enganchar, se cierra: la pantalla lo nota y lo vuelve a intentar (no se queda en blanco).
+    detener = await nav.video(u, mandar).catch(() => null)
+    if (!detener) return void res.end()
     if (cerrado) detener()
   })
   ruta('POST', '/api/navegador/ir', async (req, res, { u, cuerpo }) => {

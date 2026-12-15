@@ -14,7 +14,7 @@ test('el Chat tiene la lista de ventanas y el lugar donde se abre la ventana', (
   // El lugar para la ventana va dentro del panel del Chat.
   const chat = html.slice(html.indexOf('<section id="p-chat"'), html.indexOf('</section>', html.indexOf('<section id="p-chat"')))
   assert.match(chat, /id="chat-ventana"/)
-  assert.match(css, /#p-chat\.en-ventana > :not\(#chat-ventana\) \{ display: none !important; \}/)
+  assert.match(css, /#p-chat\.en-ventana \.chat-col > :not\(#chat-ventana\) \{ display: none !important; \}/)
   // Con muchas ventanas (25+) los botones no se aplastan: conservan su alto y la lista se desplaza (1.30.1).
   assert.match(css, /\.ventanas-lateral #ventanas-lista > \* \{ flex-shrink: 0; \}/)
   assert.match(app, /const desplazado = caja\.scrollTop/)

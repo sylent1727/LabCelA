@@ -288,7 +288,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) {
       const puestos = puestosWa(usuario).map((p) => p.nombre)
-      system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(usuario.puede_navegador ? ['«mío» (su propio WhatsApp, abierto en su panel Navegador; es el de «mi WhatsApp»)'] : [])].join(', ') || 'ninguno'}`
+      system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(usuario.puede_navegador ? ['«mío» (su propio WhatsApp, abierto en su panel Navegador; es el de «mi WhatsApp»)'] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes'))

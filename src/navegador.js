@@ -32,7 +32,18 @@ const entre = (v, min, max, def) => (Number.isFinite(Number(v)) ? Math.min(max, 
 export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecutable, sinVentana = true, cerrarTrasMin = 30 }) {
   const perfiles = carpetaPerfiles(carpetaDatos)
   const ultimoTamano = new Map() // usuarioId -> { width, height } que pidió el panel
-  async function pagina(usuario) {
+  // Si dos cosas piden la página a la vez (la IA y la vista en vivo del panel) y el navegador aún no está abierto, se
+  // abre UNA sola vez: dos aperturas del mismo perfil chocan y una falla (1.32.9).
+  const abriendo = new Map()
+  // Vistas en vivo abiertas por persona: al cambiar el tamaño se les manda un cuadro nuevo (una página quieta no
+  // se vuelve a pintar sola y la vista se quedaba con el tamaño viejo).
+  const refrescos = new Map()
+  function pagina(usuario) {
+    if (abiertos.has(usuario.id)) return paginaDe(usuario)
+    if (!abriendo.has(usuario.id)) abriendo.set(usuario.id, paginaDe(usuario).finally(() => abriendo.delete(usuario.id)))
+    return abriendo.get(usuario.id)
+  }
+  async function paginaDe(usuario) {
     let n = abiertos.get(usuario.id)
     if (!n) {
       const pw = await cargarPlaywright()
@@ -187,7 +198,19 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       let cdp = null
       let parado = false
       let ocupado = false
+      // Si la página está cambiando de dirección al engancharse, CDP responde «Not attached»: se reintenta.
       const conectar = async () => {
+        for (let i = 0; ; i++) {
+          try {
+            return await conectarUnaVez()
+          } catch (e) {
+            if (i >= 5 || parado) throw e
+            activa = null
+            await new Promise((r) => setTimeout(r, 400))
+          }
+        }
+      }
+      const conectarUnaVez = async () => {
         const p = await pagina(usuario)
         if (parado || p === activa) return
         await cdp?.detach().catch(() => {})
@@ -197,13 +220,30 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
           cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
           if (!parado) alCuadro(Buffer.from(data, 'base64'))
         })
-        await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 70, everyNthFrame: 1 })
+        await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, everyNthFrame: 1 })
         // El screencast solo manda cuadros cuando la página se vuelve a pintar: en una página quieta no llegaría
         // ninguno. Se manda una captura normal al engancharse.
-        const primera = await p.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 }).catch(() => null)
+        const primera = await p.screenshot({ type: 'jpeg', quality: 60, timeout: 10000 }).catch(() => null)
         if (primera && !parado && p === activa) alCuadro(primera)
       }
-      await conectar()
+      const refrescar = async () => {
+        const p = activa
+        // La transmisión se queda con el tamaño con que empezó: se reinicia con el nuevo.
+        const c = cdp
+        await c?.send('Page.stopScreencast').catch(() => {})
+        if (!parado && c === cdp) await c?.send('Page.startScreencast', { format: 'jpeg', quality: 60, everyNthFrame: 1 }).catch(() => {})
+        const img = await p?.screenshot({ type: 'jpeg', quality: 60, timeout: 10000 }).catch(() => null)
+        if (img && !parado && p === activa) alCuadro(img)
+      }
+      if (!refrescos.has(usuario.id)) refrescos.set(usuario.id, new Set())
+      refrescos.get(usuario.id).add(refrescar)
+      try {
+        await conectar()
+      } catch (e) {
+        parado = true
+        refrescos.get(usuario.id)?.delete(refrescar)
+        throw e
+      }
       // Cambió de pestaña, se cerró o se abrió en ventana real: se vuelve a enganchar.
       const reloj = setInterval(() => {
         const n = abiertos.get(usuario.id)
@@ -216,6 +256,7 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       }, 400)
       return () => {
         parado = true
+        refrescos.get(usuario.id)?.delete(refrescar)
         clearInterval(reloj)
         cdp?.send('Page.stopScreencast').catch(() => {})
         cdp?.detach().catch(() => {})
@@ -275,6 +316,7 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       ultimoTamano.set(usuario.id, t)
       const n = abiertos.get(usuario.id)
       if (n && !n.visible) for (const pg of n.contexto.pages()) await pg.setViewportSize(t).catch(() => {})
+      for (const f of refrescos.get(usuario.id) || []) f()
       return t
     },
     async pestana(usuario, indice) {
