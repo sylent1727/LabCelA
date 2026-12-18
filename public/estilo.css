@@ -38,6 +38,11 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .lista-conv li .x { visibility: hidden; color: var(--tenue); }
 .lista-conv li:hover .x { visibility: visible; }
 .pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
+/* Aviso de versión nueva del servidor (1.32.16) */
+.aviso-version { display: flex; align-items: flex-start; gap: .8rem; padding: .55rem .9rem; border-bottom: 1px solid var(--borde); background: var(--panel); font-size: .86rem; }
+.aviso-version .av-texto { flex: 1; min-width: 0; line-height: 1.35; }
+.aviso-version ul { margin: .2rem 0 0; padding-left: 1.1rem; color: var(--tenue); }
+.aviso-version .av-botones { display: flex; gap: .4rem; flex: none; }
 /* Descarga de la actualización (1.32.12) */
 .actualizacion { display: grid; gap: .35rem; padding: .55rem .65rem; margin-bottom: .4rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--panel); font-size: .82rem; }
 .act-texto { line-height: 1.3; }
@@ -125,7 +130,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 #p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }
 .chips + .caja { border-top: 0; }
 
-.barra { display: flex; gap: .4rem; margin: .4rem 0; flex-wrap: wrap; }
+.barra { display: flex; gap: .4rem; margin: .4rem 0; flex-wrap: wrap; align-items: center; }
 .barra input { flex: 1; min-width: 12rem; }
 .nav-vista { border: 1px solid var(--borde); border-radius: 8px; overflow: auto; background: #fff; }
 .nav-vista img { display: block; max-width: 100%; cursor: crosshair; }
@@ -317,9 +322,10 @@ a { color: var(--acento); }
 .cifras-grandes .cifra { border: 1px solid var(--borde); border-radius: 8px; padding: .5rem .8rem; min-width: 8rem; }
 .cifras-grandes .cifra strong { font-size: 1.5rem; }
 .barras { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; gap: 2px; height: 140px; border-bottom: 1px solid var(--borde); padding-top: 1.2rem; }
-.barra { position: relative; display: flex; justify-content: center; align-items: flex-end; height: 100%; }
-.barra span { width: min(60%, 28px); min-height: 1px; background: var(--acento, #c0582b); border-radius: 4px 4px 0 0; }
-.barra b { position: absolute; margin-bottom: 2px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Solo las barras de la gráfica (antes .barra también estiraba la barra de botones de WhatsApp a toda la altura). */
+.barras .barra { position: relative; display: flex; justify-content: center; align-items: flex-end; height: 100%; margin: 0; }
+.barras .barra span { width: min(60%, 28px); min-height: 1px; background: var(--acento, #c0582b); border-radius: 4px 4px 0 0; }
+.barras .barra b { position: absolute; margin-bottom: 2px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .barra:hover span { opacity: .8; }
 .dias-barras { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; font-size: .75rem; color: var(--tenue); text-align: center; }
 .tabla-consumo { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }

@@ -3282,6 +3282,85 @@ if (escritorio?.alProgresoActualizacion) {
   })
 }
 
+// ---------- versión nueva del servidor (1.32.16) ----------
+// La pantalla viene del servidor: si se actualiza con LabCel abierta, la persona seguiría con la pantalla vieja (sin los
+// arreglos, y una pantalla vieja con un servidor nuevo puede fallar). Se revisa cada 3 minutos y al volver a la ventana;
+// si cambió, un aviso con lo nuevo y «Recargar» (si la IA está contestando, recarga al terminar). Lo escrito se guarda.
+const avisoVersion = { cargada: null, vista: null, esperando: false }
+async function revisarVersion() {
+  try {
+    const desde = avisoVersion.cargada ? `?desde=${encodeURIComponent(avisoVersion.cargada)}` : ''
+    const r = await fetch(`/api/version${desde}`, { cache: 'no-store' })
+    if (!r.ok) return
+    const v = await r.json()
+    if (!avisoVersion.cargada) return void (avisoVersion.cargada = v.version)
+    if (v.version === avisoVersion.cargada || v.version === avisoVersion.vista) return
+    pintarAvisoVersion(v)
+  } catch {
+    // El servidor se está reiniciando para actualizarse: se vuelve a intentar en la siguiente vuelta.
+  }
+}
+function pintarAvisoVersion(v) {
+  const caja = $('#aviso-version')
+  const texto = document.createElement('div')
+  texto.className = 'av-texto'
+  const titulo = document.createElement('strong')
+  titulo.textContent = `Hay una versión nueva de LabCel IA (${v.version}). Recarga para usarla.`
+  texto.append(titulo)
+  if (v.novedades?.length) {
+    const lista = document.createElement('ul')
+    for (const n of v.novedades) {
+      const li = document.createElement('li')
+      li.textContent = n.texto
+      lista.append(li)
+    }
+    texto.append(lista)
+  }
+  const botones = document.createElement('div')
+  botones.className = 'av-botones'
+  const recargar = document.createElement('button')
+  recargar.textContent = 'Recargar'
+  recargar.addEventListener('click', () => recargarCuandoSePueda(recargar))
+  const despues = document.createElement('button')
+  despues.className = 'secundario'
+  despues.textContent = 'Después'
+  despues.addEventListener('click', () => {
+    avisoVersion.vista = v.version
+    caja.hidden = true
+  })
+  botones.append(recargar, despues)
+  caja.replaceChildren(texto, botones)
+  caja.hidden = false
+}
+function recargarCuandoSePueda(boton) {
+  if (!ocupado) return recargarYa()
+  boton.textContent = 'Recargo al terminar la respuesta…'
+  boton.disabled = true
+  if (avisoVersion.esperando) return
+  avisoVersion.esperando = true
+  const reloj = setInterval(() => {
+    if (ocupado) return
+    clearInterval(reloj)
+    recargarYa()
+  }, 1000)
+}
+function recargarYa() {
+  const entrada = $('#entrada')
+  if (entrada?.value.trim()) sessionStorage.setItem('entrada-guardada', entrada.value)
+  location.reload()
+}
+{
+  const guardada = sessionStorage.getItem('entrada-guardada')
+  if (guardada !== null) {
+    sessionStorage.removeItem('entrada-guardada')
+    const entrada = $('#entrada')
+    if (entrada && !entrada.value) entrada.value = guardada
+  }
+  revisarVersion()
+  setInterval(revisarVersion, 3 * 60 * 1000)
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && revisarVersion())
+}
+
 // ---------- conversaciones del equipo (solo lectura) ----------
 async function adminConversaciones(c, usuarioId) {
   const usuarios = await api('GET', '/api/admin/usuarios')
@@ -3440,13 +3519,23 @@ async function estadoWa() {
     }
     waEstado(estado === 'qr' ? 'Este puesto aún no tiene WhatsApp vinculado.' : 'WhatsApp está cargando…')
     $('#wa-vincular').hidden = false
+    // 1.32.16: la imagen se pide en cadena (la siguiente cuando llegó la anterior, sin amontonar peticiones que hacían
+    // fila en el navegador del puesto) y se revisa sola si ya se escaneó: no hace falta «Ya lo escaneé».
     const img = $('#wa-img')
+    const vuelta = Symbol('wa')
+    estadoWa.vuelta = vuelta
+    const sigue = () => estadoWa.vuelta === vuelta && !$('#p-whatsapp').hidden && !$('#wa-vincular').hidden
     const cargar = () => {
-      if ($('#p-whatsapp').hidden || $('#wa-vincular').hidden) return clearInterval(relojWa)
+      if (!sigue()) return
+      img.onload = img.onerror = () => setTimeout(cargar, 1200)
       img.src = `/api/whatsapp/${waId()}/captura?t=${Date.now()}`
     }
     cargar()
-    relojWa = setInterval(cargar, 3000)
+    relojWa = setInterval(async () => {
+      if (!sigue()) return clearInterval(relojWa)
+      const r = await api('GET', `/api/whatsapp/${waId()}/estado`).catch(() => null)
+      if (r?.estado === 'vinculado' && sigue()) estadoWa()
+    }, 4000)
   } catch (e) {
     waEstado(e.message)
   }

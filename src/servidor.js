@@ -22,6 +22,24 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
 // reinicia al actualizarse.
 let huellaAppCache
+const partesVersion = (v) => String(v).split('.').map((n) => Number.parseInt(n, 10) || 0)
+function versionMayor(a, b) {
+  const x = partesVersion(a), y = partesVersion(b)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0)
+  return false
+}
+// Lo nuevo después de la versión que tiene abierta la página (máx. 5, la más nueva primero). Sin archivo: nada.
+export function novedadesDesde(desde, archivo = path.join(RAIZ, 'novedades.json')) {
+  let todas = {}
+  try {
+    todas = JSON.parse(fs.readFileSync(archivo, 'utf8'))
+  } catch {}
+  return Object.entries(todas)
+    .filter(([v]) => versionMayor(v, desde) && !versionMayor(v, VERSION))
+    .sort(([a], [b]) => (versionMayor(a, b) ? -1 : 1))
+    .slice(0, 5)
+    .map(([version, texto]) => ({ version, texto: String(texto).slice(0, 300) }))
+}
 function huellaApp() {
   if (huellaAppCache === undefined) {
     try {
@@ -881,7 +899,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { admin: true, max: 30 * 1024 * 1024 })
 
   // Versión del servidor (pública: la app de escritorio la compara con la suya y avisa si el servidor va atrás).
-  ruta('GET', '/api/version', async (req, res) => json(res, 200, { version: VERSION }), { publica: true })
+  // 1.32.16: con ?desde=<versión de la página> también manda lo nuevo desde entonces (novedades.json), para el aviso de
+  // «Recargar» que sale cuando el servidor se actualizó con la pantalla abierta.
+  ruta('GET', '/api/version', async (req, res, { url }) => {
+    const desde = url.searchParams.get('desde')
+    json(res, 200, { version: VERSION, ...(desde ? { novedades: novedadesDesde(desde) } : {}) })
+  }, { publica: true })
   // ¿Alguien la está usando? Solo desde la misma computadora: lo pregunta el actualizador automático (VPS o app).
   ruta('GET', '/api/servidor/ocupado', async (req, res) => {
     if (!esLocal(req)) throw error(403, 'Solo desde el mismo servidor')
