@@ -19,6 +19,7 @@ const instalacion = require('./instalacion.cjs')
 const { origenTrasRedireccion } = require('./origen.cjs')
 const { textoProgreso } = require('./progreso.cjs')
 const macActualizar = require('./mac-actualizar.cjs')
+const huella = require('./huella.cjs')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -302,6 +303,16 @@ async function buscarActualizacion(manual = false) {
     const { base, info } = await infoActualizacion()
     if (!masNueva(info.version, app.getVersion())) {
       if (manual) dialog.showMessageBox(ventana, { message: `Tienes la versión más nueva (${app.getVersion()}).` })
+      return
+    }
+    // 1.32.15: si la versión nueva no cambia nada de la app (solo el servidor, que ya la trae), no se baja el instalador.
+    // En modo local esta computadora ES el servidor: ahí sí se actualiza siempre.
+    if (!local && !huella.necesitaApp(info, huella.huellaPropia())) {
+      if (manual)
+        dialog.showMessageBox(ventana, {
+          message: 'Tu app está al día',
+          detail: `Tienes la app ${app.getVersion()}. La ${info.version} solo trae cambios del servidor del equipo y ya te llegaron (la pantalla, el chat y la IA vienen de ahí). No hay nada que instalar.`,
+        })
       return
     }
     if (process.platform === 'win32') {

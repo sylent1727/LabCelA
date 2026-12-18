@@ -3,6 +3,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { RAIZ } from './config.js'
 import { registrar } from './db.js'
 import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
@@ -18,6 +19,19 @@ import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, 
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
+// 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
+// reinicia al actualizarse.
+let huellaAppCache
+function huellaApp() {
+  if (huellaAppCache === undefined) {
+    try {
+      huellaAppCache = createRequire(import.meta.url)('../escritorio/huella.cjs').calcularHuella(RAIZ)
+    } catch {
+      huellaAppCache = null
+    }
+  }
+  return huellaAppCache
+}
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
 export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null }) {
@@ -929,7 +943,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('GET', '/api/actualizaciones/info', async (req, res) => {
     if (!actualizaciones) throw error(404, 'Sin actualizaciones')
     const r = await actualizaciones.ultimo()
-    json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre) })
+    // La huella solo si este servidor ya está en esa versión (si no, sería la de otra y la app se la saltaría mal).
+    const huella = r.version === VERSION ? huellaApp() : null
+    json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre), ...(huella ? { huellaApp: huella } : {}) })
   }, { publica: true })
   ruta('GET', '/api/actualizaciones/:archivo', async (req, res, { p }) => {
     if (!actualizaciones) throw error(404, 'Sin actualizaciones')

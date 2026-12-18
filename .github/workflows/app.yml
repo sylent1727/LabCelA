@@ -34,6 +34,9 @@ jobs:
             grep -E "✖|^not ok|AssertionError|Error:" pruebas.log | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           }
+      # Huella de lo que solo cambia con una app nueva (escritorio/huella.cjs): va dentro de la app.
+      - name: Huella de la app
+        run: node escritorio/huella.cjs
       - name: Instalador de Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win --publish never
