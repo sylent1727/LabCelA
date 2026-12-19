@@ -87,6 +87,12 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
   .caja textarea { order: -1; flex-basis: 100%; }
   .caja #enviar { margin-left: auto; }
 }
+/* 1.32.17: lo mismo cuando la columna del chat es angosta aunque la ventana sea grande (navegador abierto a un lado). */
+.chat-col { container-type: inline-size; }
+@container (max-width: 720px) {
+  .caja textarea { order: -1; flex-basis: 100%; }
+  .caja #enviar { margin-left: auto; }
+}
 #adjuntar, .caja .icono { font-size: 1.15rem; padding: .3rem .55rem; align-self: flex-end; }
 .caja .icono.activo { background: var(--acento-claro); border-color: var(--acento); }
 #dictar.grabando { background: var(--mal); color: #fff; border-color: var(--mal); font-size: .9rem; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 calc(var(--nivel, 0) * 6px) rgba(180, 35, 24, .35); }
@@ -109,13 +115,14 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .conversacion .nivel span { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s; }
 .conversacion #conv-fin { margin-left: auto; }
 @keyframes latir { 50% { opacity: .3; } }
-.chips { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1rem 0; border-top: 1px solid var(--borde); background: var(--panel); }
-.chip { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--borde); border-radius: 999px; padding: .2rem .4rem .2rem .7rem; font-size: .85em; max-width: 24rem; }
-.chip small { color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chip.listo { border-color: var(--ok); }
-.chip.error { border-color: var(--mal); }
-.chip.error small { color: var(--mal); }
-.chip button { padding: 0 .25rem; color: var(--tenue); }
+/* Archivos adjuntos arriba del cuadro (1.32.17: nombre propio; antes compartían .chips/.chip con los permisos y perdían su espacio). */
+.adjuntos-chat { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1rem 0; border-top: 1px solid var(--borde); background: var(--panel); }
+.adjunto { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--borde); border-radius: 999px; padding: .2rem .4rem .2rem .7rem; font-size: .85em; max-width: 24rem; }
+.adjunto small { color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adjunto.listo { border-color: var(--ok); }
+.adjunto.error { border-color: var(--mal); }
+.adjunto.error small { color: var(--mal); }
+.adjunto button { padding: 0 .25rem; color: var(--tenue); }
 /* Una ventana abierta desde el Chat (1.30): la vista de la pestaña Ventanas se muda aquí. */
 #p-chat.en-ventana .chat-col > :not(#chat-ventana) { display: none !important; }
 .chat-ventana { flex: 1; display: flex; min-height: 0; padding: .8rem 1.2rem; }
@@ -128,7 +135,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .ventanas-lateral input { width: 100%; margin-bottom: .3rem; }
 .ventanas-lateral button small { display: block; opacity: .65; font-size: .75em; overflow: hidden; text-overflow: ellipsis; }
 #p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }
-.chips + .caja { border-top: 0; }
+.adjuntos-chat + .caja { border-top: 0; }
 
 .barra { display: flex; gap: .4rem; margin: .4rem 0; flex-wrap: wrap; align-items: center; }
 .barra input { flex: 1; min-width: 12rem; }

@@ -1572,7 +1572,7 @@ function pintarAdjuntos() {
     .map((a) => {
       const aviso = a.estado === 'error' ? 'Error: ' : ''
       const detalle = a.estado === 'subiendo' ? 'leyendo…' : a.estado === 'error' ? a.error : `${a.caracteres.toLocaleString()} caracteres`
-      return `<span class="chip ${a.estado}" title="${esc(a.muestra || a.error || '')}">${aviso}${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
+      return `<span class="adjunto ${a.estado}" title="${esc(a.muestra || a.error || '')}">${aviso}${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
     })
     .join('')
   $$('[data-quitar]', caja).forEach((b) =>
