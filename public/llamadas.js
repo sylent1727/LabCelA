@@ -32,7 +32,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       ? d.activas.map((l) => `<div class="tarjeta ll-tarjeta"><div class="fila"><strong>${esc(l.titulo)}</strong>
           <span class="tenue">de ${esc(l.creador)}</span>
           <span class="tenue">${l.conectados.length ? `${l.conectados.length} adentro: ${esc(l.conectados.map((c) => c.nombre).join(', '))}` : 'nadie adentro todavía'}</span>
-          <button class="primario ll-unirme" data-ll-entrar="${l.id}">Entrar</button></div>
+          <button class="primario ll-unirme" data-ll-entrar="${l.id}">Entrar</button>
+          ${l.creador_id === yo().usuario.id || ['admin', 'dev'].includes(yo().usuario.rol) ? `<button type="button" data-ll-terminar-lista="${l.id}" title="Termina la llamada para todos">Terminar</button>` : ''}</div>
           ${l.objetivo ? `<p class="tenue">${esc(l.objetivo)}</p>` : ''}
           <p class="tenue">Invitados: ${esc([l.creador, ...l.invitados.map((i) => i.nombre)].join(', '))}</p></div>`).join('')
       : '<p class="tenue">No hay llamadas en curso. Crea una e invita a quien quieras.</p>'
@@ -781,6 +782,11 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       if (b.dataset.llEntrar) return entrar(Number(b.dataset.llEntrar))
       if (b.dataset.llDescartar) { ll.descartadas.add(Number(b.dataset.llDescartar)); return pintarEntrante(null) }
       if (b.dataset.llVer) return verAnterior(Number(b.dataset.llVer))
+      if (b.dataset.llTerminarLista) {
+        if (!confirm('¿Terminar esta llamada para todos? Quien siga adentro sale y queda en «Llamadas anteriores».')) return
+        await api('POST', `/api/llamadas/${b.dataset.llTerminarLista}/terminar`)
+        return abrir()
+      }
       if (b.dataset.llResumir) return resumir(Number(b.dataset.llResumir), $('#ll-detalle-resumen'), b)
       if (b.hasAttribute('data-ll-cerrar')) return $('#ll-dialogo').close()
       if (b.dataset.llLado) {

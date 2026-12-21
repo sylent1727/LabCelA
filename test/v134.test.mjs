@@ -414,6 +414,17 @@ test('llamadas sin eventos en vivo (un proxy los retiene): no se comprimen, y la
     assert.ok(cabeceras.primero >= 2048, `relleno de ${cabeceras.primero}`)
     await new Promise((r) => setTimeout(r, 100))
 
+    // Quien cierra los eventos en vivo (cierra la app, se cae la red) deja de contar como adentro.
+    const eA0 = eventos(url, `/api/llamadas/${l.id}/eventos`, cAna)
+    await eA0.esperar('hola')
+    const eB0 = eventos(url, `/api/llamadas/${l.id}/eventos`, cBrayan)
+    await eB0.esperar('hola')
+    eA0.cerrar()
+    assert.ok(await eB0.esperar('salio', (e) => e.id === anaId))
+    eB0.cerrar()
+    await new Promise((r) => setTimeout(r, 150))
+    assert.deepEqual((await pedir(cBrayan, 'GET', '/api/llamadas')).cuerpo.activas[0].conectados, [])
+
     // Brayan con eventos en vivo; Ana preguntando cada momento.
     const eB = eventos(url, `/api/llamadas/${l.id}/eventos`, cBrayan)
     abiertos.push(eB)
@@ -458,4 +469,5 @@ test('llamadas: elegir micrófono, bocina y cámara; respaldo si los eventos en 
   assert.match(js, /localStorage\.setItem\('ll-dispositivos'/)
   assert.match(js, /usarSondeo\(s\)/)
   assert.match(js, /\/sondeo/)
+  assert.match(js, /data-ll-terminar-lista/)
 })
