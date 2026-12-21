@@ -576,3 +576,10 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bot-ranking { margin: .4rem 0; padding-left: 1.3rem; display: grid; gap: .25rem; }
 #bots-mensajes { container-type: inline-size; }
 @container (max-width: 760px) { .bots-msg { grid-template-columns: 1fr; } .bot-chats { max-height: 32vh; } }
+
+/* Llamadas: elegir micrófono, bocina y cámara (1.34.1) */
+.ll-dispositivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .6rem; padding: .7rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); }
+.ll-dispositivos label { display: flex; flex-direction: column; gap: .25rem; font-size: .88rem; }
+.ll-dispositivos select { padding: .4rem .5rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); min-width: 0; }
+.ll-dispositivos p { grid-column: 1 / -1; margin: 0; }
+#ll-dispositivos-boton.activo { border-color: var(--acento); color: var(--acento); }

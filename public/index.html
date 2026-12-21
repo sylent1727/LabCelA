@@ -307,10 +307,17 @@
             <div class="fila ll-barra"><strong id="ll-titulo"></strong><span id="ll-info" class="tenue"></span></div>
             <div id="ll-aviso" class="ll-aviso" hidden></div>
             <div id="ll-videos" class="ll-videos"></div>
+            <div id="ll-dispositivos" class="ll-dispositivos" hidden>
+              <label>Micrófono<select id="ll-sel-micro"></select></label>
+              <label id="ll-sel-salida-caja">Bocina o audífonos<select id="ll-sel-salida"></select></label>
+              <label>Cámara<select id="ll-sel-camara"></select></label>
+              <p class="tenue">Se guarda para las siguientes llamadas en esta computadora.</p>
+            </div>
             <div class="ll-controles">
               <button type="button" id="ll-micro" class="ll-boton"></button>
               <button type="button" id="ll-camara" class="ll-boton"></button>
               <button type="button" id="ll-pantalla" class="ll-boton"></button>
+              <button type="button" id="ll-dispositivos-boton" class="ll-boton" data-ico="ajustes" title="Elegir micrófono, bocina y cámara"></button>
               <button type="button" id="ll-transcribir" class="ll-boton-texto">Transcribir</button>
               <button type="button" id="ll-ia" class="ll-boton-texto">Invitar a la IA</button>
               <button type="button" id="ll-salir" class="ll-boton ll-colgar" title="Salir de la llamada"></button>

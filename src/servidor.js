@@ -1290,6 +1290,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
   ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
   ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res))
+  // Respaldo cuando un proxy retiene los eventos en vivo: la página pregunta cada momento.
+  ruta('GET', '/api/llamadas/:id/sondeo', async (req, res, { u, p, url }) => json(res, 200, await conLlamadas().sondeo(u, p.id, (url.searchParams.get('c') || '').slice(0, 64), res)))
+  ruta('POST', '/api/llamadas/:id/soltar', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().soltar(u, String(cuerpo.clave || ''))))
   ruta('POST', '/api/llamadas/:id/senal', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().senal(u, Number(p.id), cuerpo)), { max: 128 * 1024 })
   ruta('POST', '/api/llamadas/:id/estado', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().estado(u, Number(p.id), cuerpo)))
   ruta('POST', '/api/llamadas/:id/invitar', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().invitar(u, p.id, cuerpo.usuarios)))

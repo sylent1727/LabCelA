@@ -91,9 +91,9 @@ export const AVISO_SIN_MEDIOS =
   'El micrófono y la cámara solo funcionan en la app de escritorio, en esta misma computadora (localhost) o con https. Abre LabCel IA desde la app.'
 
 // Micrófono abierto: graba cuando se le pide y avisa el volumen de cada pedacito (para el medidor y las pausas).
-export async function abrirMicrofono() {
+export async function abrirMicrofono(dispositivo = '') {
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(dispositivo ? { deviceId: { ideal: dispositivo } } : {}) },
   })
   let ctx
   try {

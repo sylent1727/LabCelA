@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 // Llamadas del equipo (1.34): video con cámara entre varias personas dentro de LabCel, con transcripción y la IA.
 // El video y el audio van DIRECTO entre las computadoras (WebRTC, cada quien con cada quien); el servidor solo
 // pasa las «señales» para conectarse (eventos en vivo por SSE) y guarda la transcripción, la guía y el resumen.
@@ -10,6 +11,12 @@ import { fechaHora, leerJson } from './orquestador.js'
 export const MAX_PARTICIPANTES = 8 // todos con todos: más allá de ~8 la red de cada computadora no alcanza
 export const HORAS_ACTIVA = 12 // una llamada sin terminar deja de salir como «en curso» después de esto (si está vacía)
 export const LATIDO_MS = 20000
+// Sin eventos en vivo (un proxy que los retiene), la página pregunta cada momento: cada pregunta espera hasta
+// SONDEO_ESPERA_MS a que haya algo, y sin preguntas en SONDEO_SUELTA_MS se da por salida.
+export const SONDEO_ESPERA_MS = 20000
+export const SONDEO_SUELTA_MS = 45000
+// Relleno al abrir los eventos: algunos proxys juntan los primeros bytes antes de mandar algo.
+const RELLENO_SSE = `: ${' '.repeat(2048)}\n\n`
 export const MAX_SENAL = 64 * 1024
 export const MAX_LINEA = 2000
 export const MAX_CONTEXTO = 60000
@@ -61,7 +68,9 @@ const leer = (t, d) => { try { return JSON.parse(t) } catch { return d } }
 
 export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, ahora = () => Date.now(), silencioMs }) {
   silencioMs = silencioMs || SILENCIO_PREGUNTA_MS
-  const salas = new Map() // id → Map(usuarioId → { res, nombre, estado, latido })
+  const salas = new Map() // id → Map(usuarioId → { enviar, cerrar, nombre, estado })
+  const sondeos = new Map() // clave → { llamada, usuario, con } (personas conectadas preguntando cada momento)
+  const finales = new Map() // clave de un sondeo cerrado → últimos eventos (p. ej. «reemplazada»)
   const esperas = new Map() // id de llamada → temporizador de una pregunta sin contestar
   const pensando = new Set() // llamadas donde la IA ya está contestando (una a la vez)
 
@@ -80,8 +89,43 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   function emitir(id, ev, { salvo = null, solo = null } = {}) {
     for (const [uid, c] of conectados(id)) {
       if (uid === salvo || (solo !== null && uid !== solo)) continue
-      try { c.res.write(`data: ${JSON.stringify(ev)}\n\n`) } catch {}
+      try { c.enviar(ev) } catch {}
     }
+  }
+
+  function revisarCupo(llamadaId, usuarioId) {
+    const sala = conectados(llamadaId)
+    if (!sala.has(usuarioId) && sala.size >= MAX_PARTICIPANTES) throw error(409, `La llamada ya tiene ${MAX_PARTICIPANTES} personas`)
+  }
+
+  // Lo común de entrar (eventos en vivo o sondeo): reemplaza la conexión anterior de la persona, manda «hola» con
+  // quiénes están y avisa a los demás.
+  function entrarSala(u, l, { enviar, cerrar }) {
+    const sala = salas.get(l.id) || new Map()
+    salas.set(l.id, sala)
+    const previa = sala.get(u.id)
+    if (previa) {
+      sala.delete(u.id)
+      try { previa.cerrar({ tipo: 'reemplazada' }) } catch {}
+      emitir(l.id, { tipo: 'salio', id: u.id })
+    }
+    const yo = { enviar, cerrar, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false } }
+    const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado }))
+    sala.set(u.id, yo)
+    if (l.creador_id !== u.id) db.prepare("UPDATE llamada_invitados SET entro = COALESCE(entro, datetime('now')) WHERE llamada_id = ? AND usuario_id = ?").run(l.id, u.id)
+    enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: ice || ICE_DE_FABRICA })
+    emitir(l.id, { tipo: 'entro', id: u.id, nombre: u.nombre, estado: yo.estado }, { salvo: u.id })
+    registrar(db, u.id, 'llamada_entro', String(l.id))
+    return yo
+  }
+
+  function salirSala(llamadaId, usuarioId, yo) {
+    const sala = salas.get(Number(llamadaId))
+    if (!sala || sala.get(usuarioId) !== yo) return // ya la reemplazó otra conexión
+    sala.delete(usuarioId)
+    try { yo.cerrar(null) } catch {}
+    if (!sala.size) salas.delete(Number(llamadaId))
+    emitir(llamadaId, { tipo: 'salio', id: usuarioId })
   }
 
   const publica = (l) => ({
@@ -225,35 +269,69 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       return { ...publica(l), lineas: lineas(l.id), ice: ice || ICE_DE_FABRICA }
     },
 
-    // Entrar: abre los eventos en vivo. Una sola conexión por persona (otra pestaña la reemplaza).
+    // Entrar: abre los eventos en vivo (SSE). Una sola conexión por persona (otra pestaña la reemplaza).
     conectar(u, id, req, res) {
       const l = exigir(u, id, { entrar: true })
       if (l.terminada) throw error(409, 'La llamada ya terminó')
-      const sala = salas.get(l.id) || new Map()
-      salas.set(l.id, sala)
-      if (!sala.has(u.id) && sala.size >= MAX_PARTICIPANTES) throw error(409, `La llamada ya tiene ${MAX_PARTICIPANTES} personas`)
-      const previa = sala.get(u.id)
-      if (previa) {
-        try { previa.res.write(`data: ${JSON.stringify({ tipo: 'reemplazada' })}\n\n`); previa.res.end() } catch {}
-        clearInterval(previa.latido)
-        sala.delete(u.id)
-        emitir(l.id, { tipo: 'salio', id: u.id })
-      }
-      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
-      const yo = { res, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false }, latido: setInterval(() => { try { res.write(': latido\n\n') } catch {} }, LATIDO_MS) }
-      const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado }))
-      sala.set(u.id, yo)
-      if (l.creador_id !== u.id) db.prepare("UPDATE llamada_invitados SET entro = COALESCE(entro, datetime('now')) WHERE llamada_id = ? AND usuario_id = ?").run(l.id, u.id)
-      res.write(`data: ${JSON.stringify({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: ice || ICE_DE_FABRICA })}\n\n`)
-      emitir(l.id, { tipo: 'entro', id: u.id, nombre: u.nombre, estado: yo.estado }, { salvo: u.id })
-      registrar(db, u.id, 'llamada_entro', String(l.id))
-      req.on('close', () => {
-        clearInterval(yo.latido)
-        if (sala.get(u.id) !== yo) return // ya la reemplazó otra conexión
-        sala.delete(u.id)
-        if (!sala.size) salas.delete(l.id)
-        emitir(l.id, { tipo: 'salio', id: u.id })
+      revisarCupo(l.id, u.id)
+      // no-transform: que el proxy (Caddy con «encode gzip», Cloudflare…) no comprima ni retenga los eventos.
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+      res.write(RELLENO_SSE)
+      const latido = setInterval(() => { try { res.write(': latido\n\n') } catch {} }, LATIDO_MS)
+      const yo = entrarSala(u, l, {
+        enviar: (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`),
+        cerrar: (ev) => { clearInterval(latido); try { if (ev) res.write(`data: ${JSON.stringify(ev)}\n\n`); res.end() } catch {} },
       })
+      const alCerrar = () => { clearInterval(latido); salirSala(l.id, u.id, yo) }
+      res.on('close', alCerrar)
+    },
+
+    // Respaldo sin eventos en vivo: la página pregunta cada momento. Sin clave = entrar (devuelve «hola»);
+    // con clave = lo que pasó desde la última pregunta (espera hasta SONDEO_ESPERA_MS si no hay nada).
+    sondeo(u, id, clave, res) {
+      if (clave) {
+        const x = sondeos.get(clave)
+        if (!x || x.usuario !== u.id || x.llamada !== Number(id)) {
+          const ultimos = finales.get(clave)
+          if (ultimos) return { clave, eventos: ultimos }
+          throw error(410, 'Esa conexión ya no está; entra de nuevo')
+        }
+        clearTimeout(x.suelta)
+        x.suelta = setTimeout(() => salirSala(x.llamada, x.usuario, x.con), SONDEO_SUELTA_MS)
+        if (x.cola.length) return { clave, eventos: x.cola.splice(0) }
+        return new Promise((resolve) => {
+          const listo = () => { clearTimeout(t); x.espera = null; resolve({ clave, eventos: x.cola.splice(0) }) }
+          const t = setTimeout(listo, SONDEO_ESPERA_MS)
+          x.espera = listo
+          res?.on?.('close', () => { if (x.espera === listo) { clearTimeout(t); x.espera = null } })
+        })
+      }
+      const l = exigir(u, id, { entrar: true })
+      if (l.terminada) throw error(409, 'La llamada ya terminó')
+      revisarCupo(l.id, u.id)
+      const nueva = crypto.randomBytes(12).toString('hex')
+      const x = { llamada: l.id, usuario: u.id, cola: [], espera: null, suelta: null }
+      const avisar = () => x.espera?.()
+      x.con = entrarSala(u, l, {
+        enviar: (ev) => { x.cola.push(ev); if (x.cola.length > 500) x.cola.splice(0, x.cola.length - 500); avisar() },
+        cerrar: (ev) => {
+          clearTimeout(x.suelta)
+          sondeos.delete(nueva)
+          finales.set(nueva, [...x.cola, ...(ev ? [ev] : [])])
+          setTimeout(() => finales.delete(nueva), 120000).unref?.()
+          if (x.espera) { x.cola.push(...(ev ? [ev] : [])); avisar() }
+        },
+      })
+      sondeos.set(nueva, x)
+      x.suelta = setTimeout(() => salirSala(x.llamada, x.usuario, x.con), SONDEO_SUELTA_MS)
+      return { clave: nueva, eventos: x.cola.splice(0) }
+    },
+
+    // Salir a propósito del modo sondeo (al colgar).
+    soltar(u, clave) {
+      const x = sondeos.get(clave)
+      if (x && x.usuario === u.id) salirSala(x.llamada, x.usuario, x.con)
+      return { ok: true }
     },
 
     // Señales de WebRTC (oferta, respuesta, candidatos): el servidor solo las pasa a esa persona.
@@ -402,7 +480,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       if (l.creador_id !== u.id && !esAdmin(u)) throw error(403, 'Solo quien creó la llamada (o un admin) la termina para todos')
       db.prepare("UPDATE llamadas SET terminada = COALESCE(terminada, datetime('now')) WHERE id = ?").run(l.id)
       emitir(l.id, { tipo: 'fin', por: u.nombre })
-      for (const c of conectados(l.id).values()) { clearInterval(c.latido); try { c.res.end() } catch {} }
+      for (const c of conectados(l.id).values()) { try { c.cerrar(null) } catch {} }
       salas.delete(l.id)
       clearTimeout(esperas.get(l.id))
       esperas.delete(l.id)

@@ -381,3 +381,81 @@ test('bots: banco de fotos, mensajes de los perfiles con respuesta desde LabCel,
     fs.rmSync(datos, { recursive: true, force: true })
   }
 })
+
+test('llamadas sin eventos en vivo (un proxy los retiene): no se comprimen, y la página puede preguntar cada momento', async () => {
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-134d-'))
+  const db = abrirBase(':memory:')
+  crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', rol: 'admin' })
+  const anaId = crearUsuario(db, { usuario: 'ana', nombre: 'Ana', clave: 'clave-ana-12', rol: 'miembro' })
+  const falso = proveedorFalso('x', () => ({ texto: 'ok' }))
+  const config = { puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [path.join(datos, 'skills')], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }
+  const { servidor } = armar(config, { db, cabeza: falso, obrero: falso, navegador: {}, actualizaciones: { olvidar() {}, ultimo: async () => ({}) } })
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${servidor.address().port}`
+  const abiertos = []
+  try {
+    const entrar = async (usuario, clave) => (await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mesa': '1' }, body: JSON.stringify({ usuario, clave }) })).headers.get('set-cookie').split(';')[0]
+    const cBrayan = await entrar('brayan', 'clave-brayan-1')
+    const cAna = await entrar('ana', 'clave-ana-12')
+    const pedir = async (cookie, metodo, ruta, cuerpo) => {
+      const r = await fetch(url + ruta, { method: metodo, headers: { cookie, 'content-type': 'application/json', 'x-mesa': '1' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined })
+      return { status: r.status, cuerpo: await r.json() }
+    }
+    const { cuerpo: l } = await pedir(cBrayan, 'POST', '/api/llamadas', { titulo: 'Prueba', invitados: [anaId] })
+
+    // Eventos en vivo: «no-transform» (Caddy con encode gzip y Cloudflare no los comprimen ni retienen) y relleno al inicio.
+    const cabeceras = await new Promise((ok) => {
+      const req = http.get(`${url}/api/llamadas/${l.id}/eventos`, { headers: { cookie: cBrayan } }, (res) => {
+        res.setEncoding('utf8')
+        res.once('data', (t) => { ok({ cc: res.headers['cache-control'], primero: t.length }); req.destroy() })
+      })
+    })
+    assert.match(cabeceras.cc, /no-transform/)
+    assert.ok(cabeceras.primero >= 2048, `relleno de ${cabeceras.primero}`)
+    await new Promise((r) => setTimeout(r, 100))
+
+    // Brayan con eventos en vivo; Ana preguntando cada momento.
+    const eB = eventos(url, `/api/llamadas/${l.id}/eventos`, cBrayan)
+    abiertos.push(eB)
+    await eB.esperar('hola')
+    const r1 = (await pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo`)).cuerpo
+    assert.equal(r1.eventos[0].tipo, 'hola')
+    assert.deepEqual(r1.eventos[0].otros.map((o) => o.nombre), ['Brayan'])
+    assert.equal((await eB.esperar('entro')).nombre, 'Ana')
+    // Una señal de Brayan le llega a Ana en su siguiente pregunta (la pregunta espera a que haya algo).
+    const esperando = pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo?c=${r1.clave}`)
+    await new Promise((r) => setTimeout(r, 150))
+    await pedir(cBrayan, 'POST', `/api/llamadas/${l.id}/senal`, { para: anaId, datos: { tipo: 'oferta', sdp: { type: 'offer', sdp: 'v=0' } } })
+    const r2 = (await esperando).cuerpo
+    assert.deepEqual(r2.eventos.map((e) => [e.tipo, e.datos?.tipo]), [['senal', 'oferta']])
+    // Ana también manda señales y estado.
+    assert.equal((await pedir(cAna, 'POST', `/api/llamadas/${l.id}/senal`, { para: 1, datos: { tipo: 'respuesta' } })).status, 200)
+    assert.equal((await eB.esperar('senal')).datos.tipo, 'respuesta')
+    assert.equal((await pedir(cBrayan, 'GET', '/api/servidor/ocupado')).cuerpo.llamadas, 1)
+    // Clave que no existe: entrar de nuevo.
+    assert.equal((await pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo?c=nada`)).status, 410)
+    // Colgar: Brayan ve que salió.
+    await pedir(cAna, 'POST', `/api/llamadas/${l.id}/soltar`, { clave: r1.clave })
+    assert.ok(await eB.esperar('salio', (e) => e.id === anaId))
+    // Vuelve a entrar y Brayan termina: a Ana le llega «fin».
+    const r3 = (await pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo`)).cuerpo
+    await pedir(cBrayan, 'POST', `/api/llamadas/${l.id}/terminar`)
+    const r4 = (await pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo?c=${r3.clave}`)).cuerpo
+    assert.ok(r4.eventos.some((e) => e.tipo === 'fin'))
+    assert.equal((await pedir(cAna, 'GET', `/api/llamadas/${l.id}/sondeo`)).status, 409)
+  } finally {
+    for (const a of abiertos) a.cerrar()
+    servidor.close()
+    fs.rmSync(datos, { recursive: true, force: true })
+  }
+})
+
+test('llamadas: elegir micrófono, bocina y cámara; respaldo si los eventos en vivo no llegan', () => {
+  const js = fs.readFileSync(new URL('../public/llamadas.js', import.meta.url), 'utf8')
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
+  for (const id of ['ll-dispositivos-boton', 'll-sel-micro', 'll-sel-salida', 'll-sel-camara']) assert.ok(html.includes(`id="${id}"`), id)
+  assert.match(js, /setSinkId/)
+  assert.match(js, /localStorage\.setItem\('ll-dispositivos'/)
+  assert.match(js, /usarSondeo\(s\)/)
+  assert.match(js, /\/sondeo/)
+})

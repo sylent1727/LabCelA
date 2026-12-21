@@ -9,6 +9,7 @@ export const GUIA_SOLA_MS = 5 * 60 * 1000
 export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestana }) {
   const fechaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(0, 16) : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }
   const ll = { sala: null, entrantesVistos: new Set(), descartadas: new Set(), reloj: null }
+  try { ll.disp = JSON.parse(localStorage.getItem('ll-dispositivos') || '{}') || {} } catch { ll.disp = {} }
 
   // ---------- pestaña: lista, nueva llamada, anteriores ----------
   async function abrir() {
@@ -138,10 +139,10 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     $('#ll-aviso').hidden = true
     // Cámara y micrófono: si no hay cámara, solo micrófono; si tampoco, entra a escuchar.
     try {
-      s.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 } } })
+      s.local = await navigator.mediaDevices.getUserMedia({ audio: audioCon(ll.disp.micro, 'ideal'), video: videoCon(ll.disp.camara, 'ideal') })
     } catch {
       try {
-        s.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        s.local = await navigator.mediaDevices.getUserMedia({ audio: audioCon(ll.disp.micro, 'ideal') })
         aviso('No se encontró la cámara (o no se dio permiso): entras solo con micrófono.')
       } catch {
         s.local = new MediaStream()
@@ -167,9 +168,130 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       aviso(e.message)
       return salir()
     }
+    conectarEventos(s)
+  }
+
+  // ---------- conexión con el servidor ----------
+  // Primero eventos en vivo (SSE). Si en 6 s no llega el «hola» (un proxy que los retiene, como Caddy comprimiendo)
+  // o fallan antes de llegar, la página pregunta cada momento (/sondeo). Lo de la llamada funciona igual.
+  function conectarEventos(s) {
     s.eventos = new EventSource(`/api/llamadas/${s.id}/eventos`)
-    s.eventos.onmessage = (m) => { try { alEvento(s, JSON.parse(m.data)) } catch (e) { console.error(e) } }
-    s.eventos.onerror = () => { if (ll.sala === s) { s.reconectando = true; aviso('Se cortó la conexión con el servidor; reconectando…') } }
+    s.eventos.onmessage = (m) => {
+      s.vivo = true
+      clearTimeout(s.esperaHola)
+      try { alEvento(s, JSON.parse(m.data)) } catch (e) { console.error(e) }
+    }
+    s.eventos.onerror = () => {
+      if (ll.sala !== s) return
+      if (!s.vivo) return usarSondeo(s)
+      s.reconectando = true
+      aviso('Se cortó la conexión con el servidor; reconectando…')
+    }
+    s.esperaHola = setTimeout(() => { if (ll.sala === s && !s.vivo) usarSondeo(s) }, 6000)
+  }
+
+  async function usarSondeo(s) {
+    if (s.sondeo) return
+    s.sondeo = true
+    clearTimeout(s.esperaHola)
+    s.eventos?.close()
+    s.eventos = null
+    let clave = ''
+    while (ll.sala === s) {
+      try {
+        const r = await fetch(`/api/llamadas/${s.id}/sondeo${clave ? `?c=${clave}` : ''}`, { credentials: 'same-origin', cache: 'no-store' })
+        if (ll.sala !== s) break
+        if (r.status === 410) { clave = ''; continue }
+        const d = await r.json().catch(() => ({}))
+        if ([401, 403, 404, 409].includes(r.status)) {
+          await salir()
+          return alert(d.error || 'Ya no puedes estar en esta llamada.')
+        }
+        if (!r.ok) throw new Error(d.error || `Error ${r.status}`)
+        clave = d.clave
+        s.clave = clave
+        for (const ev of d.eventos || []) {
+          if (ll.sala !== s) break
+          await alEvento(s, ev)
+        }
+      } catch {
+        if (ll.sala !== s) break
+        s.reconectando = true
+        aviso('Se cortó la conexión con el servidor; reconectando…')
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+    }
+  }
+
+  // ---------- micrófono, bocina y cámara ----------
+  const audioCon = (id, modo = 'exact') => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(id ? { deviceId: { [modo]: id } } : {}) })
+  const videoCon = (id, modo = 'exact') => ({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 }, ...(id ? { deviceId: { [modo]: id } } : {}) })
+  const guardarDisp = () => { try { localStorage.setItem('ll-dispositivos', JSON.stringify(ll.disp)) } catch {} }
+  const puedeSalida = () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+
+  async function pintarDispositivos() {
+    let lista = []
+    try { lista = await navigator.mediaDevices.enumerateDevices() } catch {}
+    const s = ll.sala
+    const actual = {
+      micro: s?.mic?.getSettings?.().deviceId || ll.disp.micro || 'default',
+      camara: s?.cam?.getSettings?.().deviceId || ll.disp.camara || '',
+      salida: ll.disp.salida || 'default',
+    }
+    const opciones = (tipo, sel, nombre) => {
+      const de = lista.filter((d) => d.kind === tipo && d.deviceId)
+      return de.map((d, i) => `<option value="${esc(d.deviceId)}"${d.deviceId === sel ? ' selected' : ''}>${esc(d.label || `${nombre} ${i + 1}`)}</option>`).join('')
+    }
+    $('#ll-sel-micro').innerHTML = opciones('audioinput', actual.micro, 'Micrófono') || '<option value="">No se encontró micrófono</option>'
+    $('#ll-sel-camara').innerHTML = opciones('videoinput', actual.camara, 'Cámara') || '<option value="">No se encontró cámara</option>'
+    $('#ll-sel-salida').innerHTML = opciones('audiooutput', actual.salida, 'Bocina') || '<option value="default">La de siempre</option>'
+    $('#ll-sel-salida-caja').hidden = !puedeSalida()
+  }
+
+  async function cambiarMicro(id) {
+    ll.disp.micro = id
+    guardarDisp()
+    const s = ll.sala
+    if (!s || !id) return
+    const nueva = (await navigator.mediaDevices.getUserMedia({ audio: audioCon(id) })).getAudioTracks()[0]
+    if (ll.sala !== s) return nueva.stop()
+    const habia = !!s.mic
+    if (s.mic) { s.local.removeTrack(s.mic); s.mic.stop() }
+    s.local.addTrack(nueva)
+    s.mic = nueva
+    if (!habia) s.estado.micro = true
+    cambiarPistas(s)
+    if (s.transcribir && s.oyendo) { dejarDeEscuchar(s); escucharMiVoz(s) }
+  }
+
+  async function cambiarCamara(id) {
+    ll.disp.camara = id
+    guardarDisp()
+    const s = ll.sala
+    if (!s || !id) return
+    // La cámara anterior se suelta primero (algunas computadoras no abren dos a la vez).
+    const habia = !!s.cam
+    if (s.cam) { s.local.removeTrack(s.cam); s.cam.stop(); s.cam = null }
+    try {
+      const nueva = (await navigator.mediaDevices.getUserMedia({ video: videoCon(id) })).getVideoTracks()[0]
+      if (ll.sala !== s) return nueva.stop()
+      s.local.addTrack(nueva)
+      s.cam = nueva
+      if (!habia) s.estado.camara = true
+    } finally {
+      if (ll.sala === s) cambiarPistas(s)
+    }
+  }
+
+  async function cambiarSalida(id) {
+    ll.disp.salida = id
+    guardarDisp()
+    for (const v of document.querySelectorAll('#ll-videos .ll-mosaico:not(.propio) video')) await ponerSalida(v)
+  }
+
+  async function ponerSalida(v) {
+    if (!puedeSalida() || !ll.disp.salida) return
+    try { await v.setSinkId(ll.disp.salida === 'default' ? '' : ll.disp.salida) } catch (e) { console.warn('salida de audio', e) }
   }
 
   function aviso(t) {
@@ -373,6 +495,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     m.querySelector('.ll-nombre-texto').textContent = nombre
     m.querySelector('.ll-inicial').textContent = String(nombre || '?').trim().charAt(0).toUpperCase()
     m.querySelector('video').srcObject = propio ? new MediaStream(stream.getVideoTracks()) : stream
+    if (!propio) ponerSalida(m.querySelector('video'))
     acomodarMosaicos()
   }
 
@@ -461,7 +584,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     s.oyendo = control
     let mic
     try {
-      mic = await abrirMicrofono()
+      mic = await abrirMicrofono(s.mic?.getSettings?.().deviceId || ll.disp.micro || '')
     } catch {
       s.oyendo = null
       return agregarNota('No pude usar tu micrófono para transcribir.')
@@ -635,7 +758,11 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     const s = ll.sala
     if (!s) return
     ll.sala = null
+    clearTimeout(s.esperaHola)
     s.eventos?.close()
+    if (s.sondeo && s.clave) api('POST', `/api/llamadas/${s.id}/soltar`, { clave: s.clave }).catch(() => {})
+    $('#ll-dispositivos').hidden = true
+    $('#ll-dispositivos-boton').classList.remove('activo')
     dejarDeEscuchar(s)
     for (const id of [...s.pares.keys()]) quitarPar(s, id)
     s.local?.getTracks().forEach((t) => t.stop())
@@ -667,6 +794,13 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
         case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } return
         case 'll-pantalla': return alternarPantalla()
+        case 'll-dispositivos-boton': {
+          const panel = $('#ll-dispositivos')
+          panel.hidden = !panel.hidden
+          b.classList.toggle('activo', !panel.hidden)
+          if (!panel.hidden) pintarDispositivos()
+          return
+        }
         case 'll-salir': return salir()
         case 'll-terminar':
           if (s && confirm('¿Terminar la llamada para todos?')) await api('POST', `/api/llamadas/${s.id}/terminar`)
@@ -725,6 +859,14 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   })
 
   window.addEventListener('beforeunload', () => { if (ll.sala) ll.sala.eventos?.close() })
+
+  const alCambiarDisp = (fn) => async (ev) => {
+    try { await fn(ev.target.value) } catch (e) { aviso(`No se pudo cambiar: ${e.message}`); pintarDispositivos() }
+  }
+  $('#ll-sel-micro').addEventListener('change', alCambiarDisp(cambiarMicro))
+  $('#ll-sel-camara').addEventListener('change', alCambiarDisp(cambiarCamara))
+  $('#ll-sel-salida').addEventListener('change', alCambiarDisp(cambiarSalida))
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!$('#ll-dispositivos').hidden) pintarDispositivos() })
 
   return { abrir, revisarEntrantes, entrar, enLlamada: () => !!ll.sala }
 }
