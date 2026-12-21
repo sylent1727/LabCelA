@@ -1,5 +1,5 @@
 {
-  "1.33.0": "Pestaña «Bots» (admin): cómo va cada perfil de los bots de Facebook (bien, sesión cerrada, pide verificación, error o PC sin reporte), lo que hizo hoy, pausar o reanudar cada cuenta y cambiar sus mensajes, horario y las promociones de Marketplace sin tocar código.",
+  "1.33.1": "Pestaña «Bots» (admin): cómo va cada perfil de los bots de Facebook (bien, sesión cerrada, pide verificación, error o PC sin reporte), lo que hizo hoy, pausar o reanudar cada cuenta y cambiar sus mensajes, horario y las promociones de Marketplace sin tocar código.",
   "1.32.27": "El chat de cada ventana guarda todo su historial: sube o pulsa «Ver mensajes anteriores» para ver lo de antes, aunque Claude se haya reiniciado. Separadores por día y el resumen de Claude se ve como un aviso corto.",
   "1.32.26": "La app se actualiza sola: busca cada 15 minutos y se instala cuando dejas la computadora unos minutos o al cerrarla. En el Chat puedes preguntarle a cualquiera de tus ventanas (p. ej. por qué el CRM hizo algo). Mac: «Reparar» los permisos que macOS deja de reconocer tras actualizar.",
   "1.32.25": "Mac: al abrir la app por primera vez sale «Permisos de la Mac» para dar todos los permisos de una vez (antes los pedía uno por uno a media tarea). También en el menú LabCel IA.",
