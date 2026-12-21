@@ -1,6 +1,8 @@
 # Construye los instaladores de LabCel IA para Windows (.exe) y Mac (.dmg, Apple Silicon e Intel).
 # Se corre a mano (pestaña Actions → «Construir app» → Run workflow) o al subir una etiqueta v1.2.3.
 # Los instaladores quedan en «Artifacts» de la corrida (y en un Release si fue por etiqueta).
+# Herramientas con Node 24 (2026-12): checkout v7, setup-node v7, upload-artifact v7, download-artifact v8,
+# action-gh-release v3 (las v4/v2 usaban Node 20, que GitHub retira).
 name: Construir app
 on:
   workflow_dispatch:
@@ -19,8 +21,8 @@ jobs:
         os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -46,7 +48,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: LabCel-IA-${{ runner.os }}
           path: |
@@ -55,10 +57,29 @@ jobs:
             dist/*.blockmap
             dist/latest*.yml
           if-no-files-found: error
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+  # El Release lo publica UNA sola tarea y solo si Windows y Mac compilaron bien. Antes cada sistema publicaba el suyo:
+  # en 1.32.18 y 1.32.19 falló la Mac y salió un Release solo con Windows (el servidor se actualizó y las Mac no
+  # encontraban latest-mac.yml). Si algo falla, no hay Release: se arregla y se sube otra etiqueta.
+  publicar:
+    needs: construir
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
         with:
+          pattern: LabCel-IA-*
+          merge-multiple: true
+          path: dist
+      - name: Revisar que estén los dos sistemas
+        run: |
+          ls -l dist
+          for f in 'dist/*.exe' 'dist/*.dmg' dist/latest.yml dist/latest-mac.yml; do
+            ls $f > /dev/null 2>&1 || { echo "::error::Falta $f: no se publica un Release a medias"; exit 1; }
+          done
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        with:
+          fail_on_unmatched_files: true
           files: |
             dist/*.exe
             dist/*.dmg
