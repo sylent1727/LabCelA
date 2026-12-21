@@ -298,7 +298,7 @@ async function capturaWin() {
 // ---------------------------------------------------------------------------------------------------------------
 // Mac: osascript -l JavaScript. Necesita permisos de Accesibilidad (ver y controlar) y Grabación de pantalla (captura).
 const PERMISO_MAC =
-  'macOS no dio permiso. Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad (y Grabación de pantalla para capturas) y activa LabCel IA; luego vuelve a intentar.'
+  'macOS no dio permiso. En la app LabCel IA abre el menú «LabCel IA → Permisos de la Mac…» y da los que falten (o en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad y Grabación de pantalla, activa LabCel IA); luego vuelve a intentar.'
 function jxa(cuerpo, args = {}) {
   const script = `function run(argv) { const a = JSON.parse(argv[0]); ${cuerpo} }`
   return new Promise((resolve, reject) => {

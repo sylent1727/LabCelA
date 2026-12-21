@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Permisos de la Mac</title>
+<style>
+  :root { --fondo: #f6f5f2; --panel: #fff; --borde: #e3e0d8; --texto: #1f1d1a; --tenue: #6d6a63; --acento: #b5532c; --ok: #2f7d4f; --mal: #b42318; }
+  @media (prefers-color-scheme: dark) { :root { --fondo: #171614; --panel: #201f1c; --borde: #34322d; --texto: #ece9e2; --tenue: #a09c93; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px 24px; font: 14px/1.45 -apple-system, system-ui, sans-serif; background: var(--fondo); color: var(--texto); }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; color: var(--tenue); }
+  .aviso { border: 1px solid var(--mal); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; color: var(--texto); }
+  ul { list-style: none; padding: 0; margin: 0 0 14px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); }
+  li { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--borde); }
+  li:first-child { border-top: 0; }
+  .txt { flex: 1; min-width: 0; }
+  .txt b { display: block; }
+  .txt small { color: var(--tenue); }
+  .estado { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--borde); color: var(--tenue); white-space: nowrap; }
+  .estado.si { color: var(--ok); border-color: var(--ok); }
+  .estado.no { color: var(--mal); border-color: var(--mal); }
+  button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--acento); }
+  button.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+  button:disabled { opacity: .6; cursor: default; }
+  .fila { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  .fila .tenue { flex: 1; color: var(--tenue); font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>Permisos de la Mac</h1>
+  <p>Para que LabCel IA pueda trabajar en tu Mac sin detenerse a media tarea, dale estos permisos de una vez. macOS te preguntará por cada uno: contesta <b>Permitir</b> o <b>Aceptar</b>. Si te abre Ajustes, activa <b>LabCel IA</b> en esa lista.</p>
+  <div id="aviso" class="aviso" hidden></div>
+  <ul id="lista"></ul>
+  <div class="fila">
+    <span class="tenue" id="nota"></span>
+    <button type="button" id="revisar">Revisar de nuevo</button>
+    <button type="button" id="cerrar">Ahora no</button>
+    <button type="button" id="todos" class="primario">Dar todos los permisos</button>
+  </div>
+<script>
+  const $ = (s) => document.querySelector(s)
+  const ETIQUETA = { si: 'Listo', no: 'Falta', '?': 'Sin revisar' }
+  let datos = null
+  function pintar() {
+    const { lista, estados, perdidos } = datos
+    $('#lista').replaceChildren(
+      ...lista.map((p) => {
+        const li = document.createElement('li')
+        const txt = document.createElement('div')
+        txt.className = 'txt'
+        const b = document.createElement('b')
+        b.textContent = p.nombre
+        const small = document.createElement('small')
+        small.textContent = p.para + (p.reiniciar ? ' (después de activarlo, cierra y abre LabCel IA)' : '')
+        txt.append(b, small)
+        const e = estados[p.id] || '?'
+        const est = document.createElement('span')
+        est.className = 'estado ' + (e === 'si' ? 'si' : e === 'no' ? 'no' : '')
+        est.textContent = ETIQUETA[e]
+        li.append(txt, est)
+        if (e !== 'si') {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.textContent = e === 'no' ? 'Abrir Ajustes' : 'Dar permiso'
+          btn.addEventListener('click', async () => {
+            btn.disabled = true
+            if (e === 'no') await window.permisosMac.ajustes(p.id)
+            else await window.permisosMac.pedir(p.id)
+            await cargar()
+          })
+          li.append(btn)
+        }
+        return li
+      }),
+    )
+    const aviso = $('#aviso')
+    aviso.hidden = !perdidos.length
+    if (perdidos.length) {
+      const nombres = lista.filter((p) => perdidos.includes(p.id)).map((p) => p.nombre).join(' y ')
+      aviso.textContent = `Después de actualizar la app, macOS dejó de reconocer: ${nombres}. En Ajustes puede verse activado, pero ya no sirve. Selecciona LabCel IA en esa lista, quítalo con el botón «−» y vuelve a darle el permiso.`
+    }
+    const faltan = lista.filter((p) => estados[p.id] !== 'si').length
+    $('#todos').hidden = !faltan
+    $('#cerrar').textContent = faltan ? 'Ahora no' : 'Listo'
+    $('#nota').textContent = faltan ? '' : 'Ya tiene todos los permisos.'
+  }
+  async function cargar() {
+    datos = await window.permisosMac.estado()
+    pintar()
+  }
+  $('#todos').addEventListener('click', async () => {
+    const b = $('#todos')
+    b.disabled = true
+    b.textContent = 'Pidiendo… contesta a macOS'
+    try {
+      await window.permisosMac.pedirTodos()
+    } finally {
+      b.disabled = false
+      b.textContent = 'Dar todos los permisos'
+      await cargar()
+    }
+  })
+  $('#revisar').addEventListener('click', cargar)
+  $('#cerrar').addEventListener('click', () => window.permisosMac.cerrar())
+  window.addEventListener('focus', cargar) // al regresar de Ajustes se ve lo nuevo
+  cargar()
+</script>
+</body>
+</html>

@@ -14,5 +14,8 @@
     <true/>
     <key>com.apple.security.device.camera</key>
     <true/>
+    <!-- Controlar «System Events» (ver y manejar la app al frente desde «Mi PC») -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
   </dict>
 </plist>

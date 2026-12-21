@@ -20,6 +20,8 @@ const { origenTrasRedireccion } = require('./origen.cjs')
 const { textoProgreso } = require('./progreso.cjs')
 const macActualizar = require('./mac-actualizar.cjs')
 const huella = require('./huella.cjs')
+const permisosMac = require('./permisos-mac.cjs')
+const { execFile } = require('node:child_process')
 
 const RAIZ = path.join(__dirname, '..')
 const ARCHIVO_CONF = () => path.join(app.getPath('userData'), 'labcel.json')
@@ -766,6 +768,82 @@ async function cambiarServidor() {
   mostrarInicio()
 }
 
+// ---------- permisos de la Mac (1.32.25) ----------
+// macOS pedía cada permiso a media tarea. Esta ventana los pide todos juntos: sale la primera vez que se abre la app y
+// cuando una actualización hizo que macOS olvidara alguno (la app no tiene firma de Apple). También en el menú.
+let ventanaPermisos = null
+let ultimosPermisos = {}
+const depsPermisos = () => ({
+  systemPreferences,
+  ejecutar: (cmd, args) => new Promise((ok, mal) => execFile(cmd, args, { timeout: 120000 }, (e) => (e ? mal(e) : ok()))),
+  leerCarpeta: (ruta) => fs.promises.readdir(ruta),
+  borrar: (ruta) => fs.promises.rm(ruta, { force: true }),
+  abrir: (url) => shell.openExternal(url),
+  casa: os.homedir(),
+  temporal: os.tmpdir(),
+})
+const desdePermisos = (e) => !!ventanaPermisos && !ventanaPermisos.isDestroyed() && e.sender === ventanaPermisos.webContents
+function guardarPermisos(estados, pedidos) {
+  ultimosPermisos = { ...ultimosPermisos, ...estados }
+  conf.permisosMac = { ...permisosMac.recordar(conf.permisosMac, ultimosPermisos), pedidos: !!(pedidos || conf.permisosMac?.pedidos) }
+  guardarConf(conf)
+}
+function abrirPermisosMac() {
+  if (process.platform !== 'darwin') return
+  if (ventanaPermisos && !ventanaPermisos.isDestroyed()) return ventanaPermisos.focus()
+  ventanaPermisos = new BrowserWindow({
+    width: 620,
+    height: 640,
+    title: 'Permisos de la Mac',
+    backgroundColor: '#f6f5f2',
+    webPreferences: { preload: path.join(__dirname, 'permisos-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  })
+  ventanaPermisos.setMenuBarVisibility(false)
+  ventanaPermisos.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  ventanaPermisos.webContents.on('will-navigate', (e) => e.preventDefault())
+  ventanaPermisos.loadFile(path.join(__dirname, 'permisos-mac.html'))
+  // Cerrarla (con «Ahora no» o la X) cuenta como vista: no vuelve a salir sola salvo que se pierda un permiso.
+  ventanaPermisos.on('closed', () => {
+    ventanaPermisos = null
+    guardarPermisos({})
+  })
+}
+async function revisarPermisosAlAbrir() {
+  if (process.platform !== 'darwin') return
+  const estados = await permisosMac.revisar(depsPermisos(), { aFondo: !!conf.permisosMac?.pedidos })
+  ultimosPermisos = estados
+  if (permisosMac.debeMostrar(conf.permisosMac, estados)) abrirPermisosMac()
+  else guardarPermisos(estados)
+}
+ipcMain.handle('permisosMac:estado', async (e) => {
+  if (!desdePermisos(e)) throw new Error('No permitido')
+  const estados = await permisosMac.revisar(depsPermisos(), { aFondo: !!conf.permisosMac?.pedidos })
+  const perdidos = permisosMac.perdidos(conf.permisosMac, estados)
+  ultimosPermisos = estados
+  return { lista: permisosMac.PERMISOS, estados, perdidos }
+})
+ipcMain.handle('permisosMac:pedirTodos', async (e) => {
+  if (!desdePermisos(e)) throw new Error('No permitido')
+  const estados = await permisosMac.pedirTodos(depsPermisos(), ultimosPermisos)
+  guardarPermisos(estados, true)
+  return estados
+})
+ipcMain.handle('permisosMac:pedir', async (e, id) => {
+  if (!desdePermisos(e)) throw new Error('No permitido')
+  const estado = await permisosMac.pedir(id, depsPermisos())
+  guardarPermisos({ [id]: estado }, true)
+  return estado
+})
+ipcMain.handle('permisosMac:ajustes', async (e, id) => {
+  if (!desdePermisos(e)) throw new Error('No permitido')
+  const p = permisosMac.PERMISOS.find((x) => x.id === id)
+  if (p) await shell.openExternal(permisosMac.AJUSTES + p.ajustes)
+})
+ipcMain.handle('permisosMac:cerrar', async (e) => {
+  if (!desdePermisos(e)) throw new Error('No permitido')
+  ventanaPermisos?.close()
+})
+
 // ---------- menú ----------
 function armarMenu() {
   const mac = process.platform === 'darwin'
@@ -790,6 +868,7 @@ function armarMenu() {
         },
         { type: 'separator' },
         { label: 'Buscar actualizaciones…', click: () => buscarActualizacion(true) },
+        ...(mac ? [{ label: 'Permisos de la Mac…', click: () => abrirPermisosMac() }] : []),
         { label: 'Restaurar respaldo…', enabled: conf.modo === 'local', click: () => restaurarDesdeMenu() },
         {
           label: 'Abrir al encender la computadora',
@@ -886,6 +965,8 @@ else {
     armarMenu()
     confirmarActualizacionServidor()
     revisarInstalacion().catch(() => {})
+    // Mac: los permisos de una vez al abrir (no a media tarea). Unos segundos después, ya con la ventana lista.
+    setTimeout(() => revisarPermisosAlAbrir().catch(() => {}), 3000)
     // Buscar actualizaciones al rato de abrir y luego cada 6 horas; si es el servidor, instalar de madrugada.
     setTimeout(() => buscarActualizacion(false), 30e3)
     setInterval(() => buscarActualizacion(false), 6 * 3600e3)
