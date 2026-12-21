@@ -66,7 +66,24 @@ const esAdmin = (u) => ['admin', 'dev'].includes(u?.rol)
 const horaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(11, 16) : d.toTimeString().slice(0, 5) }
 const leer = (t, d) => { try { return JSON.parse(t) } catch { return d } }
 
-export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, ahora = () => Date.now(), silencioMs }) {
+// Clave temporal de TURN (la «REST API» de coturn con use-auth-secret): usuario = «vence:id», clave = HMAC-SHA1 del
+// usuario con el secreto, en base64. Vence en HORAS_TURN; el secreto nunca sale del servidor.
+export const HORAS_TURN = 12
+export function claveTurn(secreto, usuarioId, ahoraMs = Date.now()) {
+  const username = `${Math.floor(ahoraMs / 1000) + HORAS_TURN * 3600}:${usuarioId}`
+  return { username, credential: crypto.createHmac('sha1', secreto).update(username).digest('base64') }
+}
+
+export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs }) {
+  // STUN (encontrarse a través del router) + el relevo TURN si está configurado (pasa el video cuando la red no deja
+  // conectarse directo: oficinas, datos del celular, routers sin «hairpin»).
+  const iceDe = (u) => {
+    const lista = [...(ice || ICE_DE_FABRICA)]
+    let t = null
+    try { t = turn() } catch {}
+    if (t) lista.push({ urls: t.urls, ...claveTurn(t.secreto, u.id, ahora()) })
+    return lista
+  }
   silencioMs = silencioMs || SILENCIO_PREGUNTA_MS
   const salas = new Map() // id → Map(usuarioId → { enviar, cerrar, nombre, estado })
   const sondeos = new Map() // clave → { llamada, usuario, con } (personas conectadas preguntando cada momento)
@@ -113,7 +130,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado }))
     sala.set(u.id, yo)
     if (l.creador_id !== u.id) db.prepare("UPDATE llamada_invitados SET entro = COALESCE(entro, datetime('now')) WHERE llamada_id = ? AND usuario_id = ?").run(l.id, u.id)
-    enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: ice || ICE_DE_FABRICA })
+    enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: iceDe(u) })
     emitir(l.id, { tipo: 'entro', id: u.id, nombre: u.nombre, estado: yo.estado }, { salvo: u.id })
     registrar(db, u.id, 'llamada_entro', String(l.id))
     return yo
@@ -266,7 +283,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
 
     detalle(u, id) {
       const l = exigir(u, id)
-      return { ...publica(l), lineas: lineas(l.id), ice: ice || ICE_DE_FABRICA }
+      return { ...publica(l), lineas: lineas(l.id), ice: iceDe(u) }
     },
 
     // Entrar: abre los eventos en vivo (SSE). Una sola conexión por persona (otra pestaña la reemplaza).

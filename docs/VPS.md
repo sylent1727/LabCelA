@@ -124,6 +124,14 @@ sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d ia.
 
 Prueba: abre `https://ia.tuempresa.com` en el navegador. Debe salir LabCel IA con candado.
 
+**Relevo para las llamadas (recomendado):** sin él, dos computadoras en redes que no dejan conectarse directo (oficinas, datos del celular) se ven en la llamada pero no se conectan. Instálalo en el mismo VPS (coturn; conserva su secreto si lo vuelves a correr y LabCel lo guarda cifrado):
+
+```bash
+sudo bash /opt/labcel-ia/despliegue/instalar-turn.sh
+```
+
+Si el proveedor del VPS tiene firewall en su panel, abre ahí 3478 (UDP y TCP) y 49160-49200 (UDP). Con un proxy de Cloudflare (nube naranja) en el dominio el relevo no pasa: usa `instalar-turn.sh <otro-subdominio-sin-proxy>`.
+
 ## 5. Pasar tus datos (el respaldo del paso 1)
 
 Desde tu computadora (Mac: app Terminal; Windows: PowerShell), sube el respaldo al VPS:

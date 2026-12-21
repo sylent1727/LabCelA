@@ -12,6 +12,9 @@
 //        conecta el Claude Code de esta misma máquina, sin la app (p. ej. el de los agentes en el VPS)
 //   sudo node src/cli.js ventanas --cuenta <cuenta-linux> --usuario <admin> [--solo a,b] [--fondo] [--codex] [--quitar]
 //        comparte sus ventanas de tmux (Claude Code) en la pestaña «Ventanas»
+//   node src/cli.js turn --urls "turn:dominio:3478?transport=udp,turn:dominio:3478?transport=tcp" --secreto-de /etc/turnserver.conf|-
+//        guarda (cifrado) el relevo de las llamadas; el secreto se lee de static-auth-secret y nunca se imprime.
+//        node src/cli.js turn --quitar   lo borra.   (Lo hace solo despliegue/instalar-turn.sh.)
 //   node src/cli.js ventanas-acceso abrir|cerrar <persona> <agente> <sesión>  |  ventanas-acceso listar [persona]
 //        abre o cierra a una persona una sesión compartida (fuera de admin/dev nadie ve ninguna hasta abrírsela)
 import crypto from 'node:crypto'
@@ -93,6 +96,26 @@ try {
         ).all(),
       )
       break
+    case 'turn': {
+      const ajustes = crearAjustes(db, config.datos)
+      if (bandera('--quitar')) {
+        ajustes.guardarTurn(null)
+        console.log('Relevo de llamadas quitado.')
+        break
+      }
+      const urls = String(valor('--urls', '')).split(',').map((u) => u.trim()).filter(Boolean)
+      const archivo = valor('--secreto-de', '/etc/turnserver.conf')
+      let secreto
+      if (archivo === '-') secreto = fs.readFileSync(0, 'utf8').trim() // por la entrada estándar (instalar-turn.sh)
+      else {
+        const linea = fs.readFileSync(archivo, 'utf8').split('\n').find((l) => /^\s*static-auth-secret\s*=/.test(l))
+        if (!linea) throw new Error(`No encontré static-auth-secret en ${archivo}`)
+        secreto = linea.split('=').slice(1).join('=').trim()
+      }
+      ajustes.guardarTurn({ urls, secreto })
+      console.log(`Relevo de llamadas guardado: ${urls.join(', ')}. Las llamadas nuevas ya lo usan.`)
+      break
+    }
     case 'respaldar': {
       const r = crearRespaldos({ db, carpetaDatos: config.datos, ajustes: crearAjustes(db, config.datos) }).hacer('terminal')
       console.log(`Respaldo: ${path.join(config.datos, 'respaldos', r.nombre)} (${r.kb} KB)${r.copia ? ' · copia en ' + r.copia : ''}${r.errorCopia ? ' · ' + r.errorCopia : ''}`)

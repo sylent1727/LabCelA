@@ -511,7 +511,26 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   function pintarConexion(id, st) {
     const m = document.querySelector(`[data-ll-mosaico="${id}"]`)
     if (m) m.classList.toggle('conectando', !['connected', 'completed'].includes(st))
-    if (st === 'failed') aviso('No se pudo conectar con alguien de la llamada (la red de alguno bloquea la conexión directa).')
+    if (st === 'failed') avisarFalla(id)
+    if (['connected', 'completed'].includes(st) && /No se pudo conectar/.test($('#ll-aviso').textContent)) aviso('')
+  }
+
+  // Por qué no conectó: sin relevo (TURN) en el servidor, o con relevo pero algo lo bloquea.
+  async function avisarFalla(id) {
+    const s = ll.sala
+    if (!s) return
+    const conRelevo = (s.ice || []).some((x) => [].concat(x.urls || []).some((u) => /^turns?:/.test(u)))
+    const nombre = s.pares.get(id)?.nombre || 'alguien'
+    let tipos = ''
+    try {
+      const stats = await s.pares.get(id)?.pc.getStats()
+      const propios = new Set()
+      stats?.forEach((r) => { if (r.type === 'local-candidate') propios.add(r.candidateType) })
+      tipos = [...propios].join(', ')
+    } catch {}
+    aviso(conRelevo
+      ? `No se pudo conectar con ${nombre}, ni pasando por el relevo del servidor. Revisen que el firewall deje pasar el puerto 3478 (UDP y TCP).${tipos ? ` (rutas: ${tipos})` : ''}`
+      : `No se pudo conectar con ${nombre}: sus redes no dejan conectarse directo y el servidor todavía no tiene relevo (TURN). Quien administra el servidor lo instala con: sudo bash /opt/labcel-ia/despliegue/instalar-turn.sh`)
   }
 
   function acomodarMosaicos() {

@@ -147,6 +147,26 @@ export function crearAjustes(db, carpetaDatos) {
       }
       avisar()
     },
+    // Servidor de relevo para las llamadas (TURN, coturn con «use-auth-secret»): direcciones y el secreto compartido,
+    // cifrado. LabCel nunca manda el secreto: con él saca claves que vencen (llamadas.js → iceDe).
+    turn() {
+      const v = leer('turn')
+      if (!v) return null
+      try {
+        const t = JSON.parse(descifrar(v))
+        return Array.isArray(t.urls) && t.urls.length && t.secreto ? t : null
+      } catch {
+        return null
+      }
+    },
+    guardarTurn(t) {
+      if (!t) return borrar('turn')
+      const urls = (Array.isArray(t.urls) ? t.urls : []).map((u) => String(u).trim()).filter((u) => /^turns?:[^\s]+$/.test(u))
+      const secreto = String(t.secreto || '').trim()
+      if (!urls.length) throw new Error('faltan las direcciones turn:…')
+      if (secreto.length < 16 || /\s/.test(secreto)) throw new Error('el secreto no parece válido')
+      escribir('turn', cifrar(JSON.stringify({ urls, secreto })))
+    },
     // Cifrado para otros secretos (p. ej. credenciales de las apps conectadas).
     cifrarTexto: (t) => cifrar(String(t)),
     descifrarTexto: (v) => (v ? descifrar(v) : ''),

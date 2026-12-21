@@ -471,3 +471,50 @@ test('llamadas: elegir micrófono, bocina y cámara; respaldo si los eventos en 
   assert.match(js, /\/sondeo/)
   assert.match(js, /data-ll-terminar-lista/)
 })
+
+test('llamadas con relevo (TURN): claves que vencen, el secreto nunca sale, y el script de instalación es seguro', async () => {
+  const crypto = await import('node:crypto')
+  const { claveTurn, HORAS_TURN } = await import('../src/llamadas.js')
+  // Clave al estilo coturn «use-auth-secret»: usuario = vence:id, clave = HMAC-SHA1 en base64.
+  const c = claveTurn('secreto-de-prueba-123456', 7, 1_000_000_000_000)
+  assert.equal(c.username, `${1_000_000_000 + HORAS_TURN * 3600}:7`)
+  assert.equal(c.credential, crypto.createHmac('sha1', 'secreto-de-prueba-123456').update(c.username).digest('base64'))
+
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-134t-'))
+  const db = abrirBase(':memory:')
+  crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', rol: 'admin' })
+  const falso = proveedorFalso('x', () => ({ texto: 'ok' }))
+  const config = { puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [path.join(datos, 'skills')], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }
+  const { servidor, ajustes } = armar(config, { db, cabeza: falso, obrero: falso, navegador: {}, actualizaciones: { olvidar() {}, ultimo: async () => ({}) } })
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${servidor.address().port}`
+  try {
+    assert.throws(() => ajustes.guardarTurn({ urls: ['http://x'], secreto: 'a'.repeat(32) }), /direcciones/)
+    assert.throws(() => ajustes.guardarTurn({ urls: ['turn:x:3478'], secreto: 'corto' }), /secreto/)
+    const cookie = (await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mesa': '1' }, body: JSON.stringify({ usuario: 'brayan', clave: 'clave-brayan-1' }) })).headers.get('set-cookie').split(';')[0]
+    const pedir = async (metodo, ruta, cuerpo) => (await fetch(url + ruta, { method: metodo, headers: { cookie, 'content-type': 'application/json', 'x-mesa': '1' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined })).json()
+    const l = await pedir('POST', '/api/llamadas', { titulo: 'Relevo' })
+    // Sin relevo: solo STUN.
+    assert.ok((await pedir('GET', `/api/llamadas/${l.id}`)).ice.every((x) => !x.username))
+    const secreto = 'f'.repeat(64)
+    ajustes.guardarTurn({ urls: ['turn:ia.ejemplo.com:3478?transport=udp', 'turn:ia.ejemplo.com:3478?transport=tcp'], secreto })
+    assert.ok(!db.prepare("SELECT valor FROM ajustes WHERE clave = 'turn'").get().valor.includes(secreto), 'guardado cifrado')
+    const d = await pedir('GET', `/api/llamadas/${l.id}`)
+    const relevo = d.ice.find((x) => x.username)
+    assert.deepEqual(relevo.urls, ['turn:ia.ejemplo.com:3478?transport=udp', 'turn:ia.ejemplo.com:3478?transport=tcp'])
+    assert.match(relevo.username, /^\d+:1$/)
+    assert.ok(!JSON.stringify(d).includes(secreto), 'el secreto nunca sale')
+    ajustes.guardarTurn(null)
+    assert.equal(ajustes.turn(), null)
+  } finally {
+    servidor.close()
+    fs.rmSync(datos, { recursive: true, force: true })
+  }
+
+  const sh = fs.readFileSync(new URL('../despliegue/instalar-turn.sh', import.meta.url), 'utf8')
+  assert.match(sh, /use-auth-secret/)
+  for (const rango of ['10.0.0.0-10.255.255.255', '127.0.0.0-127.255.255.255', '172.16.0.0-172.31.255.255', '192.168.0.0-192.168.255.255', '169.254.0.0-169.254.255.255']) assert.ok(sh.includes(`denied-peer-ip=${rango}`), rango)
+  assert.ok(!/echo[^\n]*\$SECRETO|log[^\n]*\$SECRETO/.test(sh), 'el secreto no se imprime')
+  assert.match(sh, /--secreto-de -/)
+  assert.match(fs.readFileSync(new URL('../public/llamadas.js', import.meta.url), 'utf8'), /instalar-turn\.sh/)
+})
