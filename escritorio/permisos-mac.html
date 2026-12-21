@@ -17,7 +17,8 @@
   li:first-child { border-top: 0; }
   .txt { flex: 1; min-width: 0; }
   .txt b { display: block; }
-  .txt small { color: var(--tenue); }
+  .txt small { display: block; color: var(--tenue); }
+  .txt small.reparar { margin-top: 4px; color: var(--texto); }
   .estado { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--borde); color: var(--tenue); white-space: nowrap; }
   .estado.si { color: var(--ok); border-color: var(--ok); }
   .estado.no { color: var(--mal); border-color: var(--mal); }
@@ -43,6 +44,7 @@
 <script>
   const $ = (s) => document.querySelector(s)
   const ETIQUETA = { si: 'Listo', no: 'Falta', '?': 'Sin revisar' }
+  const REPARABLES = ['accesibilidad', 'pantalla']
   let datos = null
   function pintar() {
     const { lista, estados, perdidos } = datos
@@ -62,16 +64,24 @@
         est.textContent = ETIQUETA[e]
         li.append(txt, est)
         if (e !== 'si') {
+          // Accesibilidad y Pantalla: «Reparar» borra el permiso viejo (de otra versión) y lo vuelve a pedir.
+          const reparar = e === 'no' && REPARABLES.includes(p.id)
           const btn = document.createElement('button')
           btn.type = 'button'
-          btn.textContent = e === 'no' ? 'Abrir Ajustes' : 'Dar permiso'
+          btn.textContent = reparar ? 'Reparar' : e === 'no' ? 'Abrir Ajustes' : 'Dar permiso'
           btn.addEventListener('click', async () => {
             btn.disabled = true
-            if (e === 'no') await window.permisosMac.ajustes(p.id)
+            if (e === 'no' && !reparar) await window.permisosMac.ajustes(p.id)
             else await window.permisosMac.pedir(p.id)
             await cargar()
           })
           li.append(btn)
+          if (reparar) {
+            const nota = document.createElement('small')
+            nota.className = 'reparar'
+            nota.textContent = 'Si en Ajustes ya aparece activado, es de la versión anterior de la app y macOS ya no lo reconoce. «Reparar» lo borra y lo vuelve a pedir: en Ajustes actívalo otra vez.'
+            txt.append(nota)
+          }
         }
         return li
       }),
@@ -80,7 +90,7 @@
     aviso.hidden = !perdidos.length
     if (perdidos.length) {
       const nombres = lista.filter((p) => perdidos.includes(p.id)).map((p) => p.nombre).join(' y ')
-      aviso.textContent = `Después de actualizar la app, macOS dejó de reconocer: ${nombres}. En Ajustes puede verse activado, pero ya no sirve. Selecciona LabCel IA en esa lista, quítalo con el botón «−» y vuelve a darle el permiso.`
+      aviso.textContent = `Después de actualizar la app, macOS dejó de reconocer: ${nombres}. En Ajustes puede verse activado, pero ya no sirve. Pulsa «Reparar» en cada uno (o en Ajustes selecciona LabCel IA, quítalo con el botón «−» y vuelve a darle el permiso).`
     }
     const faltan = lista.filter((p) => estados[p.id] !== 'si').length
     $('#todos').hidden = !faltan

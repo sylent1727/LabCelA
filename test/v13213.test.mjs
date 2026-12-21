@@ -27,7 +27,7 @@ test('dónde está la app y si esta cuenta la puede cambiar', () => {
 test('la app ofrece «Reiniciar y actualizar» en Mac y deja corriendo el script', () => {
   const main = fs.readFileSync(new URL('../escritorio/main.cjs', import.meta.url), 'utf8')
   assert.match(main, /buttons: sola \? \['Reiniciar y actualizar', 'Después'\]/)
-  assert.match(main, /spawn\('\/bin\/bash', \[script, archivo, appMac, String\(process\.pid\), bitacora\], \{ detached: true/)
+  assert.match(main, /spawn\('\/bin\/bash', \[script, archivo, appMac, String\(process\.pid\), bitacora, reabrir \? 'si' : 'no'\], \{ detached: true/)
   assert.match(main, /saliendo = true\n\s+app\.quit\(\)/)
 })
 

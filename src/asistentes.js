@@ -9,6 +9,7 @@
 //      (aquí) y en el servidor (cli.js ventanas … --fondo).
 // Quién puede: admin/dev, todos; los demás, si el asistente es de «todo el equipo» o de alguno de sus puestos.
 import { registrar } from './db.js'
+import { tieneAccesoVentana } from './ventanas.js'
 
 const esAdmin = (u) => u?.rol === 'admin' || u?.rol === 'dev'
 const NOMBRE = /^[\p{L}\p{N} ._-]{1,40}$/u
@@ -27,7 +28,7 @@ const publico = (a, puestos = []) => ({
 })
 
 export function listarAsistentes(db) {
-  return db.prepare('SELECT * FROM asistentes ORDER BY nombre').all().map((a) =>
+  return db.prepare('SELECT * FROM asistentes WHERE auto = 0 ORDER BY nombre').all().map((a) =>
     publico(a, db.prepare('SELECT puesto_id FROM puesto_asistentes WHERE asistente_id = ?').all(a.id).map((r) => r.puesto_id)),
   )
 }
@@ -36,13 +37,13 @@ export function listarAsistentes(db) {
 export function asistentesDe(db, usuario) {
   if (!usuario) return []
   const filas = esAdmin(usuario)
-    ? db.prepare('SELECT * FROM asistentes ORDER BY nombre').all()
+    ? db.prepare('SELECT * FROM asistentes WHERE auto = 0 ORDER BY nombre').all()
     : db
         .prepare(
           `SELECT DISTINCT a.* FROM asistentes a
            LEFT JOIN puesto_asistentes pa ON pa.asistente_id = a.id
            LEFT JOIN puesto_miembros pm ON pm.puesto_id = pa.puesto_id AND pm.usuario_id = ?
-           WHERE a.todos = 1 OR pm.usuario_id IS NOT NULL ORDER BY a.nombre`,
+           WHERE a.auto = 0 AND (a.todos = 1 OR pm.usuario_id IS NOT NULL) ORDER BY a.nombre`,
         )
         .all(usuario.id)
   return filas.map((a) => publico(a))
@@ -54,8 +55,64 @@ export function asistentePara(db, usuario, idONombre) {
   const todos = asistentesDe(db, usuario)
   const a = todos.find((x) => String(x.id) === clave) || todos.find((x) => x.nombre.toLowerCase() === clave.toLowerCase())
   if (a) return a
+  // Una ventana que ya se consultó desde el Chat (auto): vale para quien tenga acceso a esa ventana.
+  const auto = /^\d+$/.test(clave) ? db.prepare('SELECT * FROM asistentes WHERE auto = 1 AND id = ?').get(Number(clave)) : db.prepare('SELECT * FROM asistentes WHERE auto = 1 AND lower(nombre) = lower(?)').get(clave)
+  if (auto && accesoAVentana(db, usuario, auto.agente, auto.sesion)) return publico(auto)
   const existe = /^\d+$/.test(clave) ? db.prepare('SELECT 1 FROM asistentes WHERE id = ?').get(Number(clave)) : db.prepare('SELECT 1 FROM asistentes WHERE lower(nombre) = lower(?)').get(clave)
   throw Object.assign(new Error(existe ? 'No tienes acceso a ese asistente' : `No hay un asistente «${clave}»`), { codigo: existe ? 403 : 404 })
+}
+
+// ---------- ventanas desde el Chat (1.32.26) ----------
+// Antes el Chat normal solo podía preguntarle a las ventanas dadas de alta como asistente en Administración. Ahora
+// también a cualquier ventana a la que la persona tiene acceso (las mismas que ve en «Hablar con una ventana»):
+// lee su conversación y, si no alcanza, propone mandarle la pregunta a su terminal (con el clic de la persona). Para eso
+// se guarda solita una fila «auto» por ventana (no sale en Administración ni en la lista de asistentes).
+function accesoAVentana(db, usuario, agente, sesion) {
+  const ag = db.prepare('SELECT id FROM agentes_ventanas WHERE nombre = ?').get(String(agente))
+  return !!ag && tieneAccesoVentana(db, usuario, ag.id, sesion)
+}
+
+// Ventanas (una por sesión de tmux) que esta persona puede consultar y que no son ya uno de sus asistentes.
+// lista = ventanas.lista() (agentes conectados).
+export function ventanasConsultables(db, usuario, lista = []) {
+  if (!usuario) return []
+  const ya = new Set(asistentesDe(db, usuario).map((a) => `${a.agente}\0${a.sesion}`))
+  const r = new Map()
+  for (const ag of lista)
+    for (const v of ag.ventanas || []) {
+      const k = `${ag.nombre}\0${v.sesion}`
+      if (!v.sesion || ya.has(k) || r.has(k) || !tieneAccesoVentana(db, usuario, ag.id, v.sesion)) continue
+      r.set(k, { agente: ag.nombre, sesion: v.sesion, carpeta: String(v.carpeta || '').split(/[\\/]/).filter(Boolean).pop() || '' })
+    }
+  return [...r.values()]
+}
+
+// El asistente para consultar esa ventana: el de Administración si la persona lo puede usar, si no la fila «auto».
+export function asistenteDeVentana(db, usuario, agente, sesion) {
+  if (!accesoAVentana(db, usuario, agente, sesion)) throw Object.assign(new Error('No tienes acceso a esa ventana'), { codigo: 403 })
+  const propio = asistentesDe(db, usuario).find((a) => a.agente === agente && a.sesion === sesion)
+  if (propio) return propio
+  let fila = db.prepare('SELECT * FROM asistentes WHERE auto = 1 AND agente = ? AND sesion = ?').get(agente, sesion)
+  if (!fila) {
+    const libre = (n) => !db.prepare('SELECT 1 FROM asistentes WHERE lower(nombre) = lower(?)').get(n)
+    const base = String(sesion).slice(0, 40)
+    const nombre = libre(base) ? base : [2, 3, 4, 5, 6, 7, 8, 9].map((i) => `${base.slice(0, 36)} (${i})`).find(libre) || `${base.slice(0, 30)} ${Date.now()}`
+    const id = db.prepare("INSERT INTO asistentes (nombre, descripcion, agente, sesion, todos, fondo, tareas, auto) VALUES (?, 'Ventana consultada desde el Chat', ?, ?, 0, 1, 1, 1)").run(nombre, agente, sesion).lastInsertRowid
+    fila = db.prepare('SELECT * FROM asistentes WHERE id = ?').get(Number(id))
+  }
+  return publico(fila)
+}
+
+// Por nombre: primero los asistentes; si no, una ventana con ese nombre de sesión (sin importar mayúsculas).
+export function asistenteOVentana(db, usuario, nombre, lista = []) {
+  try {
+    return asistentePara(db, usuario, nombre)
+  } catch (e) {
+    const clave = String(nombre ?? '').trim().toLowerCase()
+    const v = ventanasConsultables(db, usuario, lista).find((x) => x.sesion.toLowerCase() === clave)
+    if (v) return asistenteDeVentana(db, usuario, v.agente, v.sesion)
+    throw e
+  }
 }
 
 export function guardarAsistente(db, usuario, datos = {}) {

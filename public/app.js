@@ -3344,10 +3344,10 @@ if (escritorio?.alProgresoActualizacion) {
     titulo.textContent = p.error ? 'No se pudo bajar la actualización' : p.listo ? `La versión ${p.version || 'nueva'} ya se bajó` : `Bajando la versión ${p.version || 'nueva'}`
     const detalle = document.createElement('span')
     detalle.className = 'tenue'
-    detalle.textContent = p.error || (p.listo ? 'Te pregunto si la instalo.' : `${p.reintento ? 'Otra vez, directo de GitHub · ' : ''}${p.texto || ''}. Puedes seguir trabajando.`)
+    detalle.textContent = p.error || (p.listo ? p.detalle || 'Te pregunto si la instalo.' : `${p.reintento ? 'Otra vez, directo de GitHub · ' : ''}${p.texto || ''}. Puedes seguir trabajando.`)
     $('.act-texto', caja).replaceChildren(titulo, detalle)
     $('.act-barra span', caja).style.width = `${p.listo ? 100 : Math.max(1, Math.min(100, Number(p.porcentaje) || 0))}%`
-    if (p.listo || p.error) reloj = setTimeout(() => (caja.hidden = true), p.error ? 30000 : 15000)
+    if (p.listo || p.error) reloj = setTimeout(() => (caja.hidden = true), p.error ? 30000 : p.detalle ? 20000 : 15000)
   })
 }
 

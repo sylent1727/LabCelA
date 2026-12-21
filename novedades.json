@@ -1,4 +1,5 @@
 {
+  "1.32.26": "La app se actualiza sola: busca cada 15 minutos y se instala cuando dejas la computadora unos minutos o al cerrarla. En el Chat puedes preguntarle a cualquiera de tus ventanas (p. ej. por qué el CRM hizo algo). Mac: «Reparar» los permisos que macOS deja de reconocer tras actualizar.",
   "1.32.25": "Mac: al abrir la app por primera vez sale «Permisos de la Mac» para dar todos los permisos de una vez (antes los pedía uno por uno a media tarea). También en el menú LabCel IA.",
   "1.32.24": "Los mensajes largos a una ventana ya no se ven dos veces ni se quedan en «enviando…».",
   "1.32.23": "En «Pantalla» se puede escribir en la terminal aunque Claude esté cerrado.",

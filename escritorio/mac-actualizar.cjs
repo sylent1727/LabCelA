@@ -30,13 +30,14 @@ function puedeReemplazar(app, sistema = fs) {
   }
 }
 
-// El script. Argumentos: dmg, app destino, pid de la app, bitácora. Los programas se pueden cambiar con variables
+// El script. Argumentos: dmg, app destino, pid de la app, bitácora y (1.32.26) «no» para no volver a abrir la app (al salir). Los programas se pueden cambiar con variables
 // (HDIUTIL, DITTO, ABRIR) solo para probarlo fuera de una Mac. Sin acentos pegados a variables: el bash de Mac es viejo.
 const SCRIPT = `#!/bin/bash
 DMG="$1"
 DEST="$2"
 PID="$3"
 LOG="$4"
+REABRIR="\${5:-si}"
 HDIUTIL="\${HDIUTIL:-hdiutil}"
 DITTO="\${DITTO:-ditto}"
 ABRIR="\${ABRIR:-open}"
@@ -49,7 +50,7 @@ if kill -0 "$PID" 2>/dev/null; then echo "la app no se cerro"; exit 1; fi
 # 2) Abrir el dmg sin mostrarlo.
 MNT="$(mktemp -d "\${TMPDIR:-/tmp}/labcel-dmg.XXXXXX")"
 if ! "$HDIUTIL" attach -nobrowse -noautoopen -readonly -mountpoint "$MNT" "$DMG"; then
-  echo "no se pudo abrir el dmg"; "$ABRIR" "$DEST"; exit 1
+  echo "no se pudo abrir el dmg"; [ "$REABRIR" = "no" ] || "$ABRIR" "$DEST"; exit 1
 fi
 NUEVA=""
 for x in "$MNT"/*.app; do [ -d "$x" ] && NUEVA="$x" && break; done
@@ -70,8 +71,8 @@ fi
 "$HDIUTIL" detach "$MNT" -quiet || "$HDIUTIL" detach "$MNT" -force -quiet
 rmdir "$MNT" 2>/dev/null
 echo "listo: $OK"
-# 4) Volver a abrir la app (la nueva, o la de antes si no se pudo).
-"$ABRIR" "$DEST"
+# 4) Volver a abrir la app (la nueva, o la de antes si no se pudo), salvo que se haya cerrado a propósito.
+[ "$REABRIR" = "no" ] || "$ABRIR" "$DEST"
 `
 
 // Escribe el script en una carpeta temporal y devuelve su ruta.

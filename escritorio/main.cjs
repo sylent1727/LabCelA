@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage, powerMonitor } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -21,6 +21,7 @@ const { textoProgreso } = require('./progreso.cjs')
 const macActualizar = require('./mac-actualizar.cjs')
 const huella = require('./huella.cjs')
 const permisosMac = require('./permisos-mac.cjs')
+const actualizarSolo = require('./actualizar-solo.cjs')
 const { execFile } = require('node:child_process')
 
 const RAIZ = path.join(__dirname, '..')
@@ -170,6 +171,16 @@ let busquedaManual = false // «Buscar actualizaciones…» del menú: se ofrece
 let descargandoMac = false
 // Avance de la descarga (1.32.12): barra en la página (abajo a la izquierda) y en el ícono de la barra de tareas / Dock.
 let versionBajando = ''
+// 1.32.26: la versión ya bajada que se instala sola (computadora sin usarse un rato, o al cerrar la app).
+let listaParaInstalar = null // { version, instalar(), alSalir?() }
+let ultimaBusqueda = 0
+let ultimaActividadPc = 0
+function instalarSiNoSeUsa() {
+  if (!actualizarSolo.tocaInstalar({ lista: listaParaInstalar, local, inactivoS: powerMonitor.getSystemIdleTime(), ahora: Date.now(), ultimaPc: ultimaActividadPc })) return
+  const l = listaParaInstalar
+  listaParaInstalar = null
+  l.instalar()
+}
 let avisoProgresoEn = 0
 function avisarProgreso(p) {
   const fin = p.listo || p.error
@@ -300,6 +311,7 @@ function confirmarActualizacionServidor() {
 
 async function buscarActualizacion(manual = false) {
   if (!origenPermitido) return
+  ultimaBusqueda = Date.now()
   try {
     if (!app.isPackaged) throw new Error('Las actualizaciones solo funcionan en la app instalada.')
     const { base, info } = await infoActualizacion()
@@ -317,6 +329,8 @@ async function buscarActualizacion(manual = false) {
         })
       return
     }
+    // Ya bajada y esperando a que no se use la computadora: no se vuelve a bajar ni a avisar cada 15 minutos.
+    if (!manual && listaParaInstalar?.version === info.version) return
     if (process.platform === 'win32') {
       if (!actualizador) {
         actualizador = require('electron-updater').autoUpdater
@@ -326,11 +340,24 @@ async function buscarActualizacion(manual = false) {
           avisarProgreso({ porcentaje: p.percent, bajado: p.transferred, total: p.total, velocidad: p.bytesPerSecond }),
         )
         actualizador.on('update-downloaded', async (i) => {
-          avisarProgreso({ listo: true, version: i.version })
-          if (avisada === i.version) return
-          // Ya se intentó y Windows no la dejó instalar: no se vuelve a pedir sola (ver instalacion.cjs).
-          if (!busquedaManual && !local && instalacion.callarAviso(conf, i.version)) return
+          const sola = actualizarSolo.instalaSola({ manual: busquedaManual, local })
+          // Ya se intentó y Windows no la dejó instalar: no se vuelve a pedir ni a instalar sola (ver instalacion.cjs).
+          const callar = !busquedaManual && !local && instalacion.callarAviso(conf, i.version)
+          avisarProgreso({ listo: true, version: i.version, ...(sola && !callar ? { detalle: actualizarSolo.DETALLE_SOLA } : {}) })
+          if (avisada === i.version || callar) return
           avisada = i.version
+          const instalar = () => {
+            anotarServidor('instalando', app.getVersion(), i.version)
+            guardarConf(instalacion.anotarIntento(conf, app.getVersion(), i.version))
+            saliendo = true
+            // En silencio (sin el asistente de instalación) y vuelve a abrir la app al terminar.
+            actualizador.quitAndInstall(true, true)
+          }
+          // 1.32.26: sin preguntar. Al cerrar la app también se instala (autoInstallOnAppQuit).
+          if (sola) {
+            listaParaInstalar = { version: i.version, instalar }
+            return
+          }
           // Si esta computadora es el servidor, queda apartada para instalarse sola de madrugada (aunque nadie conteste).
           if (local) pendienteNoche = i.version
           const d = await dialog.showMessageBox(ventana, {
@@ -342,13 +369,7 @@ async function buscarActualizacion(manual = false) {
               ? 'Esta computadora es el servidor del equipo. Con «Esta noche» se instala sola de madrugada (entre 2 y 5) cuando nadie esté usando la IA, y se vuelve a abrir sola: déjala prendida.'
               : 'La app se cierra, se actualiza sola (sin ventanas de instalación) y se vuelve a abrir en unos segundos. Tu sesión se queda.',
           })
-          if (d.response === 0) {
-            anotarServidor('instalando', app.getVersion(), i.version)
-            guardarConf(instalacion.anotarIntento(conf, app.getVersion(), i.version))
-            saliendo = true
-            // En silencio (sin el asistente de instalación) y vuelve a abrir la app al terminar.
-            actualizador.quitAndInstall(true, true)
-          }
+          if (d.response === 0) instalar()
         })
         actualizador.on('error', (e) => {
           // La descarga por el servidor del equipo se cortó o llegó mal (p. ej. «sha512 checksum mismatch» porque el
@@ -378,6 +399,15 @@ async function buscarActualizacion(manual = false) {
       const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
       const dmg = info.archivos.find((n) => n.endsWith(`-${arch}.dmg`))
       if (!dmg || (avisada === info.version && !manual)) return
+      if (manual && listaParaInstalar?.version === info.version) {
+        const d = await dialog.showMessageBox(ventana, { type: 'info', buttons: ['Reiniciar y actualizar', 'Después'], cancelId: 1, message: `LabCel IA ${info.version} está lista`, detail: actualizarSolo.DETALLE_SOLA })
+        if (d.response === 0) {
+          const l = listaParaInstalar
+          listaParaInstalar = null
+          l.instalar()
+        }
+        return
+      }
       if (descargandoMac) {
         if (manual) dialog.showMessageBox(ventana, { message: `Ya se está descargando la versión ${info.version}…` })
         return
@@ -393,11 +423,31 @@ async function buscarActualizacion(manual = false) {
           avisarProgreso({ error: String(e.message || e).slice(0, 200) })
           throw e
         }
-        avisarProgreso({ listo: true, version: info.version })
         avisada = info.version
         // 1.32.13: si esta cuenta puede cambiar la app, se reemplaza sola (sin arrastrar nada); si no, a mano.
         const appMac = macActualizar.rutaApp(app.getPath('exe'))
         const sola = macActualizar.puedeReemplazar(appMac)
+        const correr = (reabrir) => {
+          const script = macActualizar.escribirScript(path.join(app.getPath('temp'), 'labcel-actualizar'))
+          const bitacora = path.join(app.getPath('userData'), 'actualizar-mac.log')
+          guardarConf(instalacion.anotarIntento(conf, app.getVersion(), info.version))
+          require('node:child_process').spawn('/bin/bash', [script, archivo, appMac, String(process.pid), bitacora, reabrir ? 'si' : 'no'], { detached: true, stdio: 'ignore' }).unref()
+        }
+        // 1.32.26: sin preguntar; se cambia cuando la Mac no se usa un rato, o al salir de la app (sin volver a abrirla).
+        if (actualizarSolo.instalaSola({ manual, local, puedeSola: sola })) {
+          avisarProgreso({ listo: true, version: info.version, detalle: actualizarSolo.DETALLE_SOLA })
+          listaParaInstalar = {
+            version: info.version,
+            instalar: () => {
+              correr(true)
+              saliendo = true
+              app.quit()
+            },
+            alSalir: () => correr(false),
+          }
+          return
+        }
+        avisarProgreso({ listo: true, version: info.version })
         const d = await dialog.showMessageBox(ventana, {
           type: 'info',
           buttons: sola ? ['Reiniciar y actualizar', 'Después'] : ['Abrir instalador', 'Después'],
@@ -408,10 +458,8 @@ async function buscarActualizacion(manual = false) {
             : `Esta cuenta de la Mac no puede cambiar la app sola. El instalador está en Descargas (${path.basename(archivo)}): primero cierra LabCel IA (Cmd+Q), luego ábrelo, arrastra LabCel IA a Aplicaciones y elige «Reemplazar».`,
         })
         if (d.response === 0 && sola) {
-          const script = macActualizar.escribirScript(path.join(app.getPath('temp'), 'labcel-actualizar'))
-          const bitacora = path.join(app.getPath('userData'), 'actualizar-mac.log')
-          guardarConf(instalacion.anotarIntento(conf, app.getVersion(), info.version))
-          require('node:child_process').spawn('/bin/bash', [script, archivo, appMac, String(process.pid), bitacora], { detached: true, stdio: 'ignore' }).unref()
+          listaParaInstalar = null
+          correr(true)
           saliendo = true
           app.quit()
         } else if (d.response === 0) shell.openPath(archivo)
@@ -459,6 +507,9 @@ function crearVentana() {
     if (destino.protocol === 'file:' || (origenPermitido && destino.origin === origenPermitido)) return
     e.preventDefault()
     if (/^https?:$/.test(destino.protocol)) shell.openExternal(url)
+  })
+  ventana.on('focus', () => {
+    if (actualizarSolo.tocaBuscarAlVolver(Date.now(), ultimaBusqueda)) buscarActualizacion(false)
   })
   ventana.webContents.on('did-fail-load', (_e, codigo, descripcion, url, principal) => {
     if (principal && codigo !== -3) mostrarInicio(`No se pudo abrir ${url} (${descripcion}). Revisa la dirección o tu conexión.`)
@@ -712,6 +763,7 @@ function iniciarAgentePC(llave, confirmar) {
   agente?.detener()
   agente = crearAgente({
     alActividad: (activo, texto) => {
+      ultimaActividadPc = Date.now()
       try {
         if (activo) elAviso().mostrar(texto)
         else aviso?.ocultar()
@@ -781,6 +833,7 @@ const depsPermisos = () => ({
   abrir: (url) => shell.openExternal(url),
   casa: os.homedir(),
   temporal: os.tmpdir(),
+  appId: 'mx.labcel.ia', // el appId de package.json (build.appId)
 })
 const desdePermisos = (e) => !!ventanaPermisos && !ventanaPermisos.isDestroyed() && e.sender === ventanaPermisos.webContents
 function guardarPermisos(estados, pedidos) {
@@ -967,9 +1020,11 @@ else {
     revisarInstalacion().catch(() => {})
     // Mac: los permisos de una vez al abrir (no a media tarea). Unos segundos después, ya con la ventana lista.
     setTimeout(() => revisarPermisosAlAbrir().catch(() => {}), 3000)
-    // Buscar actualizaciones al rato de abrir y luego cada 6 horas; si es el servidor, instalar de madrugada.
+    // Buscar actualizaciones al rato de abrir y luego cada 15 minutos (1.32.26; antes 6 horas). Se instalan solas cuando
+    // la computadora no se usa un rato; si es el servidor, de madrugada.
     setTimeout(() => buscarActualizacion(false), 30e3)
-    setInterval(() => buscarActualizacion(false), 6 * 3600e3)
+    setInterval(() => buscarActualizacion(false), actualizarSolo.CADA_BUSCAR_MS)
+    setInterval(instalarSiNoSeUsa, 60e3)
     setInterval(() => instalarDeNocheSiToca().catch(() => {}), 10 * 60e3)
     app.on('activate', mostrarVentana)
   })
@@ -980,6 +1035,14 @@ else {
   })
   let apagado = false
   app.on('before-quit', async (e) => {
+    // Mac: la versión ya bajada se cambia al salir (sin volver a abrir la app). Windows lo hace solo (autoInstallOnAppQuit).
+    if (listaParaInstalar?.alSalir) {
+      const l = listaParaInstalar
+      listaParaInstalar = null
+      try {
+        l.alSalir()
+      } catch {}
+    }
     saliendo = true
     agente?.detener()
     if (local && !apagado) {

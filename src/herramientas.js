@@ -553,7 +553,7 @@ export const HERRAMIENTAS = [
     nombre: 'consultar_asistente',
     grupo: 'asistentes',
     descripcion:
-      'Pregúntale algo a un asistente del servidor (lista en tus instrucciones): pendientes, avances, qué hizo, cómo va algo. Contesta con su conversación reciente; a_fondo=true le pregunta a una copia de solo lectura de su sesión (tarda 1 a 3 min; úsalo solo si lo normal no alcanzó).',
+      'Pregúntale algo a un asistente o a una ventana del servidor (listas en tus instrucciones): pendientes, avances, qué hizo, cómo va algo, por qué su sistema hizo algo. Contesta con su conversación reciente; a_fondo=true le pregunta a una copia de solo lectura de su sesión (tarda 1 a 3 min; úsalo solo si lo normal no alcanzó).',
     parametros: obj({ asistente: s('nombre del asistente'), pregunta: s('la pregunta, completa y clara'), a_fondo: { type: 'boolean' } }, ['asistente', 'pregunta']),
     ejecutar: async ({ asistente, pregunta, a_fondo }, ctx) => recortar(await ctx.consultarAsistente(asistente, String(pregunta || ''), !!a_fondo), 6000),
   },
@@ -561,7 +561,7 @@ export const HERRAMIENTAS = [
     nombre: 'proponer_solicitud',
     grupo: 'asistentes',
     descripcion:
-      'Propón mandar a la terminal de un asistente que «acepta solicitudes» algo para HACER (construir, cambiar, arreglar, revisar a fondo). No se manda sola: aparece un botón y la persona decide. Escribe la solicitud completa y clara, como se la diría la persona.',
+      'Propón mandar a la terminal de un asistente que «acepta solicitudes» o de una ventana algo para HACER o INVESTIGAR con sus datos reales (construir, cambiar, arreglar, revisar a fondo, averiguar por qué pasó algo). No se manda sola: aparece un botón y la persona decide. Escribe la solicitud completa y clara, como se la diría la persona.',
     parametros: obj({ asistente: s('nombre del asistente'), texto: s('la solicitud completa') }, ['asistente', 'texto']),
     ejecutar: async ({ asistente, texto }, ctx) => ctx.proponerSolicitud(asistente, texto),
   },

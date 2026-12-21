@@ -424,6 +424,7 @@ CREATE TABLE IF NOT EXISTS bitacora (
 // Columnas nuevas en tablas que YA existen en las bases del equipo: «CREATE TABLE IF NOT EXISTS» no las agrega.
 // Para agregar una, pon aquí [tabla, columna, definición con DEFAULT]. Nunca borres ni cambies las de arriba.
 export const COLUMNAS_NUEVAS = [
+  ['asistentes', 'auto', 'INTEGER NOT NULL DEFAULT 0'], // 1.32.26: 1 = ventana consultada desde el Chat (no sale en Administración)
   ['tableros_auto', 'conversacion', "TEXT NOT NULL DEFAULT ''"],
   ['usuarios', 'puede_autorizar', 'INTEGER NOT NULL DEFAULT 0'],
   ['puestos', 'chat_autorizaciones', "TEXT NOT NULL DEFAULT ''"],

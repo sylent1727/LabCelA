@@ -17,7 +17,7 @@ import { herramientasPara, recortar, GRUPOS } from './herramientas.js'
 import { costoUsd } from './llm.js'
 import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 import { campoEnVivo } from './vivo.js'
-import { asistentesDe, asistentePara, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
+import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
 import { registrar } from './db.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
 
@@ -35,7 +35,7 @@ export const DESCRIPCION_GRUPOS = [
   '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos, abrir programas, y ver la pantalla y usar sus apps con clic y teclado.',
   '- whatsapp: chats de WhatsApp: los de su puesto o el suyo propio («mi WhatsApp», abierto en su panel Navegador). Ver chats, leer y enviar (enviar pide su sí).',
   '- apis: apps de la empresa por API.',
-  '- asistentes: preguntarle a un asistente del servidor (Claude Code que lleva un área: pendientes, avances, lo que hizo) o PROPONER mandar a su terminal algo para construir o cambiar (la persona lo confirma).',
+  '- asistentes: preguntarle a un asistente o a una ventana del servidor (Claude Code que lleva un proyecto o área: pendientes, avances, lo que hizo, por qué su sistema hizo algo, p. ej. un CRM) o PROPONER mandar a su terminal algo para revisar, construir o cambiar (la persona lo confirma).',
   'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
 ].join('\n')
 // A veces el obrero pega en su entrega los argumentos de una herramienta («```json {"carpeta":"x"} ```» o
@@ -139,7 +139,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const nombreObrero = () => (obrero?.nombre === 'codex' ? 'Codex' : 'DeepSeek')
   const puestosWa = (usuario) => (whatsapp ? whatsapp.puestosDe(usuario).filter((p) => p.whatsapp) : [])
   const appsDe = (usuario) => (conectores ? conectores.de(usuario) : [])
-  const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length : 0 })
+  const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
+  const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -291,20 +292,25 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(usuario.puede_navegador ? ['«mío» (su propio WhatsApp, abierto en su panel Navegador; es el de «mi WhatsApp»)'] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
-    if (usa('asistentes'))
-      system += `\n\nASISTENTES (consultar_asistente; proponer_solicitud solo a los que «aceptan solicitudes»):\n${asistentesDe(db, usuario).map((a) => `- ${a.nombre}${a.descripcion ? `: ${a.descripcion}` : ''}${a.tareas ? ' (acepta solicitudes)' : ''}`).join('\n')}`
+    if (usa('asistentes')) {
+      const propios = asistentesDe(db, usuario)
+      const deVentanas = ventanasDe(usuario)
+      if (propios.length) system += `\n\nASISTENTES (consultar_asistente; proponer_solicitud solo a los que «aceptan solicitudes»):\n${propios.map((a) => `- ${a.nombre}${a.descripcion ? `: ${a.descripcion}` : ''}${a.tareas ? ' (acepta solicitudes)' : ''}`).join('\n')}`
+      if (deVentanas.length)
+        system += `\n\nVENTANAS a las que tiene acceso (Claude Code que trabaja en un proyecto; úsalas con consultar_asistente y proponer_solicitud poniendo el nombre de la ventana en «asistente»; todas aceptan solicitudes):\n${deVentanas.map((v) => `- ${v.sesion}${v.carpeta ? ` (carpeta ${v.carpeta})` : ''}`).join('\n')}\nPara saber POR QUÉ pasó algo en el sistema de un proyecto (p. ej. un CRM: por qué se asignó algo, por qué falló), primero consulta a su ventana; si su conversación no lo dice y hacen falta los datos reales (base, registros, su API), propón una solicitud: el Claude de esa ventana sí puede revisarlos.`
+    }
     const conFecha = tarea.objetivo.includes('FECHA: hoy es') ? '' : `\n\n${fechaHora()}`
     const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}${conFecha}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
     const ctx = {
       db, usuario, navegador, puente, espacio: espacioDe(usuario), carpetaTickets: config.obtenerCarpetaTickets?.() || config.carpeta_tickets, carpetasSkills, whatsapp, conectores, lector,
       consultarAsistente: async (nombre, pregunta, aFondo) => {
-        const a = asistentePara(db, usuario, nombre)
+        const a = asistenteOVentana(db, usuario, nombre, ventanas ? ventanas.lista() : [])
         const r = await responderAsistente({ usuario, conversacionId, asistente: a, pregunta, fondo: !!aFondo, emitir: (ev) => ev.tipo === 'estado' && emitir(ev) })
         return `[${r.fuente === 'fondo' ? 'a fondo' : 'de su conversación'}] ${r.texto}`
       },
       // No manda nada: deja en el chat un botón para que la persona revise y confirme (1.27).
       proponerSolicitud: (nombre, texto) => {
-        const a = asistentePara(db, usuario, nombre)
+        const a = asistenteOVentana(db, usuario, nombre, ventanas ? ventanas.lista() : [])
         if (!a.tareas) return `«${a.nombre}» no acepta solicitudes desde LabCel. Dile a la persona que se lo pida a un administrador.`
         texto = String(texto || '').trim().slice(0, 8000)
         if (!texto) return 'Falta el texto de la solicitud.'

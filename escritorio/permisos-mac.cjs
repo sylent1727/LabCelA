@@ -19,6 +19,10 @@ const PERMISOS = [
 // Los que se pueden perder al actualizar la app (los que más se usan para trabajar en la Mac).
 const SE_PIERDEN = ['accesibilidad', 'pantalla']
 const CARPETAS = ['Desktop', 'Documents', 'Downloads']
+// 1.32.26: nombre del permiso para tccutil. Sin firma de Apple, cada versión nueva es «otra app» para macOS: en Ajustes
+// LabCel IA sigue activado, pero ese permiso era de la versión anterior y ya no sirve. Hay que borrar el registro viejo
+// (solo el de LabCel IA) para que macOS vuelva a preguntar por esta versión.
+const TCC = { accesibilidad: 'Accessibility', pantalla: 'ScreenCapture' }
 const SYSTEM_EVENTS = 'Application("System Events").processes.length'
 
 const deMedio = (s) => (s === 'granted' ? 'si' : s === 'not-determined' ? '?' : 'no')
@@ -69,6 +73,7 @@ async function pedir(id, d) {
   const p = PERMISOS.find((x) => x.id === id)
   if (!p) throw new Error('Permiso desconocido')
   let estado = '?'
+  if (TCC[id] && d.appId && !yaDado(id, sp)) await d.ejecutar('tccutil', ['reset', TCC[id], d.appId]).catch(() => {})
   if (id === 'accesibilidad') {
     estado = sp.isTrustedAccessibilityClient(true) ? 'si' : 'no' // con true macOS muestra su aviso
   } else if (id === 'pantalla') {
@@ -91,6 +96,8 @@ async function pedir(id, d) {
   if (estado !== 'si') await d.abrir(AJUSTES + p.ajustes).catch(() => {})
   return estado
 }
+
+const yaDado = (id, sp) => (id === 'accesibilidad' ? sp.isTrustedAccessibilityClient(false) : sp.getMediaAccessStatus('screen') === 'granted')
 
 // Todos, uno tras otro (cada pregunta de macOS sale cuando se contesta la anterior).
 async function pedirTodos(d, faltan) {
@@ -122,4 +129,4 @@ function recordar(guardado, estados) {
   return { visto: true, pedidos: !!guardado?.pedidos, tenia }
 }
 
-module.exports = { PERMISOS, SE_PIERDEN, CARPETAS, AJUSTES, revisar, pedir, pedirTodos, debeMostrar, perdidos, recordar }
+module.exports = { PERMISOS, SE_PIERDEN, CARPETAS, AJUSTES, TCC, revisar, pedir, pedirTodos, debeMostrar, perdidos, recordar }
