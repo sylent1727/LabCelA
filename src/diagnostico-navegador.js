@@ -68,13 +68,15 @@ export function datosSistema() {
     memoriaLibreMB: Math.round(os.freemem() / 1048576),
     memoriaTotalMB: Math.round(os.totalmem() / 1048576),
     procesoMB: Math.round(process.memoryUsage().rss / 1048576),
+    // En Mac la memoria «libre» no cuenta la que está en caché (siempre parece casi llena): no sirve para avisar.
+    memoriaFiable: process.platform !== 'darwin',
   }
 }
 
 // Una frase en español sencillo con la causa más probable, o que va bien.
 export function causaProbable({ video, ordenes, servidor }) {
   const cargado = servidor.carga > servidor.nucleos * 1.5
-  const sinMemoria = servidor.memoriaTotalMB > 0 && servidor.memoriaLibreMB / servidor.memoriaTotalMB < 0.08
+  const sinMemoria = servidor.memoriaFiable !== false && servidor.memoriaTotalMB > 0 && servidor.memoriaLibreMB / servidor.memoriaTotalMB < 0.08
   if (cargado || sinMemoria) return `El servidor está ${cargado ? 'muy ocupado' : 'casi sin memoria'}: es lo que lo hace lento.`
   if (video.perdidas >= 30 || video.esperaRedMs >= 300) return 'La conexión de esta computadora no alcanza: se pierden imágenes en el camino.'
   if (ordenes.promedioMs !== null && ordenes.promedioMs >= 1500) return 'El navegador del servidor tarda en hacer los clics y lo que se escribe.'

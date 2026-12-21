@@ -46,6 +46,7 @@ test('causa probable en palabras sencillas', () => {
   assert.equal(causaProbable({ video, ordenes, servidor: sistemaBien() }), 'Va bien.')
   assert.match(causaProbable({ video, ordenes, servidor: { ...sistemaBien(), carga: 9 } }), /muy ocupado/)
   assert.match(causaProbable({ video, ordenes, servidor: { ...sistemaBien(), memoriaLibreMB: 300 } }), /sin memoria/)
+  assert.equal(causaProbable({ video, ordenes, servidor: { ...sistemaBien(), memoriaLibreMB: 300, memoriaFiable: false } }), 'Va bien.', 'Mac: la memoria no cuenta')
   assert.match(causaProbable({ video: { ...video, perdidas: 40 }, ordenes, servidor: sistemaBien() }), /conexión/)
   assert.match(causaProbable({ video: { ...video, esperaRedMs: 400 }, ordenes, servidor: sistemaBien() }), /conexión/)
   assert.match(causaProbable({ video, ordenes: { ...ordenes, promedioMs: 2000 }, servidor: sistemaBien() }), /tarda en hacer los clics/)
@@ -67,7 +68,8 @@ test('la ruta es solo para admin y dev', async () => {
     const admin = await fetch(url + '/api/navegador/diagnostico', { headers: { cookie: await entrar('ana') } })
     assert.equal(admin.status, 200)
     const d = await admin.json()
-    assert.equal(d.causa, 'Va bien.')
+    assert.equal(typeof d.causa, 'string') // depende de la máquina: en GitHub la Mac está ocupada compilando
+    assert.deepEqual(Object.keys(d.video).sort(), ['enviadasPorSegundo', 'esperaRedMs', 'imagenesPorSegundo', 'kbPorSegundo', 'perdidas'])
     assert.ok(d.servidor.memoriaTotalMB > 0)
     const miembro = await fetch(url + '/api/navegador/diagnostico', { headers: { cookie: await entrar('luis') } })
     assert.equal(miembro.status, 403)
