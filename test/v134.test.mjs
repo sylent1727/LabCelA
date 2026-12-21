@@ -516,5 +516,9 @@ test('llamadas con relevo (TURN): claves que vencen, el secreto nunca sale, y el
   for (const rango of ['10.0.0.0-10.255.255.255', '127.0.0.0-127.255.255.255', '172.16.0.0-172.31.255.255', '192.168.0.0-192.168.255.255', '169.254.0.0-169.254.255.255']) assert.ok(sh.includes(`denied-peer-ip=${rango}`), rango)
   assert.ok(!/echo[^\n]*\$SECRETO|log[^\n]*\$SECRETO/.test(sh), 'el secreto no se imprime')
   assert.match(sh, /--secreto-de -/)
+  // Con sudo, «node» puede ser el del sistema (viejo): usa el Node del servicio de LabCel o /opt/labcel-node.
+  assert.match(sh, /systemctl show -p ExecStart/)
+  assert.match(sh, /\/opt\/labcel-node\/bin\/node/)
+  assert.match(sh, /-lt 22/)
   assert.match(fs.readFileSync(new URL('../public/llamadas.js', import.meta.url), 'utf8'), /instalar-turn\.sh/)
 })

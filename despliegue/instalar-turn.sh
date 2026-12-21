@@ -19,6 +19,18 @@ MIN=49160
 MAX=49200
 
 log() { echo "[turn] $*"; }
+
+# El Node con el que corre LabCel (con sudo, «node» puede ser el del sistema, más viejo y sin node:sqlite):
+# LABCEL_NODE, o el de la unidad de systemd del servicio, o /opt/labcel-node, o el «node» del PATH.
+SERVICIO="${LABCEL_SERVICIO:-labcel-ia}"
+nodo_de_labcel() {
+  if [ -n "${LABCEL_NODE:-}" ]; then echo "$LABCEL_NODE"; return; fi
+  local de_unidad
+  de_unidad=$(systemctl show -p ExecStart "$SERVICIO" 2>/dev/null | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -1)
+  if [ -n "$de_unidad" ] && [ "$(basename "$de_unidad")" = "node" ] && [ -x "$de_unidad" ]; then echo "$de_unidad"; return; fi
+  for n in /opt/labcel-node/bin/node /opt/labcel-node/node; do [ -x "$n" ] && { echo "$n"; return; }; done
+  command -v node
+}
 [ "$(id -u)" -eq 0 ] || { log "Córrelo con sudo."; exit 1; }
 
 DOMINIO="${1:-}"
@@ -94,7 +106,14 @@ fi
 
 # A LabCel: el secreto va por la entrada estándar (no queda en la lista de procesos ni en pantalla).
 cd "$DIR"
-printf '%s' "$SECRETO" | runuser -u "$USUARIO" -- node src/cli.js turn \
+NODO=$(nodo_de_labcel)
+VERSION=$("$NODO" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+if [ "${VERSION:-0}" -lt 22 ]; then
+  log "El Node encontrado ($NODO, versión ${VERSION:-?}) es muy viejo para LabCel. Córrelo con LABCEL_NODE=<ruta del Node de LabCel>."
+  exit 1
+fi
+log "Node de LabCel: $NODO (v$VERSION)"
+printf '%s' "$SECRETO" | runuser -u "$USUARIO" -- "$NODO" src/cli.js turn \
   --urls "turn:$DOMINIO:$PUERTO?transport=udp,turn:$DOMINIO:$PUERTO?transport=tcp" --secreto-de -
 log "Listo. Las llamadas nuevas ya usan el relevo (no hace falta reiniciar LabCel)."
 log "Si el VPS tiene firewall en el panel del proveedor, abre ahí: $PUERTO UDP y TCP, y $MIN-$MAX UDP."
