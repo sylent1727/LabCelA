@@ -21,6 +21,9 @@ const MAX_TEXTO = 8000
 // La ventana tiene la terminal sola (Claude Code se cerró): el chat sigue mostrando la última conversación guardada,
 // pero lo que se mande se teclearía en la terminal y cada renglón se correría como comando (1.32.22).
 export const ES_TERMINAL_SOLA = /^-?(bash|zsh|sh|fish|dash|ksh|tcsh|csh)$/
+// Un mensaje largo llega a Claude Code como texto pegado y lo guarda envuelto en <pasted_content id="…">…</pasted_content>.
+// Sin quitar esa marca no coincidía con lo que se mandó desde LabCel: se veía dos veces («enviando…») y sin autor (1.32.24).
+export const sinPegado = (t) => String(t ?? '').replace(/<\/?pasted_content\b[^>]*>/g, '').trim()
 export const NOTAS = ['contexto', 'decisiones', 'pendientes', 'reglas']
 const MAX_NOTA = 20000
 export const UMBRAL_RELEVO = { min: 30000, normal: 100000, max: 180000 } // tokens de la conversación
@@ -626,7 +629,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const limpio = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200)
       const m = String(texto || '').match(/^\[LabCel · ([^·\]]+?) · solicitud/)
       if (m) return { quien: m[1].trim(), via: 'solicitud' }
-      const x = (e?.enviados.get(pane) || []).find((y) => limpio(y.texto) && limpio(y.texto) === limpio(texto))
+      const x = (e?.enviados.get(pane) || []).find((y) => limpio(y.texto) && limpio(y.texto) === limpio(sinPegado(texto)))
       if (x) return { quien: x.autor, via: 'labcel' }
       return { quien: e?.cuenta || e?.nombre || 'la terminal', via: 'terminal' }
     },
@@ -728,7 +731,11 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         const enviados = e.enviados.get(pane) || []
         const limpio = (t) => String(t).replace(/\s+/g, ' ').trim()
         r.sinChat = !ch.archivo
-        r.mensajes = ch.mensajes.map((m) => (m.quien === 'persona' ? { ...m, autor: enviados.find((x) => x.texto === limpio(m.texto))?.autor || e.cuenta || 'en la ventana' } : m))
+        r.mensajes = ch.mensajes.map((m) => {
+          if (m.quien !== 'persona') return m
+          const texto = sinPegado(m.texto)
+          return { ...m, texto, autor: enviados.find((x) => x.texto === limpio(texto))?.autor || e.cuenta || 'en la ventana' }
+        })
       }
       return r
     },

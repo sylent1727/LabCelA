@@ -1,4 +1,5 @@
 {
+  "1.32.24": "Los mensajes largos a una ventana ya no se ven dos veces ni se quedan en «enviando…».",
   "1.32.23": "En «Pantalla» se puede escribir en la terminal aunque Claude esté cerrado.",
   "1.32.22": "Si en una ventana ya no está Claude abierto, el chat lo avisa, no manda tu mensaje a la terminal y tiene un botón para volver a abrir Claude.",
   "1.32.21": "Mantenimiento: las versiones nuevas solo salen cuando Windows y Mac quedaron listas.",
