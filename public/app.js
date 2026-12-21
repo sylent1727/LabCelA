@@ -1251,21 +1251,23 @@ $('#vt-form').addEventListener('submit', (ev) => {
   ev.preventDefault()
   const texto = $('#vt-texto').value
   if (!texto.trim() || vt.agente === null) return
-  if (vt.sinClaude) {
+  const enChat = vt.modo === 'chat'
+  if (enChat && vt.sinClaude) {
     // La ventana tiene la terminal sola: no se manda (cada renglón se correría como comando). El texto se queda.
     $('#vt-estado').textContent = 'Claude Code no está abierto en esta ventana: abre Claude con el botón de arriba y luego manda tu mensaje.'
     return
   }
   vtSoltarTexto()
   const pendiente = { texto, cuando: Date.now() }
-  vtMandar({ texto, chat: true }).then((ok) => {
+  // Solo desde el Chat va marcado: en «Pantalla» la caja teclea directo en la terminal (también con Claude cerrado).
+  vtMandar({ texto, chat: enChat }).then((ok) => {
     if (ok) return
     // No se mandó: se quita el «enviando…» y el texto regresa a la caja para no perderlo.
     vt.pendientes = vt.pendientes.filter((p) => p !== pendiente)
     if (!$('#vt-texto').value.trim()) $('#vt-texto').value = texto
     if (vt.modo === 'chat') vtPintarChat()
   })
-  vtMandar({ tecla: 'Enter', chat: true })
+  vtMandar({ tecla: 'Enter', chat: enChat })
   $('#vt-texto').value = ''
   // Contestó un pendiente con «Ir»: el servidor ya lo marcó hecho; se refresca «Mis pendientes».
   if (/^\s*Sobre el pendiente «/.test(texto)) vt.cola.then(() => actualizarMisPendientes()).catch(() => {})

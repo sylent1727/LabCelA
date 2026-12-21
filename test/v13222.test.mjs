@@ -84,8 +84,9 @@ test('con la terminal sola el chat avisa y no manda; en «Pantalla» sí se tecl
 
 test('pantalla: aviso con «Abrir Claude», no manda con la terminal sola y no pierde lo escrito', () => {
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
-  assert.match(app, /if \(vt\.sinClaude\) \{\s*\/\/ La ventana tiene la terminal sola/)
-  assert.match(app, /vtMandar\(\{ texto, chat: true \}\)/)
+  assert.match(app, /const enChat = vt\.modo === 'chat'\s*if \(enChat && vt\.sinClaude\) \{\s*\/\/ La ventana tiene la terminal sola/, 'en «Pantalla» no se bloquea')
+  assert.match(app, /vtMandar\(\{ texto, chat: enChat \}\)/)
+  assert.match(app, /vtMandar\(\{ tecla: 'Enter', chat: enChat \}\)/)
   assert.match(app, /vtMandar\(\{ texto: 'claude --continue' \}\)/)
   assert.match(app, /if \(!\$\('#vt-texto'\)\.value\.trim\(\)\) \$\('#vt-texto'\)\.value = texto/)
   assert.match(app, /todavía no aparece en la conversación/)
