@@ -441,7 +441,7 @@ async function elegirVentana(agente, pane, titulo) {
   $('.vt-vista').hidden = false
   $('#vt-mapa').hidden = true
   $('#vt-ver-mapa').classList.remove('activa')
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, memoria: null, pagina: null, tablero: null, consumo: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, sinClaude: false, memoria: null, pagina: null, tablero: null, consumo: null })
   $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
@@ -1076,7 +1076,7 @@ async function vtLeerChat(agente, pane) {
       vt.sinChat = d.sinChat
       vt.mensajes = d.mensajes
       const ya = new Set(d.mensajes.filter((m) => m.quien === 'persona').map((m) => m.texto.replace(/\s+/g, ' ').trim()))
-      vt.pendientes = vt.pendientes.filter((p) => !ya.has(p.texto.replace(/\s+/g, ' ').trim()) && Date.now() - p.cuando < 30000)
+      vt.pendientes = vt.pendientes.filter((p) => !ya.has(p.texto.replace(/\s+/g, ' ').trim()) && Date.now() - p.cuando < 10 * 60000)
       vtPintarChat()
     }
     vtPintarAviso(d)
@@ -1113,7 +1113,9 @@ function vtPintarChat() {
         return `<details class="vt-herr"><summary>${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
       })
       .join('') +
-    vt.pendientes.map((p) => persona(`${yo?.usuario?.nombre || 'Tú'} · enviando…`, p.texto, '', ' pendiente')).join('')
+    vt.pendientes
+      .map((p) => persona(`${yo?.usuario?.nombre || 'Tú'} · ${Date.now() - p.cuando < 30000 ? 'enviando…' : 'todavía no aparece en la conversación (Claude puede estar ocupado; revisa «Pantalla»)'}`, p.texto, '', ' pendiente'))
+      .join('')
   if (vtResaltar(caja)) return
   if (abajo || vt.pendientes.length) caja.scrollTop = caja.scrollHeight
 }
@@ -1140,8 +1142,21 @@ function vtResaltar(caja) {
   return true
 }
 // Abajo del chat: si Claude está trabajando (con botón para detenerlo) o si pregunta algo con opciones (permiso, elegir).
-function vtPintarAviso({ trabajando, pregunta }) {
+function vtPintarAviso({ trabajando, pregunta, sinClaude, programa }) {
   const caja = $('#vt-aviso')
+  if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
+  if (vt.sinClaude) {
+    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> Está la terminal sola («${esc(programa || 'bash')}»): lo que ves abajo es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude.<div class="fila"><button type="button" class="primario" data-vt-abrir-claude>Abrir Claude y seguir la conversación</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
+    caja.hidden = false
+    $('[data-vt-abrir-claude]', caja).addEventListener('click', () => {
+      // claude --continue = abre Claude Code en la carpeta de la ventana con su conversación más reciente.
+      vtMandar({ texto: 'claude --continue' })
+      vtMandar({ tecla: 'Enter' })
+      $('#vt-estado').textContent = 'Abriendo Claude… en unos segundos ya puedes mandar tu mensaje.'
+    })
+    $('[data-vt-ver-pantalla]', caja).addEventListener('click', () => vtModo('pantalla'))
+    return
+  }
   // El aviso le quita espacio al chat: si estaba hasta abajo, que siga hasta abajo.
   const chat = $('#vt-chat')
   const abajo = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60
@@ -1185,9 +1200,14 @@ function vtModo(modo) {
 $$('[data-vt-modo]').forEach((b) => b.addEventListener('click', () => vtModo(b.dataset.vtModo)))
 // Manda en orden (texto juntado en lotes pequeños para no hacer una petición por letra).
 function vtMandar(cuerpo) {
-  if (vt.agente === null) return
+  if (vt.agente === null) return Promise.resolve(false)
   const { agente, pane } = vt
-  vt.cola = vt.cola.then(() => api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/teclas`, cuerpo)).catch((e) => ($('#vt-estado').textContent = e.message))
+  // Devuelve si se mandó (false si el servidor lo rechazó, p. ej. Claude no está abierto en la ventana).
+  vt.cola = vt.cola.then(() => api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/teclas`, cuerpo)).then(
+    () => true,
+    (e) => (($('#vt-estado').textContent = e.message), false),
+  )
+  return vt.cola
 }
 function vtSoltarTexto() {
   clearTimeout(vt.temporizador)
@@ -1231,15 +1251,28 @@ $('#vt-form').addEventListener('submit', (ev) => {
   ev.preventDefault()
   const texto = $('#vt-texto').value
   if (!texto.trim() || vt.agente === null) return
+  if (vt.sinClaude) {
+    // La ventana tiene la terminal sola: no se manda (cada renglón se correría como comando). El texto se queda.
+    $('#vt-estado').textContent = 'Claude Code no está abierto en esta ventana: abre Claude con el botón de arriba y luego manda tu mensaje.'
+    return
+  }
   vtSoltarTexto()
-  vtMandar({ texto })
-  vtMandar({ tecla: 'Enter' })
+  const pendiente = { texto, cuando: Date.now() }
+  vtMandar({ texto, chat: true }).then((ok) => {
+    if (ok) return
+    // No se mandó: se quita el «enviando…» y el texto regresa a la caja para no perderlo.
+    vt.pendientes = vt.pendientes.filter((p) => p !== pendiente)
+    if (!$('#vt-texto').value.trim()) $('#vt-texto').value = texto
+    if (vt.modo === 'chat') vtPintarChat()
+  })
+  vtMandar({ tecla: 'Enter', chat: true })
   $('#vt-texto').value = ''
   // Contestó un pendiente con «Ir»: el servidor ya lo marcó hecho; se refresca «Mis pendientes».
   if (/^\s*Sobre el pendiente «/.test(texto)) vt.cola.then(() => actualizarMisPendientes()).catch(() => {})
   if (vt.modo === 'chat') {
-    vt.pendientes.push({ texto, cuando: Date.now() })
+    vt.pendientes.push(pendiente)
     vtPintarChat()
+    setTimeout(() => vt.modo === 'chat' && vtPintarChat(), 31000) // si no aparece, cambia el aviso aunque no llegue nada nuevo
   }
 })
 // Fotos pegadas o arrastradas al chat de una ventana (1.32.1): se guardan en la carpeta de esa ventana y su ruta queda

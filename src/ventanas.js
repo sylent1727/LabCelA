@@ -18,6 +18,9 @@ const MIRANDO_MS = 6000 // una ventana se sigue mandando hasta 6 s después de l
 const VIVO_MS = 15000 // agente sin llamar en 15 s = desconectado
 const MAX_PANTALLA = 400 * 1024
 const MAX_TEXTO = 8000
+// La ventana tiene la terminal sola (Claude Code se cerró): el chat sigue mostrando la última conversación guardada,
+// pero lo que se mande se teclearía en la terminal y cada renglón se correría como comando (1.32.22).
+export const ES_TERMINAL_SOLA = /^-?(bash|zsh|sh|fish|dash|ksh|tcsh|csh)$/
 export const NOTAS = ['contexto', 'decisiones', 'pendientes', 'reglas']
 const MAX_NOTA = 20000
 export const UMBRAL_RELEVO = { min: 30000, normal: 100000, max: 180000 } // tokens de la conversación
@@ -710,7 +713,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     // Lado app: la ventana como chat. c = versión del chat que ya se tiene, p = versión de la pantalla (de ella sale si
     // Claude está trabajando o pregunta algo). null si nada cambió. Pedirla la marca como «mirando» (pantalla y chat).
     chat(agenteId, pane, { c = 0, p = 0 } = {}) {
-      const { e } = buscar(agenteId, pane)
+      const { e, v } = buscar(agenteId, pane)
       pane = String(pane)
       e.mirando.set(pane, ahora())
       e.mirandoChat.set(pane, ahora())
@@ -719,7 +722,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       if (!ch) return { c: 0, p: 0, cargando: true }
       const pv = pa?.version || 0
       if (Number(c) === ch.version && Number(p) === pv) return null
-      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto) }
+      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || '') }
       if (Number(c) !== ch.version) {
         // ¿Quién escribió cada mensaje? Si se mandó desde LabCel, quien lo mandó; si no, el dueño de la cuenta.
         const enviados = e.enviados.get(pane) || []
@@ -731,8 +734,11 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     },
 
     // Lado app: escribir texto o mandar una tecla especial. Queda en la bitácora.
-    teclear(usuario, agenteId, pane, { texto, tecla } = {}) {
+    teclear(usuario, agenteId, pane, { texto, tecla, chat } = {}) {
       const { e, v } = buscar(agenteId, pane)
+      // Desde el Chat solo se le escribe a Claude: con la terminal sola se rechaza (en «Pantalla» sí se teclea directo).
+      if (chat && ES_TERMINAL_SOLA.test(v.programa || ''))
+        throw Object.assign(new Error(`Claude Code no está abierto en esta ventana (está la terminal sola, «${v.programa}»): el mensaje no se mandó. Ábrelo con «Abrir Claude» o escribe directo en «Pantalla».`), { codigo: 409 })
       let orden
       if (typeof texto === 'string' && texto) orden = { tipo: 'texto', pane: v.pane, valor: texto.slice(0, MAX_TEXTO) }
       else if (TECLAS.has(String(tecla)) || /^C-[a-z]$/.test(String(tecla))) orden = { tipo: 'tecla', pane: v.pane, valor: String(tecla) }
