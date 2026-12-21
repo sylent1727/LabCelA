@@ -215,6 +215,10 @@ a { color: var(--acento); }
 .nav-aviso { position: absolute; inset: auto 1rem 1rem; padding: .7rem .9rem; border-radius: 10px; background: rgba(31,29,26,.88); color: #fff; font-size: .9rem; display: flex; gap: .7rem; align-items: center; justify-content: space-between; }
 .nav-aviso button { background: #fff; color: #1f1d1a; border: 0; }
 .nav-pie { margin: 0; padding: .35rem .8rem; border-top: 1px solid var(--borde); font-size: .8rem; }
+/* 1.32.18: medición de velocidad del panel, solo admin/dev */
+.nav-medida { margin: 0; padding: .3rem .8rem; border-top: 1px solid var(--borde); font-size: .75rem; color: var(--tenue); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.nav-medida b { color: var(--texto); font-weight: 600; }
+.nav-medida .lento { color: var(--mal); font-weight: 600; }
 
 /* Ventanas compartidas (tmux) */
 .ventanas { display: grid; grid-template-columns: minmax(160px, 210px) 1fr; gap: 1rem; height: 100%; min-height: 0; }

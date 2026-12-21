@@ -17,6 +17,7 @@ import { crearSolicitud, solicitudesDe, cancelarSolicitud } from './solicitudes.
 import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
+import { crearDiagnostico } from './diagnostico-navegador.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -399,6 +400,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!u.puede_navegador) throw error(403, 'No tienes navegador habilitado')
     return navegador
   }
+  // Medición del panel (1.32.18): cuántas imágenes manda, cuántas se pierden por la red y cuánto tarda cada orden.
+  const diagNav = crearDiagnostico()
+  const medir = async (u, nombre, fn) => {
+    const t = Date.now()
+    try {
+      return await fn()
+    } finally {
+      diagNav.orden(u.id, nombre, Date.now() - t)
+    }
+  }
+  ruta('GET', '/api/navegador/diagnostico', async (req, res, { u }) => json(res, 200, diagNav.datos(u.id)), { admin: true })
   ruta('GET', '/api/navegador/captura', async (req, res, { u }) => {
     const img = await conNavegador(u).captura(u)
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' })
@@ -416,11 +428,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     let ocupado = false
     const mandar = (img) => {
       if (res.destroyed || res.writableEnded) return
-      if (ocupado) return void (pendiente = img)
+      if (ocupado) {
+        if (pendiente) diagNav.cuadro(u.id, pendiente.length, false) // la red no alcanzó: esa imagen se pierde
+        return void (pendiente = img)
+      }
+      diagNav.cuadro(u.id, img.length, true)
       const ok = res.write(Buffer.concat([Buffer.from(`Content-Type: image/jpeg\r\nContent-Length: ${img.length}\r\n\r\n`), img, Buffer.from('\r\n--cuadro\r\n')]))
       if (ok) return
       ocupado = true
+      const desde = Date.now()
       res.once('drain', () => {
+        diagNav.espera(u.id, Date.now() - desde)
         ocupado = false
         const siguiente = pendiente
         pendiente = null
@@ -436,11 +454,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (cerrado) detener()
   })
   ruta('POST', '/api/navegador/ir', async (req, res, { u, cuerpo }) => {
-    await conNavegador(u).ir(u, String(cuerpo.url || ''))
+    await conNavegador(u).ir(u, String(cuerpo.url || '')) // no se mide: espera a que cargue la página (eso es internet)
     json(res, 200, { ok: true })
   })
   ruta('POST', '/api/navegador/clic', async (req, res, { u, cuerpo }) => {
-    await conNavegador(u).clicXY(u, cuerpo.x, cuerpo.y, { boton: cuerpo.boton, veces: cuerpo.veces })
+    await medir(u, 'clic', () => conNavegador(u).clicXY(u, cuerpo.x, cuerpo.y, { boton: cuerpo.boton, veces: cuerpo.veces }))
     json(res, 200, { ok: true })
   })
   // ¿La petición viene de la misma computadora donde corre el servidor? Solo ahí sirve abrir una ventana real.
@@ -488,11 +506,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, await conNavegador(u).ventana(u, !!cuerpo.visible))
   })
   ruta('POST', '/api/navegador/teclear', async (req, res, { u, cuerpo }) => {
-    await conNavegador(u).teclear(u, cuerpo.texto)
+    await medir(u, 'teclear', () => conNavegador(u).teclear(u, cuerpo.texto))
     json(res, 200, { ok: true })
   })
   ruta('POST', '/api/navegador/tecla', async (req, res, { u, cuerpo }) => {
-    await conNavegador(u).teclaManual(u, cuerpo.tecla)
+    await medir(u, 'tecla', () => conNavegador(u).teclaManual(u, cuerpo.tecla))
     json(res, 200, { ok: true })
   })
 

@@ -2111,12 +2111,20 @@ function navAviso(texto, boton) {
   }
 }
 // Manda una orden al navegador (en fila) y acelera la vista unos segundos para ver el efecto.
+// Medición (1.32.18): cuánto tarda cada orden desde aquí (red + servidor), para compararlo con lo que tarda el servidor.
+function navMedirIda(promesa) {
+  const t = Date.now()
+  return promesa.finally(() => {
+    const ahora = Date.now()
+    nav.idas = [...(nav.idas || []), { t: ahora, ms: ahora - t }].filter((x) => ahora - x.t < 60000).slice(-20)
+  })
+}
 function navOrden(ruta, datos) {
   nav.lote = null // lo que se escriba después va en otro envío, detrás de esta orden
   nav.rapidoHasta = Date.now() + 3000
   nav.estadoEn = 0
   nav.cola = nav.cola
-    .then(() => api('POST', ruta, datos))
+    .then(() => (/\/(clic|tecla)$/.test(ruta) ? navMedirIda(api('POST', ruta, datos)) : api('POST', ruta, datos)))
     .then(() => !nav.ventana && navAviso(''))
     .catch((e) => navAviso(e.message))
   return nav.cola
@@ -2198,7 +2206,7 @@ function navTexto(texto) {
   nav.cola = nav.cola
     .then(() => {
       if (nav.lote === lote) nav.lote = null
-      return api('POST', '/api/navegador/teclear', { texto: lote.texto })
+      return navMedirIda(api('POST', '/api/navegador/teclear', { texto: lote.texto }))
     })
     .catch((e) => navAviso(e.message))
 }
@@ -2236,6 +2244,10 @@ async function verNavegador() {
         }
       }
       if (!nav.enVivo && !document.hidden) await navCuadro()
+      if (!document.hidden && esAdminRol(yo?.usuario?.rol) && Date.now() - (nav.medidaEn || 0) > 2000) {
+        nav.medidaEn = Date.now()
+        navPintarMedida(await api('GET', '/api/navegador/diagnostico').catch(() => null))
+      }
     } catch (e) {
       navAviso(e.message)
       await esperar(2000)
@@ -2243,6 +2255,28 @@ async function verNavegador() {
     await esperar(nav.enVivo ? 300 : document.hidden ? 1000 : Date.now() < nav.rapidoHasta ? 120 : 700)
   }
   if (ciclo === nav.ciclo) img.removeAttribute('src') // al salir del panel se corta la transmisión
+}
+// Una línea con lo medido: imágenes que llegan, lo que se pierde, lo que tarda un clic (aquí y en el servidor) y el
+// servidor. Sirve para saber qué arreglar cuando «va lento».
+function navPintarMedida(d) {
+  const p = $('#nav-medida')
+  if (!d) return void (p.hidden = true)
+  const idas = (nav.idas || []).filter((x) => Date.now() - x.t < 60000)
+  const ida = idas.length ? Math.round(idas.reduce((s, x) => s + x.ms, 0) / idas.length) : null
+  const v = d.video
+  const s = d.servidor
+  const gb = (mb) => (mb / 1024).toFixed(1)
+  const lento = (cond, txt) => (cond ? `<span class="lento">${txt}</span>` : txt)
+  const partes = [
+    `Imágenes ${v.enviadasPorSegundo}/s`,
+    lento(v.perdidas >= 30, `perdidas ${v.perdidas}%`),
+    `${v.kbPorSegundo} KB/s`,
+    ida === null ? 'respuesta: sin clics en el último minuto' : lento(ida >= 1500, `respuesta ${ida} ms`) + (d.ordenes.promedioMs === null ? '' : ` (servidor ${d.ordenes.promedioMs} ms)`),
+    `servidor: memoria libre ${gb(s.memoriaLibreMB)} de ${gb(s.memoriaTotalMB)} GB` + (s.carga ? `, carga ${s.carga}/${s.nucleos}` : ''),
+  ]
+  p.innerHTML = `${partes.join(' · ')} — <b>${esc(d.causa)}</b>`
+  p.title = 'Medición de los últimos 10 segundos (solo la ven admin y dev).'
+  p.hidden = false
 }
 new ResizeObserver(() => {
   clearTimeout(nav.relojTam)
