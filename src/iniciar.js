@@ -18,6 +18,7 @@ import { crearWhatsApp } from './whatsapp.js'
 import { crearConectores } from './conectores.js'
 import { crearLector } from './archivos.js'
 import { crearVoz } from './voz.js'
+import { crearLlamadas } from './llamadas.js'
 import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
 import { crearRecordatorios } from './recordatorios.js'
@@ -96,8 +97,10 @@ export function armar(config, sobrescribir = {}) {
   if (sobrescribir.cabeza ? config.recordatorios : true) recordatorios.iniciar()
   // Mapa de ventanas (fichas, decisiones que esperan, código y preguntas a todas a la vez).
   const mapa = crearMapa({ db, ventanas, obrero, precios: config.precios })
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa })
-  return { ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+  // Llamadas del equipo con cámara, transcripción (oyente de voz) y la IA (obrero).
+  const llamadas = crearLlamadas({ db, obrero, voz, precios: config.precios, ice: config.llamadas?.ice || null, silencioMs: config.llamadas?.silencio_ms })
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas })
+  return { llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

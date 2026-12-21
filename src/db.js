@@ -404,6 +404,19 @@ CREATE TABLE IF NOT EXISTS solicitudes (
 -- Historial del chat de cada ventana (1.32.27): lo que se ve en «Chat», guardado para poder subir a ver lo anterior
 -- (antes solo en memoria, los últimos 300 pasos, y se perdía al reiniciar Claude o si nadie lo veía). Con secretos
 -- tapados; se borra a los DIAS_CHAT_VENTANAS días.
+-- Llamadas del equipo (1.34, src/llamadas.js): el video va entre las computadoras; aquí quedan invitados, transcripción,
+-- guía y resumen (JSON).
+CREATE TABLE IF NOT EXISTS llamadas (id INTEGER PRIMARY KEY, titulo TEXT NOT NULL, objetivo TEXT NOT NULL DEFAULT '', creador_id INTEGER NOT NULL, creada TEXT NOT NULL DEFAULT (datetime('now')), terminada TEXT, transcribir INTEGER NOT NULL DEFAULT 0, ia INTEGER NOT NULL DEFAULT 0, guia TEXT NOT NULL DEFAULT '', resumen TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS llamada_invitados (llamada_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, entro TEXT, PRIMARY KEY (llamada_id, usuario_id));
+CREATE TABLE IF NOT EXISTS llamada_textos (id INTEGER PRIMARY KEY, llamada_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, nombre TEXT NOT NULL, texto TEXT NOT NULL, creado TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS llamada_textos_llamada ON llamada_textos (llamada_id, id);
+-- Bots: banco de fotos, mensajes de los perfiles, respuestas escritas aquí y rendimiento por PC (1.34, src/bots-mejora.js).
+CREATE TABLE IF NOT EXISTS bots_fotos (sha TEXT PRIMARY KEY, nombre TEXT NOT NULL, tam INTEGER NOT NULL DEFAULT 0, origen TEXT NOT NULL DEFAULT 'repo', archivo TEXT, quitada INTEGER NOT NULL DEFAULT 0, por TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS bots_mensajes (id INTEGER PRIMARY KEY, pc TEXT NOT NULL, cuenta TEXT NOT NULL, conv_id TEXT NOT NULL, autor TEXT NOT NULL DEFAULT '', texto TEXT NOT NULL, hash TEXT NOT NULL, compra INTEGER NOT NULL DEFAULT 0, categoria TEXT NOT NULL DEFAULT '', direccion TEXT NOT NULL DEFAULT 'in', ts TEXT NOT NULL, UNIQUE (cuenta, conv_id, hash));
+CREATE INDEX IF NOT EXISTS bots_mensajes_conv ON bots_mensajes (cuenta, conv_id, ts);
+CREATE INDEX IF NOT EXISTS bots_mensajes_ts ON bots_mensajes (ts);
+CREATE TABLE IF NOT EXISTS bots_salida (id INTEGER PRIMARY KEY, cuenta TEXT NOT NULL, conv_id TEXT NOT NULL, texto TEXT NOT NULL, usuario_id INTEGER NOT NULL, estado TEXT NOT NULL DEFAULT 'en_cola', error TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (datetime('now')), actualizado TEXT);
+CREATE TABLE IF NOT EXISTS bots_mejora (pc TEXT PRIMARY KEY, fotos TEXT NOT NULL DEFAULT '', rendimiento TEXT NOT NULL DEFAULT '', actualizado TEXT);
 -- Bots de Facebook (1.33, src/bots.js): PCs con su llave bt_ y su último reporte, lo cambiado desde aquí
 -- (pausas y mensajes; cuenta '*' = para todas) y los cambios de estado de cada perfil.
 CREATE TABLE IF NOT EXISTS bots_pcs (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL, usuario_id INTEGER, creado TEXT NOT NULL DEFAULT (datetime('now')), visto TEXT, reporte TEXT NOT NULL DEFAULT '{}');

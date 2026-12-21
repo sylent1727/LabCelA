@@ -1,0 +1,730 @@
+// Llamadas del equipo (1.34, src/llamadas.js): cámara y micrófono entre varias personas (WebRTC, cada quien con cada
+// quien), compartir pantalla, transcripción de lo que dice cada uno, guía de la llamada y resumen con la IA.
+// Quien entra después manda la oferta a los que ya estaban; las cámaras se cambian con replaceTrack (sin renegociar).
+import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
+
+export const INTERVALO_ENTRANTES_MS = 10000
+export const GUIA_SOLA_MS = 5 * 60 * 1000
+
+export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestana }) {
+  const fechaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(0, 16) : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }
+  const ll = { sala: null, entrantesVistos: new Set(), descartadas: new Set(), reloj: null }
+
+  // ---------- pestaña: lista, nueva llamada, anteriores ----------
+  async function abrir() {
+    if (ll.sala) return mostrarSala(true)
+    mostrarSala(false)
+    try {
+      pintarLista(await api('GET', '/api/llamadas'))
+    } catch (e) {
+      $('#ll-activas').innerHTML = `<p class="tenue">${esc(e.message)}</p>`
+    }
+  }
+
+  function mostrarSala(si) {
+    $('#ll-inicio').hidden = si
+    $('#ll-sala').hidden = !si
+  }
+
+  function pintarLista(d) {
+    $('#ll-activas').innerHTML = d.activas.length
+      ? d.activas.map((l) => `<div class="tarjeta ll-tarjeta"><div class="fila"><strong>${esc(l.titulo)}</strong>
+          <span class="tenue">de ${esc(l.creador)}</span>
+          <span class="tenue">${l.conectados.length ? `${l.conectados.length} adentro: ${esc(l.conectados.map((c) => c.nombre).join(', '))}` : 'nadie adentro todavía'}</span>
+          <button class="primario ll-unirme" data-ll-entrar="${l.id}">Entrar</button></div>
+          ${l.objetivo ? `<p class="tenue">${esc(l.objetivo)}</p>` : ''}
+          <p class="tenue">Invitados: ${esc([l.creador, ...l.invitados.map((i) => i.nombre)].join(', '))}</p></div>`).join('')
+      : '<p class="tenue">No hay llamadas en curso. Crea una e invita a quien quieras.</p>'
+    $('#ll-anteriores').innerHTML = d.anteriores.length
+      ? `<ul class="ll-anteriores">${d.anteriores.map((l) => `<li><button type="button" class="ll-enlace" data-ll-ver="${l.id}">${esc(l.titulo)}</button>
+          <span class="tenue">${esc(fechaLocal(l.creada))} · de ${esc(l.creador)} · ${l.lineas} líneas${l.resumen ? ' · con resumen' : ''}</span></li>`).join('')}</ul><div id="ll-detalle"></div>`
+      : '<p class="tenue">Todavía no hay llamadas anteriores.</p>'
+  }
+
+  async function nueva() {
+    const personas = (await api('GET', '/api/llamadas/personas')).filter((p) => p.id !== yo().usuario.id)
+    const dlg = $('#ll-dialogo')
+    $('#ll-form').innerHTML = `<strong>Nueva llamada</strong>
+      <label>Título<input name="titulo" maxlength="120" placeholder="p. ej. Revisión de ventas de la semana"></label>
+      <label>Objetivo (opcional: con esto la IA arma la guía de la llamada)<textarea name="objetivo" rows="3" maxlength="2000" placeholder="De qué se va a hablar y qué se quiere decidir"></textarea></label>
+      <fieldset class="ll-personas"><legend>Invitar</legend>${personas.map((p) => `<label><input type="checkbox" name="invitado" value="${p.id}"> ${esc(p.nombre)}</label>`).join('') || '<p class="tenue">No hay más personas en el equipo.</p>'}</fieldset>
+      <div class="fila ll-botones"><button type="button" data-ll-cerrar>Cancelar</button><button class="primario">Crear y entrar</button></div>`
+    $('#ll-form').onsubmit = async (ev) => {
+      ev.preventDefault()
+      const f = ev.target
+      try {
+        const l = await api('POST', '/api/llamadas', { titulo: f.titulo.value, objetivo: f.objetivo.value, invitados: [...f.querySelectorAll('[name=invitado]:checked')].map((x) => Number(x.value)) })
+        dlg.close()
+        entrar(l.id)
+      } catch (e) {
+        alert(e.message)
+      }
+    }
+    dlg.showModal()
+  }
+
+  async function verAnterior(id) {
+    const caja = $('#ll-detalle')
+    caja.innerHTML = '<p class="tenue">Cargando…</p>'
+    try {
+      const l = await api('GET', `/api/llamadas/${id}`)
+      caja.innerHTML = `<div class="tarjeta"><div class="fila"><strong>${esc(l.titulo)}</strong><span class="tenue">${esc(fechaLocal(l.creada))}</span>
+          <button type="button" data-ll-resumir="${l.id}"${l.lineas.length ? '' : ' disabled'}>${l.resumen ? 'Rehacer resumen' : 'Resumen y pendientes'}</button></div>
+        <div id="ll-detalle-resumen">${pintarResumen(l.resumen)}</div>
+        <details${l.resumen ? '' : ' open'}><summary>Transcripción (${l.lineas.length} líneas)</summary><div class="ll-texto ll-texto-fijo">${l.lineas.map(pintarLinea).join('') || '<p class="tenue">No se transcribió nada.</p>'}</div></details></div>`
+    } catch (e) {
+      caja.innerHTML = `<p class="tenue">${esc(e.message)}</p>`
+    }
+  }
+
+  // ---------- aviso de llamada entrante (fuera de la pestaña) ----------
+  async function revisarEntrantes() {
+    clearTimeout(ll.reloj)
+    try {
+      if (!ll.sala && yo()) {
+        const d = await api('GET', '/api/llamadas')
+        const e = d.entrantes.find((x) => !ll.descartadas.has(x.id))
+        pintarEntrante(e)
+        if (!$('#p-llamadas').hidden) pintarLista(d)
+      } else pintarEntrante(null)
+    } catch {}
+    ll.reloj = setTimeout(revisarEntrantes, INTERVALO_ENTRANTES_MS)
+  }
+
+  function pintarEntrante(e) {
+    const caja = $('#ll-entrante')
+    caja.hidden = !e
+    if (!e) return
+    caja.innerHTML = `${icono('video')}<span><strong>${esc(e.quien)}</strong> te espera en la llamada «${esc(e.titulo)}»</span>
+      <button class="primario" data-ll-entrar="${e.id}">Entrar</button><button data-ll-descartar="${e.id}">Ahora no</button>`
+    if (!ll.entrantesVistos.has(e.id)) {
+      ll.entrantesVistos.add(e.id)
+      timbre()
+    }
+  }
+
+  function timbre() {
+    try {
+      const ctx = new AudioContext()
+      for (const [i, f] of [[0, 660], [0.25, 880]].entries()) {
+        const o = ctx.createOscillator()
+        const g = ctx.createGain()
+        o.frequency.value = f[1]
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + f[0])
+        g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + f[0] + 0.02)
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + f[0] + 0.22)
+        o.connect(g).connect(ctx.destination)
+        o.start(ctx.currentTime + f[0])
+        o.stop(ctx.currentTime + f[0] + 0.25 + i * 0)
+      }
+      setTimeout(() => ctx.close(), 1000)
+    } catch {}
+  }
+
+  // ---------- dentro de la llamada ----------
+  async function entrar(id) {
+    if (ll.sala) {
+      if (ll.sala.id === Number(id)) return alAbrirPestana()
+      await salir()
+    }
+    if (!mediosDisponibles()) return alert(AVISO_SIN_MEDIOS)
+    const s = { id: Number(id), pares: new Map(), local: null, mic: null, cam: null, pantalla: null, estado: { camara: false, micro: false, pantalla: false }, transcribir: false, ia: false, iaHablando: false, iaTermino: 0, oyendo: null, ultimaGuia: 0, lineasDesdeGuia: 0 }
+    ll.sala = s
+    pintarEntrante(null)
+    alAbrirPestana()
+    mostrarSala(true)
+    $('#ll-videos').innerHTML = ''
+    $('#ll-texto').innerHTML = ''
+    $('#ll-aviso').hidden = true
+    // Cámara y micrófono: si no hay cámara, solo micrófono; si tampoco, entra a escuchar.
+    try {
+      s.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 } } })
+    } catch {
+      try {
+        s.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        aviso('No se encontró la cámara (o no se dio permiso): entras solo con micrófono.')
+      } catch {
+        s.local = new MediaStream()
+        aviso('Sin micrófono ni cámara (o sin permiso): entras solo a ver y escuchar.')
+      }
+    }
+    s.mic = s.local.getAudioTracks()[0] || null
+    s.cam = s.local.getVideoTracks()[0] || null
+    s.estado.micro = !!s.mic
+    s.estado.camara = !!s.cam
+    ponerMosaico(yo().usuario.id, `${yo().usuario.nombre} (tú)`, s.local, true)
+    pintarMosaico(yo().usuario.id, s.estado)
+    pintarControles()
+    try {
+      const d = await api('GET', `/api/llamadas/${s.id}`)
+      if (ll.sala !== s) return
+      s.llamada = d
+      $('#ll-titulo').textContent = d.titulo
+      for (const linea of d.lineas) agregarLinea(linea)
+      pintarGuia(d.guia)
+      pintarResumenSala(d.resumen)
+    } catch (e) {
+      aviso(e.message)
+      return salir()
+    }
+    s.eventos = new EventSource(`/api/llamadas/${s.id}/eventos`)
+    s.eventos.onmessage = (m) => { try { alEvento(s, JSON.parse(m.data)) } catch (e) { console.error(e) } }
+    s.eventos.onerror = () => { if (ll.sala === s) { s.reconectando = true; aviso('Se cortó la conexión con el servidor; reconectando…') } }
+  }
+
+  function aviso(t) {
+    const a = $('#ll-aviso')
+    a.hidden = !t
+    a.textContent = t || ''
+  }
+
+  async function alEvento(s, ev) {
+    if (ll.sala !== s) return
+    if (ev.tipo === 'hola') {
+      if (s.reconectando) aviso('')
+      s.reconectando = false
+      s.ice = ev.ice
+      s.llamada = { ...s.llamada, ...ev.llamada }
+      s.esCreador = ev.llamada.creador_id === yo().usuario.id
+      $('#ll-terminar').hidden = !(s.esCreador || ['admin', 'dev'].includes(yo().usuario.rol))
+      // (Re)conexión: lo anterior ya no sirve; se llama de nuevo a todos los que están.
+      for (const id of [...s.pares.keys()]) quitarPar(s, id)
+      for (const o of ev.otros) crearPar(s, o.id, o.nombre, o.estado, true)
+      ponerTranscribir(s, ev.llamada.transcribir, null)
+      s.ia = !!ev.llamada.ia
+      pintarControles()
+      // Con objetivo y sin guía, quien creó la llamada pide la guía al entrar (una vez).
+      if (s.esCreador && ev.llamada.objetivo && !ev.llamada.guia?.puntos?.length && !s.guiaPedida) { s.guiaPedida = true; pedirGuia() }
+      enviarEstado(s)
+      pintarInfo(s)
+    } else if (ev.tipo === 'entro') {
+      if (s.pares.has(ev.id)) quitarPar(s, ev.id)
+      crearPar(s, ev.id, ev.nombre, ev.estado, false)
+      pintarInfo(s)
+    } else if (ev.tipo === 'salio') {
+      quitarPar(s, ev.id)
+      pintarInfo(s)
+    } else if (ev.tipo === 'senal') {
+      await alSenal(s, ev.de, ev.datos)
+    } else if (ev.tipo === 'estado') {
+      const p = s.pares.get(ev.id)
+      if (p) { p.estado = ev.estado; pintarMosaico(ev.id, p.estado) }
+    } else if (ev.tipo === 'texto') {
+      agregarLinea(ev.linea)
+      if (ev.linea.usuario_id === 0) decirIa(s, ev.linea.texto)
+      s.lineasDesdeGuia++
+      guiaSola(s)
+    } else if (ev.tipo === 'ia') {
+      const antes = s.ia
+      s.ia = !!ev.activo
+      pintarControles()
+      if (antes !== s.ia) agregarNota(`${ev.por} ${s.ia ? 'invitó a LabCel IA a la llamada: contesta cuando le hablan («LabCel, …») o cuando nadie sabe una respuesta' : 'sacó a LabCel IA de la llamada'}.`)
+    } else if (ev.tipo === 'ia_pensando') {
+      $('#ll-ia-estado').hidden = !ev.activo
+    } else if (ev.tipo === 'nota') {
+      agregarNota(ev.texto)
+    } else if (ev.tipo === 'transcribir') {
+      ponerTranscribir(s, ev.activo, ev.por)
+    } else if (ev.tipo === 'guia') {
+      pintarGuia(ev.guia)
+    } else if (ev.tipo === 'resumen') {
+      pintarResumenSala(ev.resumen)
+    } else if (ev.tipo === 'invitados') {
+      s.llamada.invitados = ev.invitados
+      pintarInfo(s)
+    } else if (ev.tipo === 'fin' || ev.tipo === 'reemplazada') {
+      await salir()
+      alert(ev.tipo === 'fin' ? `${ev.por} terminó la llamada.` : 'Entraste a esta llamada desde otra ventana; aquí se cerró.')
+    }
+  }
+
+  const senal = (s, para, datos) => api('POST', `/api/llamadas/${s.id}/senal`, { para, datos }).catch(() => {})
+
+  function crearPar(s, id, nombre, estado, llamo) {
+    const pc = new RTCPeerConnection({ iceServers: s.ice || [] })
+    const par = { pc, nombre, estado: estado || {}, stream: new MediaStream(), llamo, pendientes: [], listo: false }
+    s.pares.set(id, par)
+    ponerMosaico(id, nombre, par.stream, false)
+    pintarMosaico(id, par.estado)
+    pintarConexion(id, 'new')
+    pc.onicecandidate = (e) => { if (e.candidate) senal(s, id, { tipo: 'ice', candidato: e.candidate.toJSON() }) }
+    pc.ontrack = (e) => {
+      if (!par.stream.getTracks().includes(e.track)) par.stream.addTrack(e.track)
+      const v = document.querySelector(`[data-ll-mosaico="${id}"] video`)
+      if (v && v.srcObject !== par.stream) v.srcObject = par.stream
+      if (e.track.kind === 'audio') medirVoz(id, par)
+    }
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState
+      pintarConexion(id, st)
+      // Si se cae la ruta, quien llamó vuelve a ofrecer con ICE nuevo.
+      if (st === 'failed' && par.llamo) ofrecer(s, id, par, true)
+    }
+    if (llamo) {
+      pc.addTransceiver('audio', { direction: 'sendrecv' }).sender.replaceTrack(s.estado.micro ? s.mic : null)
+      pc.addTransceiver('video', { direction: 'sendrecv' }).sender.replaceTrack(videoActual(s))
+      ofrecer(s, id, par, false)
+    }
+    return par
+  }
+
+  async function ofrecer(s, id, par, reinicio) {
+    try {
+      const oferta = await par.pc.createOffer(reinicio ? { iceRestart: true } : undefined)
+      await par.pc.setLocalDescription(oferta)
+      senal(s, id, { tipo: 'oferta', sdp: par.pc.localDescription })
+    } catch (e) {
+      console.error('oferta', e)
+    }
+  }
+
+  async function alSenal(s, de, d) {
+    let par = s.pares.get(de)
+    if (!par) par = crearPar(s, de, '…', {}, false)
+    const pc = par.pc
+    try {
+      if (d.tipo === 'oferta') {
+        await pc.setRemoteDescription(d.sdp)
+        for (const t of pc.getTransceivers()) {
+          if (!t.receiver?.track) continue
+          t.direction = 'sendrecv'
+          await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? (s.estado.micro ? s.mic : null) : videoActual(s))
+        }
+        await pc.setLocalDescription(await pc.createAnswer())
+        senal(s, de, { tipo: 'respuesta', sdp: pc.localDescription })
+        par.listo = true
+      } else if (d.tipo === 'respuesta') {
+        await pc.setRemoteDescription(d.sdp)
+        par.listo = true
+      } else if (d.tipo === 'ice') {
+        if (!pc.remoteDescription) par.pendientes.push(d.candidato)
+        else await pc.addIceCandidate(d.candidato)
+      }
+      if (pc.remoteDescription && par.pendientes.length) {
+        for (const c of par.pendientes.splice(0)) await pc.addIceCandidate(c).catch(() => {})
+      }
+    } catch (e) {
+      console.error('señal', e)
+    }
+  }
+
+  function quitarPar(s, id) {
+    const p = s.pares.get(id)
+    if (!p) return
+    try { p.pc.close() } catch {}
+    p.medidor?.()
+    s.pares.delete(id)
+    document.querySelector(`[data-ll-mosaico="${id}"]`)?.remove()
+    acomodarMosaicos()
+  }
+
+  const videoActual = (s) => (s.estado.pantalla && s.pantalla) || (s.estado.camara && s.cam) || null
+
+  function cambiarPistas(s) {
+    for (const p of s.pares.values()) {
+      for (const t of p.pc.getTransceivers()) {
+        const tipo = t.receiver?.track?.kind
+        if (tipo === 'audio') t.sender.replaceTrack(s.estado.micro ? s.mic : null).catch(() => {})
+        if (tipo === 'video') t.sender.replaceTrack(videoActual(s)).catch(() => {})
+      }
+    }
+    const v = document.querySelector(`[data-ll-mosaico="${yo().usuario.id}"] video`)
+    if (v) {
+      const vista = new MediaStream([videoActual(s)].filter(Boolean))
+      v.srcObject = vista
+    }
+    pintarMosaico(yo().usuario.id, s.estado)
+    enviarEstado(s)
+    pintarControles()
+  }
+
+  const enviarEstado = (s) => api('POST', `/api/llamadas/${s.id}/estado`, { camara: s.estado.camara, micro: s.estado.micro, pantalla: s.estado.pantalla }).catch(() => {})
+
+  async function alternarPantalla() {
+    const s = ll.sala
+    if (!s) return
+    if (s.estado.pantalla) {
+      s.pantalla?.stop()
+      s.pantalla = null
+      s.estado.pantalla = false
+      return cambiarPistas(s)
+    }
+    try {
+      const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10 } }, audio: false })
+      s.pantalla = st.getVideoTracks()[0]
+      s.pantalla.onended = () => { if (s.estado.pantalla) alternarPantalla() }
+      s.estado.pantalla = true
+      cambiarPistas(s)
+    } catch (e) {
+      if (e?.name !== 'NotAllowedError') aviso(`No se pudo compartir la pantalla: ${e.message}`)
+    }
+  }
+
+  // ---------- mosaicos de video ----------
+  function ponerMosaico(id, nombre, stream, propio) {
+    let m = document.querySelector(`[data-ll-mosaico="${id}"]`)
+    if (!m) {
+      m = document.createElement('div')
+      m.className = 'll-mosaico' + (propio ? ' propio' : '')
+      m.dataset.llMosaico = id
+      m.innerHTML = `<video autoplay playsinline${propio ? ' muted' : ''}></video><div class="ll-inicial"></div><div class="ll-nombre"><span class="ll-nombre-texto"></span><span class="ll-marcas"></span></div>`
+      $('#ll-videos').append(m)
+    }
+    m.querySelector('.ll-nombre-texto').textContent = nombre
+    m.querySelector('.ll-inicial').textContent = String(nombre || '?').trim().charAt(0).toUpperCase()
+    m.querySelector('video').srcObject = propio ? new MediaStream(stream.getVideoTracks()) : stream
+    acomodarMosaicos()
+  }
+
+  function pintarMosaico(id, e = {}) {
+    const m = document.querySelector(`[data-ll-mosaico="${id}"]`)
+    if (!m) return
+    m.classList.toggle('sin-video', !(e.camara || e.pantalla))
+    m.classList.toggle('pantalla', !!e.pantalla)
+    m.querySelector('.ll-marcas').innerHTML = `${e.micro === false ? icono('mic-no') : ''}${e.pantalla ? icono('pantalla') : ''}`
+  }
+
+  function pintarConexion(id, st) {
+    const m = document.querySelector(`[data-ll-mosaico="${id}"]`)
+    if (m) m.classList.toggle('conectando', !['connected', 'completed'].includes(st))
+    if (st === 'failed') aviso('No se pudo conectar con alguien de la llamada (la red de alguno bloquea la conexión directa).')
+  }
+
+  function acomodarMosaicos() {
+    const n = $('#ll-videos').children.length
+    $('#ll-videos').style.setProperty('--columnas', n <= 1 ? 1 : n <= 4 ? 2 : 3)
+  }
+
+  // Quién está hablando: el volumen de cada persona (solo en esta computadora; no se manda nada).
+  function medirVoz(id, par) {
+    if (par.medidor) return
+    try {
+      const ctx = new AudioContext()
+      const fuente = ctx.createMediaStreamSource(par.stream)
+      const an = ctx.createAnalyser()
+      an.fftSize = 512
+      fuente.connect(an)
+      const datos = new Uint8Array(an.fftSize)
+      const t = setInterval(() => {
+        an.getByteTimeDomainData(datos)
+        let suma = 0
+        for (const v of datos) suma += ((v - 128) / 128) ** 2
+        const nivel = Math.sqrt(suma / datos.length)
+        document.querySelector(`[data-ll-mosaico="${id}"]`)?.classList.toggle('hablando', nivel > 0.04)
+      }, 200)
+      par.medidor = () => { clearInterval(t); ctx.close().catch(() => {}) }
+    } catch {}
+  }
+
+  function pintarControles() {
+    const s = ll.sala
+    if (!s) return
+    const b = (sel, on, icoSi, icoNo, tSi, tNo, hay = true) => {
+      const el = $(sel)
+      el.innerHTML = icono(on ? icoSi : icoNo)
+      el.title = on ? tSi : tNo
+      el.classList.toggle('apagado', !on)
+      el.disabled = !hay
+    }
+    b('#ll-micro', s.estado.micro, 'mic', 'mic-no', 'Silenciar micrófono', 'Activar micrófono', !!s.mic)
+    b('#ll-camara', s.estado.camara, 'video', 'video-no', 'Apagar cámara', 'Encender cámara', !!s.cam)
+    $('#ll-pantalla').innerHTML = icono('pantalla')
+    $('#ll-pantalla').classList.toggle('activo', s.estado.pantalla)
+    $('#ll-pantalla').title = s.estado.pantalla ? 'Dejar de compartir la pantalla' : 'Compartir mi pantalla'
+    $('#ll-salir').innerHTML = icono('colgar')
+    $('#ll-transcribir').classList.toggle('activo', s.transcribir)
+    $('#ll-transcribir').textContent = s.transcribir ? 'Transcribiendo' : 'Transcribir'
+    $('#ll-ia').classList.toggle('activo', s.ia)
+    $('#ll-ia').textContent = s.ia ? 'IA en la llamada' : 'Invitar a la IA'
+    $('#ll-ia').title = s.ia ? 'Sacar a LabCel IA de la llamada' : 'LabCel IA escucha la transcripción y contesta cuando le hablan o cuando nadie sabe una respuesta'
+    $('#ll-ia-voz-caja').hidden = !s.ia
+  }
+
+  function pintarInfo(s) {
+    const n = s.pares.size + 1
+    $('#ll-info').textContent = `${n} ${n === 1 ? 'persona' : 'personas'}${s.pares.size ? '' : ' · esperando a los invitados'}`
+  }
+
+  // ---------- transcripción: cada quien su micrófono ----------
+  function ponerTranscribir(s, activo, por) {
+    const antes = s.transcribir
+    s.transcribir = !!activo
+    pintarControles()
+    if (por && antes !== s.transcribir) agregarNota(`${por} ${s.transcribir ? 'encendió' : 'apagó'} la transcripción.`)
+    if (s.transcribir) escucharMiVoz(s)
+    else dejarDeEscuchar(s)
+  }
+
+  async function escucharMiVoz(s) {
+    if (s.oyendo || !s.mic) return
+    const control = new AbortController()
+    s.oyendo = control
+    let mic
+    try {
+      mic = await abrirMicrofono()
+    } catch {
+      s.oyendo = null
+      return agregarNota('No pude usar tu micrófono para transcribir.')
+    }
+    s.micTranscribir = mic
+    while (ll.sala === s && s.transcribir && !control.signal.aborted) {
+      if (!s.estado.micro) { await new Promise((r) => setTimeout(r, 500)); continue }
+      const wav = await escucharTurno(mic, { signal: control.signal, pausa: 0.8, maximo: 25 })
+      if (!wav || !s.estado.micro || control.signal.aborted || s.iaHablando || Date.now() - s.iaTermino < 1500) continue
+      // No se espera la respuesta para seguir escuchando.
+      aBase64(new Blob([wav], { type: 'audio/wav' }))
+        .then((datos) => api('POST', `/api/llamadas/${s.id}/audio`, { datos, formato: 'wav' }))
+        .catch((e) => {
+          if (s.avisoAudio) return
+          s.avisoAudio = true
+          agregarNota(`No se pudo transcribir tu voz: ${e.message}`)
+          // Sin llave del servidor: en un navegador normal se intenta con el reconocimiento del navegador (gratis).
+          if (/llave|no está disponible/i.test(e.message)) { dejarDeEscuchar(s); reconocerConNavegador(s) }
+        })
+    }
+  }
+
+  function dejarDeEscuchar(s) {
+    s.oyendo?.abort()
+    s.oyendo = null
+    s.micTranscribir?.cerrar()
+    s.micTranscribir = null
+    s.reconocedor?.stop()
+    s.reconocedor = null
+  }
+
+  function reconocerConNavegador(s) {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!R || window.labcel) return agregarNota('Para transcribir en la app hace falta la llave de OpenRouter en el servidor (Modo dev → Llaves). Mientras, pueden escribir notas abajo.')
+    const r = new R()
+    r.lang = 'es-MX'
+    r.continuous = true
+    r.interimResults = false
+    r.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal && s.estado.micro) api('POST', `/api/llamadas/${s.id}/texto`, { texto: e.results[i][0].transcript }).catch(() => {})
+      }
+    }
+    r.onerror = (e) => { if (e.error !== 'no-speech') agregarNota(`El navegador no pudo transcribir (${e.error}).`) }
+    r.onend = () => { if (ll.sala === s && s.transcribir && s.reconocedor === r) try { r.start() } catch {} }
+    s.reconocedor = r
+    try { r.start(); agregarNota('Transcribiendo con el reconocimiento de voz de este navegador.') } catch {}
+  }
+
+  // La base guarda la hora en UTC (datetime('now')): se muestra en la hora de la computadora.
+  const horaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(11, 16) : d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) }
+  const pintarLinea = (l) => `<div class="ll-linea${l.usuario_id === 0 ? ' ia' : ''}" data-n="${l.id}"><span class="ll-quien">${esc(l.nombre)}</span> <span class="tenue">${esc(horaLocal(l.creado))}</span><div>${esc(l.texto)}</div></div>`
+
+  function agregarLinea(l) {
+    const caja = $('#ll-texto')
+    if (caja.querySelector(`[data-n="${l.id}"]`)) return
+    const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 60
+    caja.insertAdjacentHTML('beforeend', pintarLinea(l))
+    caja.querySelector('.ll-vacio')?.remove()
+    if (abajo) caja.scrollTop = caja.scrollHeight
+  }
+
+  function agregarNota(t) {
+    const caja = $('#ll-texto')
+    caja.insertAdjacentHTML('beforeend', `<div class="ll-nota">${esc(t)}</div>`)
+    caja.scrollTop = caja.scrollHeight
+  }
+
+  // La respuesta de la IA se lee en voz alta en cada computadora. Mientras habla, el micrófono no se manda ni se
+  // transcribe (si no, los demás la oirían dos veces y se transcribiría como si lo hubiera dicho la persona).
+  function decirIa(s, texto) {
+    if (!s.ia || !('speechSynthesis' in window) || !$('#ll-ia-voz').checked) return
+    const d = new SpeechSynthesisUtterance(texto)
+    d.lang = 'es-MX'
+    const voz = speechSynthesis.getVoices().find((v) => /^es(-|_)MX/i.test(v.lang)) || speechSynthesis.getVoices().find((v) => /^es/i.test(v.lang))
+    if (voz) d.voice = voz
+    const fin = () => {
+      s.iaHablando = false
+      s.iaTermino = Date.now()
+      if (s.mic) s.mic.enabled = true
+    }
+    d.onstart = () => { s.iaHablando = true; if (s.mic) s.mic.enabled = false }
+    d.onend = fin
+    d.onerror = fin
+    speechSynthesis.speak(d)
+  }
+
+  async function contestarConIa() {
+    const s = ll.sala
+    if (!s) return
+    const caja = $('#ll-nota').texto
+    const b = $('#ll-ia-contestar')
+    b.disabled = true
+    try {
+      await api('POST', `/api/llamadas/${s.id}/ia/contestar`, { pregunta: caja.value })
+      caja.value = ''
+    } catch (e) {
+      agregarNota(e.message)
+    } finally {
+      b.disabled = false
+    }
+  }
+
+  // ---------- guía e IA ----------
+  function pintarGuia(g) {
+    const caja = $('#ll-guia-cuerpo')
+    if (!g?.puntos?.length) {
+      caja.innerHTML = `<p class="tenue">La IA arma la lista de puntos a tratar con el objetivo de la llamada y va marcando lo que ya se habló (con la transcripción encendida).</p>
+        <textarea id="ll-objetivo" rows="3" maxlength="2000" placeholder="Objetivo: de qué se va a hablar y qué se quiere decidir">${esc(ll.sala?.llamada?.objetivo || '')}</textarea>`
+      $('#ll-guia-boton').textContent = 'Armar la guía'
+      return
+    }
+    const hechos = g.puntos.filter((p) => p.hecho).length
+    caja.innerHTML = `<p class="tenue">${hechos} de ${g.puntos.length} puntos tratados</p>
+      <ol class="ll-puntos">${g.puntos.map((p) => `<li class="${p.hecho ? 'hecho' : ''}">${esc(p.texto)}</li>`).join('')}</ol>
+      ${g.siguiente ? `<p class="ll-siguiente"><strong>Ahora:</strong> ${esc(g.siguiente)}</p>` : ''}
+      ${g.pendientes?.length ? `<strong>Pendientes que salieron</strong><ul class="ll-lista">${g.pendientes.map((p) => `<li>${p.quien ? `<strong>${esc(p.quien)}:</strong> ` : ''}${esc(p.texto)}</li>`).join('')}</ul>` : ''}
+      ${g.por_ver?.length ? `<strong>Por ver</strong><ul class="ll-lista">${g.por_ver.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`
+    $('#ll-guia-boton').textContent = 'Actualizar con lo que se ha dicho'
+    if (ll.sala) { ll.sala.ultimaGuia = Date.now(); ll.sala.lineasDesdeGuia = 0; ll.sala.llamada.guia = g }
+  }
+
+  async function pedirGuia() {
+    const s = ll.sala
+    if (!s) return
+    const b = $('#ll-guia-boton')
+    b.disabled = true
+    const t = b.textContent
+    b.textContent = 'Pensando…'
+    try {
+      pintarGuia(await api('POST', `/api/llamadas/${s.id}/guia`, { objetivo: $('#ll-objetivo')?.value }))
+    } catch (e) {
+      alert(e.message)
+      b.textContent = t
+    } finally {
+      b.disabled = false
+    }
+  }
+
+  // Quien creó la llamada actualiza la guía sola cada 5 minutos si hubo plática nueva (una sola persona, para no gastar doble).
+  function guiaSola(s) {
+    if (!s.esCreador || !s.llamada?.guia?.puntos?.length || s.lineasDesdeGuia < 4 || Date.now() - s.ultimaGuia < GUIA_SOLA_MS || s.pidiendoGuia) return
+    s.pidiendoGuia = true
+    api('POST', `/api/llamadas/${s.id}/guia`, {}).then(pintarGuia).catch(() => {}).finally(() => { s.pidiendoGuia = false })
+  }
+
+  function pintarResumen(r) {
+    if (!r) return ''
+    return `<div class="ll-resumen"><p>${esc(r.resumen)}</p>
+      ${r.decisiones?.length ? `<strong>Decisiones</strong><ul>${r.decisiones.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}
+      ${r.pendientes?.length ? `<strong>Pendientes</strong><ul>${r.pendientes.map((p) => `<li>${p.quien ? `<strong>${esc(p.quien)}:</strong> ` : ''}${esc(p.texto)}</li>`).join('')}</ul>` : ''}</div>`
+  }
+  const pintarResumenSala = (r) => { $('#ll-resumen-caja').innerHTML = pintarResumen(r) }
+
+  async function resumir(id, caja, boton) {
+    boton.disabled = true
+    const t = boton.textContent
+    boton.textContent = 'Resumiendo…'
+    try {
+      caja.innerHTML = pintarResumen(await api('POST', `/api/llamadas/${id}/resumen`))
+      boton.textContent = 'Rehacer resumen'
+    } catch (e) {
+      alert(e.message)
+      boton.textContent = t
+    } finally {
+      boton.disabled = false
+    }
+  }
+
+  async function salir() {
+    const s = ll.sala
+    if (!s) return
+    ll.sala = null
+    s.eventos?.close()
+    dejarDeEscuchar(s)
+    for (const id of [...s.pares.keys()]) quitarPar(s, id)
+    s.local?.getTracks().forEach((t) => t.stop())
+    s.pantalla?.stop()
+    $('#ll-videos').innerHTML = ''
+    mostrarSala(false)
+    abrir()
+    revisarEntrantes()
+  }
+
+  // ---------- eventos de la página ----------
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button')
+    if (!b) return
+    try {
+      if (b.dataset.llEntrar) return entrar(Number(b.dataset.llEntrar))
+      if (b.dataset.llDescartar) { ll.descartadas.add(Number(b.dataset.llDescartar)); return pintarEntrante(null) }
+      if (b.dataset.llVer) return verAnterior(Number(b.dataset.llVer))
+      if (b.dataset.llResumir) return resumir(Number(b.dataset.llResumir), $('#ll-detalle-resumen'), b)
+      if (b.hasAttribute('data-ll-cerrar')) return $('#ll-dialogo').close()
+      if (b.dataset.llLado) {
+        document.querySelectorAll('[data-ll-lado]').forEach((x) => x.classList.toggle('activa', x === b))
+        for (const k of ['texto', 'guia', 'ia']) $(`#ll-lado-${k}`).hidden = k !== b.dataset.llLado
+        return
+      }
+      const s = ll.sala
+      switch (b.id) {
+        case 'll-nueva': return nueva()
+        case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
+        case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } return
+        case 'll-pantalla': return alternarPantalla()
+        case 'll-salir': return salir()
+        case 'll-terminar':
+          if (s && confirm('¿Terminar la llamada para todos?')) await api('POST', `/api/llamadas/${s.id}/terminar`)
+          return
+        case 'll-transcribir':
+          if (s) {
+            if (!s.transcribir && !confirm('¿Encender la transcripción para todos? Lo que diga cada quien se guarda como texto en la llamada (cada pedazo de voz se pasa a texto en el servidor).')) return
+            await api('POST', `/api/llamadas/${s.id}/transcribir`, { activo: !s.transcribir })
+          }
+          return
+        case 'll-guia-boton': return pedirGuia()
+        case 'll-ia-contestar': return contestarConIa()
+        case 'll-ia':
+          if (s) {
+            if (!s.ia && !s.transcribir) {
+              if (!confirm('LabCel IA necesita la transcripción para saber qué se dice. ¿Encender la transcripción para todos e invitar a la IA?')) return
+              await api('POST', `/api/llamadas/${s.id}/transcribir`, { activo: true })
+            }
+            await api('POST', `/api/llamadas/${s.id}/ia`, { activo: !s.ia })
+          }
+          return
+        case 'll-resumen': if (s) return resumir(s.id, $('#ll-resumen-caja'), b); return
+      }
+    } catch (e) {
+      alert(e.message)
+    }
+  })
+
+  $('#ll-nota').addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    const s = ll.sala
+    const caja = ev.target.texto
+    if (!s || !caja.value.trim()) return
+    try {
+      await api('POST', `/api/llamadas/${s.id}/texto`, { texto: caja.value })
+      caja.value = ''
+    } catch (e) {
+      alert(e.message)
+    }
+  })
+
+  $('#ll-preguntar').addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    const s = ll.sala
+    const caja = ev.target.pregunta
+    if (!s || !caja.value.trim()) return
+    const r = $('#ll-ia-respuesta')
+    r.hidden = false
+    r.textContent = 'Pensando…'
+    try {
+      r.textContent = (await api('POST', `/api/llamadas/${s.id}/preguntar`, { pregunta: caja.value })).texto
+      caja.value = ''
+    } catch (e) {
+      r.textContent = e.message
+    }
+  })
+
+  window.addEventListener('beforeunload', () => { if (ll.sala) ll.sala.eventos?.close() })
+
+  return { abrir, revisarEntrantes, entrar, enLlamada: () => !!ll.sala }
+}

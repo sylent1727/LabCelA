@@ -69,6 +69,7 @@
         <button data-pestana="pc">Mi PC</button>
         <button data-pestana="ventanas" id="pestana-ventanas" hidden>Ventanas</button>
         <button data-pestana="bots" id="pestana-bots" hidden>Bots</button>
+        <button data-pestana="llamadas">Llamadas</button>
         <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
         <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
         <span id="aviso-cabeza" class="tenue aviso-cabeza"></span>
@@ -165,6 +166,7 @@
               <span class="nav-candado" id="nav-candado" aria-hidden="true"></span>
               <input id="nav-url" placeholder="Busca o escribe una dirección" autocomplete="off" spellcheck="false" aria-label="Dirección">
             </form>
+            <button type="button" class="nav-icono" id="nav-afuera" data-ico="afuera" title="Abrir en mi computadora (con sonido, video y cámara)" aria-label="Abrir en mi computadora"></button>
             <button type="button" class="nav-icono" id="nav-ventana" title="Abrir en una ventana real de Edge/Chrome" aria-label="Abrir en ventana real" hidden>&#10697;</button>
           </div>
           <div class="nav-vista" id="nav-vista">
@@ -262,10 +264,78 @@
             <span class="bots-acciones"><button type="button" id="bots-cambio" hidden title="Abre en el Chat la ventana de Claude que trabaja en el código de los bots">Pedir un cambio al código</button>
             <button type="button" id="bots-general">Promociones y mensajes</button>
             <button type="button" id="bots-conectar">Conectar una PC</button></span></div>
-          <div id="bots-pcs" class="bots-pcs"></div>
-          <div id="bots-cuentas" class="bots-cuentas"><p class="tenue">Cargando…</p></div>
-          <details class="tarjeta bots-historial"><summary>Historial de avisos</summary><div id="bots-eventos"></div></details>
+          <div class="bots-secciones"><button type="button" data-bots-seccion="perfiles" class="activa">Perfiles</button><button type="button" data-bots-seccion="fotos">Banco de fotos</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
+          <div id="bots-perfiles">
+            <div id="bots-pcs" class="bots-pcs"></div>
+            <div id="bots-cuentas" class="bots-cuentas"><p class="tenue">Cargando…</p></div>
+            <details class="tarjeta bots-historial"><summary>Historial de avisos</summary><div id="bots-eventos"></div></details>
+          </div>
+          <div id="bots-fotos" hidden>
+            <div class="fila"><span id="bots-fotos-info" class="tenue"></span>
+              <span class="bots-filtros"><button type="button" data-bots-filtro="activas" class="activa">En uso</button><button type="button" data-bots-filtro="quitadas">Quitadas</button><button type="button" data-bots-filtro="todas">Todas</button></span>
+              <button type="button" id="bots-fotos-agregar" class="primario">Agregar fotos</button>
+              <input type="file" id="bots-fotos-archivo" accept="image/jpeg,image/png,image/webp" multiple hidden></div>
+            <p id="bots-fotos-aviso" class="tenue"></p>
+            <div id="bots-fotos-lista" class="bot-fotos"></div>
+          </div>
+          <div id="bots-mensajes" hidden>
+            <div class="bots-msg">
+              <div class="bots-msg-lista">
+                <div class="bots-msg-filtros"><select id="bots-msg-cuenta"><option value="">Todas las cuentas</option></select>
+                  <input id="bots-msg-buscar" placeholder="Buscar en los mensajes" autocomplete="off">
+                  <label class="bot-casilla"><input type="checkbox" id="bots-msg-compras"> Solo los de compra</label></div>
+                <div id="bots-chats" class="bot-chats"></div>
+              </div>
+              <div id="bots-chat" class="bots-msg-chat"><p class="tenue">Elige un chat para ver la conversación y contestar desde el perfil.</p></div>
+            </div>
+          </div>
+          <div id="bots-mejora" hidden><div id="bots-mejora-cuerpo"><p class="tenue">Cargando…</p></div></div>
           <p class="tenue">Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
+        </div>
+      </section>
+
+      <section id="p-llamadas" class="panel" hidden>
+        <div id="ll-inicio" class="llamadas">
+          <div class="fila ll-encabezado"><strong>Llamadas del equipo</strong><span class="tenue">Video con cámara, compartir pantalla, transcripción y la IA.</span>
+            <button type="button" class="primario" id="ll-nueva">Nueva llamada</button></div>
+          <div id="ll-activas"><p class="tenue">Cargando…</p></div>
+          <details class="tarjeta"><summary>Llamadas anteriores (transcripción y resumen)</summary><div id="ll-anteriores"></div></details>
+          <p class="tenue">El video y el audio van directo entre las computadoras; el servidor solo las conecta y guarda la transcripción, la guía y el resumen.</p>
+        </div>
+        <div id="ll-sala" class="ll-sala" hidden>
+          <div class="ll-centro">
+            <div class="fila ll-barra"><strong id="ll-titulo"></strong><span id="ll-info" class="tenue"></span></div>
+            <div id="ll-aviso" class="ll-aviso" hidden></div>
+            <div id="ll-videos" class="ll-videos"></div>
+            <div class="ll-controles">
+              <button type="button" id="ll-micro" class="ll-boton"></button>
+              <button type="button" id="ll-camara" class="ll-boton"></button>
+              <button type="button" id="ll-pantalla" class="ll-boton"></button>
+              <button type="button" id="ll-transcribir" class="ll-boton-texto">Transcribir</button>
+              <button type="button" id="ll-ia" class="ll-boton-texto">Invitar a la IA</button>
+              <button type="button" id="ll-salir" class="ll-boton ll-colgar" title="Salir de la llamada"></button>
+              <button type="button" id="ll-terminar" class="ll-boton-texto" hidden title="Termina la llamada para todos">Terminar para todos</button>
+            </div>
+          </div>
+          <aside class="ll-lado">
+            <div class="ll-pestanas"><button type="button" data-ll-lado="texto" class="activa">Transcripción</button><button type="button" data-ll-lado="guia">Guía y pendientes</button><button type="button" data-ll-lado="ia">Preguntar</button></div>
+            <div id="ll-lado-texto" class="ll-panel">
+              <div id="ll-texto" class="ll-texto"></div>
+              <div id="ll-ia-estado" class="ll-ia-estado" hidden>LabCel IA está pensando una respuesta…</div>
+              <label id="ll-ia-voz-caja" class="ll-ia-voz" hidden><input type="checkbox" id="ll-ia-voz" checked> Leer en voz alta lo que contesta la IA</label>
+              <form id="ll-nota" class="fila ll-nota-form"><input name="texto" maxlength="2000" placeholder="Nota o pregunta para la IA" autocomplete="off"><button>Agregar</button><button type="button" id="ll-ia-contestar" title="La IA contesta lo escrito, o la última pregunta que se dijo">Que conteste la IA</button></form>
+            </div>
+            <div id="ll-lado-guia" class="ll-panel" hidden>
+              <div id="ll-guia-cuerpo"></div>
+              <button type="button" id="ll-guia-boton" class="primario">Armar la guía</button>
+            </div>
+            <div id="ll-lado-ia" class="ll-panel" hidden>
+              <form id="ll-preguntar" class="fila"><input name="pregunta" maxlength="1000" placeholder="Pregúntale a la IA sobre la llamada" autocomplete="off"><button class="primario">Preguntar</button></form>
+              <div id="ll-ia-respuesta" class="ll-ia-respuesta" hidden></div>
+              <button type="button" id="ll-resumen">Resumen y pendientes</button>
+              <div id="ll-resumen-caja"></div>
+            </div>
+          </aside>
         </div>
       </section>
 
@@ -290,6 +360,8 @@
   </div>
   <script src="/app.js" type="module"></script>
   <!-- Panel de páginas, pendientes y consumo: fuera de las pestañas para abrirse desde cualquiera -->
+  <div id="ll-entrante" class="ll-entrante" hidden role="alert"></div>
+  <dialog id="ll-dialogo" class="pagina-dialogo ajustado ll-dialogo"><form id="ll-form" method="dialog"></form></dialog>
   <dialog id="bots-dialogo" class="pagina-dialogo ajustado bots-dialogo"><form id="bots-form" method="dialog"></form></dialog>
   <dialog id="pagina-dialogo" class="pagina-dialogo">
     <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>

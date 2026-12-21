@@ -18,7 +18,8 @@ import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 import { crearDiagnostico } from './diagnostico-navegador.js'
-import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots } from './bots.js'
+import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots, controlPara } from './bots.js'
+import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -54,7 +55,7 @@ function huellaApp() {
 }
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null, llamadas = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -934,7 +935,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!esLocal(req)) throw error(403, 'Solo desde el mismo servidor')
     // 1.32.8: también las descargas de la actualización de la app (si el servidor se reinicia a media descarga, falla).
     const descargas = actualizaciones?.descargas?.() || 0
-    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size + descargas, preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size, descargas })
+    // 1.34: llamadas con gente adentro (reiniciar el servidor cortaría la transcripción y las señales).
+    const enLlamada = llamadas?.enCurso?.() || 0
+    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size + descargas + enLlamada, preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size, descargas, llamadas: enLlamada })
   }, { publica: true })
 
   // ---------- primera instalación (sin terminal) ----------
@@ -1280,13 +1283,83 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
   const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
 
-  // ---------- bots de Facebook (1.33, src/bots.js) ----------
+  // ---------- llamadas del equipo (1.34, src/llamadas.js) ----------
+  const conLlamadas = () => { if (!llamadas) throw error(503, 'Las llamadas no están disponibles'); return llamadas }
+  ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
+  ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas()))
+  ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
+  ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
+  ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res))
+  ruta('POST', '/api/llamadas/:id/senal', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().senal(u, Number(p.id), cuerpo)), { max: 128 * 1024 })
+  ruta('POST', '/api/llamadas/:id/estado', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().estado(u, Number(p.id), cuerpo)))
+  ruta('POST', '/api/llamadas/:id/invitar', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().invitar(u, p.id, cuerpo.usuarios)))
+  ruta('POST', '/api/llamadas/:id/transcribir', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().transcribir(u, p.id, cuerpo.activo === true)))
+  // Pedazo de audio del micrófono de quien lo manda (WAV en base64, como /api/voz/transcribir) → línea de la transcripción.
+  ruta('POST', '/api/llamadas/:id/audio', async (req, res, { u, p, cuerpo }) => {
+    try {
+      json(res, 200, await conLlamadas().audio(u, p.id, Buffer.from(String(cuerpo.datos || ''), 'base64'), String(cuerpo.formato || 'wav')))
+    } catch (e) {
+      throw e.codigo ? e : error(400, e.message)
+    }
+  }, { max: 16 * 1024 * 1024 })
+  ruta('POST', '/api/llamadas/:id/ia', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().ia(u, p.id, cuerpo.activo === true)))
+  ruta('POST', '/api/llamadas/:id/ia/contestar', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().contestar(u, p.id, cuerpo.pregunta)))
+  ruta('POST', '/api/llamadas/:id/texto', async (req, res, { u, p, cuerpo }) => json(res, 200, { linea: conLlamadas().texto(u, p.id, cuerpo.texto) }))
+  ruta('POST', '/api/llamadas/:id/guia', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().guia(u, p.id, cuerpo)))
+  ruta('POST', '/api/llamadas/:id/preguntar', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().preguntar(u, p.id, cuerpo.pregunta)))
+  ruta('POST', '/api/llamadas/:id/resumen', async (req, res, { u, p }) => json(res, 200, await conLlamadas().resumen(u, p.id)))
+  ruta('POST', '/api/llamadas/:id/terminar', async (req, res, { u, p }) => json(res, 200, conLlamadas().terminar(u, p.id)))
+
+  // ---------- bots de Facebook (1.33, src/bots.js; fotos, mensajes y mejora 1.34, src/bots-mejora.js) ----------
+  const carpetaFotosBots = path.join(config.datos || '.', 'bots-fotos')
   ruta('POST', '/api/bots/sync', async (req, res, { cuerpo }) => {
     const pc = pcDeToken(db, llaveDe(req))
     if (!pc) throw error(401, 'Llave de bots inválida o quitada')
-    json(res, 200, syncBots(db, pc, cuerpo))
-  }, { publica: true, sinCsrf: true, max: 2 * 1024 * 1024 })
+    json(res, 200, syncBots(db, pc, cuerpo, { carpeta: carpetaFotosBots }))
+  }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
   ruta('GET', '/api/bots', async (req, res, { u }) => json(res, 200, panelBots(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
+  // Banco de fotos (1.34): la PC sube las suyas (para verlas aquí) y baja las subidas aquí, con su llave.
+  ruta('POST', '/api/bots/fotos', async (req, res, { cuerpo }) => {
+    const pc = pcDeToken(db, llaveDe(req))
+    if (!pc) throw error(401, 'Llave de bots inválida o quitada')
+    let nombre = ''
+    try { nombre = decodeURIComponent(String(req.headers['x-nombre'] || '')) } catch {}
+    json(res, 200, subirFotoDeBot(db, carpetaFotosBots, { sha: String(req.headers['x-sha'] || ''), nombre, buf: cuerpo }))
+  }, { publica: true, sinCsrf: true, crudo: true, max: 13 * 1024 * 1024 })
+  // Ver o bajar una foto: la PC con su llave, o un admin con su sesión (las miniaturas de la pestaña).
+  ruta('GET', '/api/bots/fotos/:sha', async (req, res, { p }) => {
+    const u = usuarioDeToken(db, cookie(req, 'mesa_sesion'))
+    if (!pcDeToken(db, llaveDe(req)) && !(u && ['admin', 'dev'].includes(u.rol))) throw error(401, 'Sin permiso')
+    const ruta = archivoFoto(db, carpetaFotosBots, p.sha)
+    if (!ruta) throw error(404, 'Esa foto no está en LabCel')
+    res.writeHead(200, { 'content-type': tipoContenido(ruta), 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' })
+    fs.createReadStream(ruta).pipe(res)
+  }, { publica: true })
+  ruta('GET', '/api/bots/banco', async (req, res) => json(res, 200, bancoFotos(db)), { admin: true })
+  ruta('POST', '/api/bots/banco', async (req, res, { u, cuerpo }) => json(res, 200, subirFotoBanco(db, carpetaFotosBots, u, cuerpo)), { admin: true, max: 18 * 1024 * 1024 })
+  ruta('PUT', '/api/bots/banco/:sha', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarFotoBanco(db, u, p.sha, cuerpo.quitada === true)), { admin: true })
+  // Mensajes de los perfiles y respuestas escritas aquí.
+  ruta('GET', '/api/bots/mensajes', async (req, res, { url }) =>
+    json(res, 200, chatsBots(db, { cuenta: url.searchParams.get('cuenta') || '', buscar: (url.searchParams.get('q') || '').slice(0, 100), soloCompras: url.searchParams.get('compras') === '1' })), { admin: true })
+  ruta('GET', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { p }) => json(res, 200, chatBots(db, p.cuenta, p.conv)), { admin: true })
+  ruta('POST', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, responderChatBots(db, u, p.cuenta, p.conv, cuerpo.texto)), { admin: true })
+  ruta('DELETE', '/api/bots/salida/:id', async (req, res, { u, p }) => json(res, 200, cancelarSalidaBots(db, u, p.id)), { admin: true })
+  // Mejora: rendimiento de todas las PCs, motivos y sugerencias de la IA.
+  const datosMejora = () => {
+    const panel = panelBots(db, {})
+    const rend = rendimientoBots(db)
+    const estados = Object.fromEntries(panel.cuentas.map((c) => [c.nombre, c.pc_caida ? 'error' : c.estado]))
+    return { rend, motivos: motivosBots(rend, { pausadas: controlPara(db).pausadas, estados }), general: panel.general }
+  }
+  ruta('GET', '/api/bots/mejora', async (req, res) => json(res, 200, { ...datosMejora(), sugerencia: ultimaSugerenciaBots(db) }), { admin: true })
+  ruta('POST', '/api/bots/mejora/sugerir', async (req, res, { u }) => {
+    const d = datosMejora()
+    const datos = {
+      cuentas: d.rend.cuentas, promociones: d.rend.angulos, titulos_que_mas_traen: d.rend.ranking, manual: d.rend.manual,
+      motivos: d.motivos, ajustes_actuales: { ...d.general.actual, ...d.general.cambiado }, dias: d.rend.dias,
+    }
+    json(res, 200, await sugerirMejoraBots(db, { obrero, usuario: u, precios: config.precios || {}, datos }))
+  }, { admin: true })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
   ruta('POST', '/api/bots/pcs', async (req, res, { u, cuerpo }) => json(res, 200, crearLlaveBots(db, { nombre: cuerpo.nombre, usuarioId: u.id })), { admin: true })
   ruta('DELETE', '/api/bots/pcs/:nombre', async (req, res, { u, p }) => json(res, 200, { ok: borrarPcBots(db, u.id, p.nombre) }), { admin: true })

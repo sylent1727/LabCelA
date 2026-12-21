@@ -3,6 +3,8 @@
 import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
+import { iniciarLlamadas } from './llamadas.js'
+import { iniciarBotsExtra } from './bots-extra.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 // Íconos de línea (mismo trazo que el texto). Los botones con data-ico="nombre" se llenan al cargar.
@@ -19,6 +21,12 @@ const ICONOS = {
   marcador: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
   globo: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>',
   candado: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  afuera: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  video: '<path d="m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  'video-no': '<path d="m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m2 2 20 20"/>',
+  'mic-no': '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/><path d="m2 2 20 20"/>',
+  pantalla: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  colgar: '<path d="M10.7 13.3a16 16 0 0 0 3.3 2.4l1.3-1.3a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6A2 2 0 0 1 22 16.5v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.5 4.2 2 2 0 0 1 4.5 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8.3 9.7"/><path d="m22 2-8 8M14 2l8 8"/>',
 }
 const icono = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n] || ''}</svg>`
 document.querySelectorAll('[data-ico]').forEach((b) => (b.innerHTML = icono(b.dataset.ico)))
@@ -95,6 +103,7 @@ $('#form-instalar').addEventListener('submit', async (e) => {
 })
 $('#salir').addEventListener('click', async () => {
   await api('POST', '/api/logout', {})
+  yo = null // (las llamadas dejan de buscar entrantes)
   mostrarLogin()
 })
 
@@ -188,6 +197,7 @@ $$('.pestanas button').forEach((b) =>
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
     if (b.dataset.pestana === 'bots') abrirBots()
+    if (b.dataset.pestana === 'llamadas') llamadas.abrir()
     if (b.dataset.pestana === 'ventanas') {
       if (vt.enChat) devolverVistaVentana()
       abrirVentanas()
@@ -2242,8 +2252,25 @@ async function navCuadro() {
   if (nav.urlImg) URL.revokeObjectURL(nav.urlImg)
   nav.urlImg = url
 }
+// Videos, música y videollamadas (1.34): el panel es un navegador en el SERVIDOR que manda imágenes; no tiene sonido
+// ni usa la cámara o el micrófono de la persona. Esos sitios se abren en su computadora (window.open → navegador
+// predeterminado en la app de escritorio; pestaña nueva en un navegador normal).
+const RX_SITIO_MEDIOS = /^https?:\/\/([a-z0-9-]+\.)*(youtube\.com\/(watch|shorts|live)|youtu\.be\/|meet\.google\.com\/[a-z]|zoom\.us\/[jw]|([a-z0-9-]+\.)?zoom\.us\/[jw]|teams\.microsoft\.com\/|teams\.live\.com\/|vimeo\.com\/\d|twitch\.tv\/[a-z0-9_]|tiktok\.com\/@|open\.spotify\.com\/|music\.youtube\.com\/|facebook\.com\/(watch|reel)|instagram\.com\/reels?\/|whereby\.com\/[a-z]|meet\.jit\.si\/[a-z])/i
+const esSitioDeMedios = (url) => RX_SITIO_MEDIOS.test(String(url || ''))
+function navAbrirAfuera(url = nav.url) {
+  if (!/^https?:\/\//i.test(url || '')) return navAviso('Primero abre una página.')
+  window.open(url, '_blank', 'noopener')
+  navAviso('Abierto en tu computadora: allá sí hay sonido, video y cámara.')
+  setTimeout(() => { if ($('#nav-aviso').textContent.startsWith('Abierto en tu computadora')) navAviso('') }, 5000)
+}
 function navPintarEstado(e) {
   const entrada = $('#nav-url')
+  nav.url = e.url
+  $('#nav-afuera').disabled = !/^https?:/i.test(e.url || '')
+  if (!e.ventana && esSitioDeMedios(e.url) && nav.avisoMedios !== e.url) {
+    nav.avisoMedios = e.url
+    navAviso('Esta página tiene video, sonido o llamadas: aquí no se oye ni se usa tu cámara (este panel es un navegador en el servidor).', { texto: 'Abrir en mi computadora', accion: () => navAbrirAfuera(e.url) })
+  }
   if (document.activeElement !== entrada) entrada.value = e.url === 'about:blank' ? '' : e.url
   $('#nav-candado').innerHTML = e.url.startsWith('https:') ? icono('candado') : ''
   const antes = nav.ventana
@@ -2383,6 +2410,7 @@ new ResizeObserver(() => {
   nav.relojTam = setTimeout(navTamano, 300)
 }).observe($('#nav-vista'))
 
+$('#nav-afuera').addEventListener('click', () => navAbrirAfuera())
 $('#nav-form').addEventListener('submit', (e) => {
   e.preventDefault()
   let t = $('#nav-url').value.trim()
@@ -4144,3 +4172,10 @@ $('#p-bots').addEventListener('click', async (ev) => {
     alert(e.message)
   }
 })
+
+// ---------- llamadas del equipo (1.34, public/llamadas.js) ----------
+const llamadas = iniciarLlamadas({ api, $, esc, icono, yo: () => yo, aBase64, alAbrirPestana: () => $('.pestanas button[data-pestana="llamadas"]').click() })
+llamadas.revisarEntrantes()
+
+// ---------- bots: banco de fotos, mensajes y mejora (1.34, public/bots-extra.js) ----------
+iniciarBotsExtra({ api, $, esc, aBase64 })

@@ -1,0 +1,293 @@
+// Pestaña Bots, segunda parte (1.34, src/bots-mejora.js): banco de fotos, mensajes de los perfiles y mejora entre
+// cuentas. Lo de «Perfiles» sigue en app.js.
+export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
+  const e = { seccion: 'perfiles', chat: null, filtroFotos: 'activas', mejora: null }
+  const horaLocal = (t) => {
+    const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(String(t)) ? t : `${String(t).replace(' ', 'T')}Z`)
+    return isNaN(d) ? String(t || '') : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  }
+
+  function mostrar(seccion) {
+    e.seccion = seccion
+    document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
+    for (const s of ['perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    if (seccion === 'fotos') pintarFotos()
+    if (seccion === 'mensajes') pintarChats()
+    if (seccion === 'mejora') pintarMejora()
+  }
+
+  // ---------- banco de fotos ----------
+  async function pintarFotos() {
+    const caja = $('#bots-fotos-lista')
+    try {
+      const d = await api('GET', '/api/bots/banco')
+      $('#bots-fotos-info').textContent = `${d.activas} fotos en uso (cada anuncio lleva 3, las que menos se han usado)`
+      const lista = d.fotos.filter((f) => (e.filtroFotos === 'activas' ? !f.quitada : e.filtroFotos === 'quitadas' ? f.quitada : true))
+      caja.innerHTML = lista.length
+        ? lista.map((f) => `<div class="bot-foto${f.quitada ? ' quitada' : ''}">
+            ${f.ver ? `<img src="/api/bots/fotos/${f.sha}" alt="" loading="lazy">` : '<div class="bot-foto-sin">La PC la está subiendo…</div>'}
+            <div class="bot-foto-pie"><span class="bot-foto-nombre" title="${esc(f.nombre)}">${esc(f.nombre)}</span>
+              <span class="tenue">${f.usos.n ? `Usada ${f.usos.n} ${f.usos.n === 1 ? 'vez' : 'veces'} en ${f.usos.cuentas} ${f.usos.cuentas === 1 ? 'cuenta' : 'cuentas'}` : 'Sin usar todavía'}</span>
+              <span class="tenue">${f.origen === 'labcel' ? `Subida aquí${f.por ? ` por ${esc(f.por)}` : ''}` : 'Del código de los bots'}</span>
+              <button type="button" data-bot-foto="${f.sha}" data-quitar="${f.quitada ? '0' : '1'}">${f.quitada ? 'Volver a usar' : 'Quitar'}</button></div></div>`).join('')
+        : `<p class="tenue">${e.filtroFotos === 'quitadas' ? 'No hay fotos quitadas.' : 'Todavía no llegan fotos: aparecen cuando las PCs de los bots reportan con la versión nueva.'}</p>`
+    } catch (err) {
+      caja.innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+    }
+  }
+
+  async function subirFotos(archivos) {
+    const aviso = $('#bots-fotos-aviso')
+    let bien = 0
+    const fallas = []
+    for (const [i, a] of [...archivos].entries()) {
+      aviso.textContent = `Subiendo ${i + 1} de ${archivos.length}…`
+      try {
+        if (a.size > 12 * 1024 * 1024) throw new Error('pesa más de 12 MB')
+        await api('POST', '/api/bots/banco', { nombre: a.name, datos: await aBase64(a) })
+        bien++
+      } catch (err) {
+        fallas.push(`${a.name}: ${err.message}`)
+      }
+    }
+    aviso.textContent = `${bien} ${bien === 1 ? 'foto subida' : 'fotos subidas'}; las PCs las bajan en su siguiente reporte (cada minuto).${fallas.length ? ` No se pudieron subir: ${fallas.join(' · ')}` : ''}`
+    pintarFotos()
+  }
+
+  // ---------- mensajes ----------
+  async function pintarChats() {
+    const q = new URLSearchParams()
+    if ($('#bots-msg-cuenta').value) q.set('cuenta', $('#bots-msg-cuenta').value)
+    if ($('#bots-msg-buscar').value.trim()) q.set('q', $('#bots-msg-buscar').value.trim())
+    if ($('#bots-msg-compras').checked) q.set('compras', '1')
+    try {
+      const d = await api('GET', `/api/bots/mensajes?${q}`)
+      const sel = $('#bots-msg-cuenta')
+      const elegida = sel.value
+      sel.innerHTML = `<option value="">Todas las cuentas</option>${d.cuentas.map((c) => `<option value="${esc(c.cuenta)}">${esc(c.cuenta)} (${c.chats})</option>`).join('')}`
+      sel.value = elegida
+      $('#bots-chats').innerHTML = d.chats.length
+        ? d.chats.map((c) => `<button type="button" class="bot-chat${e.chat && e.chat.cuenta === c.cuenta && e.chat.conv === c.conv_id ? ' activo' : ''}" data-bot-chat="${esc(c.cuenta)}" data-conv="${esc(c.conv_id)}">
+            <span class="fila"><strong>${esc(c.autor || 'Cliente')}</strong>${c.compra ? '<span class="etiqueta ok">compra</span>' : ''}<span class="tenue bot-chat-hora">${esc(horaLocal(c.ultimo))}</span></span>
+            <span class="tenue">${esc(c.cuenta)} · ${c.n} mensajes</span>
+            <span class="bot-chat-ultimo">${c.ultimo_es_nuestro ? 'Tú: ' : ''}${esc(c.ultimo_texto.slice(0, 120))}</span></button>`).join('')
+        : '<p class="tenue">Sin mensajes todavía. Llegan cuando las PCs reportan con la versión nueva (los últimos 2 días y lo que llegue después).</p>'
+    } catch (err) {
+      $('#bots-chats').innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+    }
+  }
+
+  async function abrirChat(cuenta, conv) {
+    e.chat = { cuenta, conv }
+    document.querySelectorAll('.bot-chat').forEach((b) => b.classList.toggle('activo', b.dataset.botChat === cuenta && b.dataset.conv === conv))
+    const caja = $('#bots-chat')
+    try {
+      const d = await api('GET', `/api/bots/mensajes/${encodeURIComponent(cuenta)}/${encodeURIComponent(conv)}`)
+      if (!e.chat || e.chat.cuenta !== cuenta || e.chat.conv !== conv) return
+      const ESTADO = { en_cola: 'En cola: sale en la siguiente vuelta de mensajes de la cuenta', error: 'No se pudo mandar', vencida: 'No salió en 2 días', cancelado: 'Cancelado' }
+      caja.innerHTML = `<div class="fila bot-chat-cabeza"><strong>${esc(d.mensajes.find((m) => m.direccion === 'in')?.autor || 'Cliente')}</strong><span class="tenue">perfil ${esc(cuenta)}</span></div>
+        <div class="bot-burbujas">${d.mensajes.map((m) => `<div class="bot-burbuja ${m.direccion === 'out' ? 'nuestra' : ''}"><div>${esc(m.texto)}</div>
+          <span class="tenue">${esc(horaLocal(m.ts))}${m.categoria === 'labcel' ? ` · ${esc(m.autor)}` : m.categoria === 'auto' ? ' · bot' : ''}${m.compra ? ' · compra' : ''}</span></div>`).join('')}</div>
+        ${d.salida.length ? `<div class="bot-salida">${d.salida.map((s) => `<div class="bot-salida-item ${s.estado}"><span>${esc(s.texto)}</span><span class="tenue">${esc(ESTADO[s.estado] || s.estado)}${s.error ? `: ${esc(s.error)}` : ''} · ${esc(s.quien || '')}</span>
+          ${s.estado === 'en_cola' ? `<button type="button" data-bot-cancelar="${s.id}">Cancelar</button>` : ''}</div>`).join('')}</div>` : ''}
+        <form id="bots-responder" class="bot-responder"><textarea name="texto" rows="3" maxlength="2000" placeholder="Escribe la respuesta: sale desde el perfil de Facebook de ${esc(cuenta)}"></textarea>
+          <button class="primario">Mandar desde el perfil</button></form>
+        <p class="tenue">Se escribe en el chat en la siguiente vuelta de mensajes de esa cuenta (puede tardar unos minutos). Si la cuenta está pausada o fuera de horario, espera.</p>`
+      const burbujas = caja.querySelector('.bot-burbujas')
+      burbujas.scrollTop = burbujas.scrollHeight
+    } catch (err) {
+      caja.innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+    }
+  }
+
+  // ---------- mejora ----------
+  const AJUSTES = [
+    ['enfoque', 'En qué se enfocan las publicaciones', 'texto', 'p. ej. «ventas de fin de año, que el enganche es desde $50»'],
+    ['enfoque_mensajes', 'Cómo contestar mensajes', 'texto', 'p. ej. «pregunta siempre de qué ciudad es y invítalo a la sucursal»'],
+    ['evitar', 'Frases o ideas que nunca se usan (una por renglón)', 'lista', ''],
+    ['titulo_max', 'Largo máximo del título (caracteres)', 'num', '30', 12, 60],
+    ['titulo_palabras_max', 'Máximo de palabras en el título', 'num', '4', 2, 10],
+    ['descripcion_max', 'Largo máximo de la descripción (caracteres)', 'num', '300', 80, 1000],
+  ]
+  const MODOS = { normal: 'Normal: elige la promoción según lo que ha funcionado', explorar: 'Explorar: prueba todas las promociones parejo (para descubrir nuevas)', aprovechar: 'Aprovechar: usa mucho más las promociones que más clientes traen' }
+
+  async function pintarMejora() {
+    const caja = $('#bots-mejora-cuerpo')
+    try {
+      e.mejora = await api('GET', '/api/bots/mejora')
+    } catch (err) {
+      caja.innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+      return
+    }
+    const { rend, motivos, general, sugerencia } = e.mejora
+    const cambiado = general.cambiado || {}
+    const cuentas = Object.entries(rend.cuentas).sort((a, b) => b[1].por_publicacion - a[1].por_publicacion)
+    const angulos = Object.entries(rend.angulos).sort((a, b) => b[1].por_publicacion - a[1].por_publicacion)
+    const TIPO = { mal: 'mal', atras: 'aviso', bien: 'ok' }
+    caja.innerHTML = `
+      <div class="tarjeta"><div class="fila"><strong>Motivos de mejora</strong><span class="tenue">${rend.actualizado ? `datos de las PCs ${esc(horaLocal(rend.actualizado))}` : 'todavía no llegan datos de rendimiento (cada 30 min)'}</span></div>
+        ${motivos.length ? `<ul class="bot-motivos">${motivos.map((m) => `<li class="${TIPO[m.tipo] || ''}"><strong>${m.cuenta ? `${esc(m.cuenta)}: ` : ''}</strong>${esc(m.motivo)}<br><span class="tenue">${esc(m.sugerencia)}</span></li>`).join('')}</ul>` : '<p class="tenue">Sin motivos por ahora.</p>'}</div>
+
+      <div class="tarjeta"><div class="fila"><strong>Sugerencias de la IA</strong><button type="button" id="bots-sugerir" class="primario">Pedir sugerencias a la IA</button></div>
+        <div id="bots-sugerencia">${pintarSugerencia(sugerencia)}</div></div>
+
+      <div class="tarjeta"><strong>Cómo trabajan las cuentas</strong>
+        <form id="bots-mejora-form" class="bots-mejora-form">
+          ${AJUSTES.map(([k, t, tipo, ph, min, max]) => {
+            const v = cambiado[k]
+            if (tipo === 'texto') return `<label>${t}<textarea name="${k}" rows="2" maxlength="4000" placeholder="${esc(ph)}">${esc(v || '')}</textarea></label>`
+            if (tipo === 'lista') return `<label>${t}<textarea name="${k}" rows="3">${esc((v || []).join('\n'))}</textarea></label>`
+            return `<label>${t}<input name="${k}" type="number" min="${min}" max="${max}" placeholder="${ph} (como ahora)" value="${v ?? ''}"></label>`
+          }).join('')}
+          <label>Cómo elegir la promoción de cada anuncio<select name="modo_mejora">${Object.entries(MODOS).map(([k, t]) => `<option value="${k}"${(cambiado.modo_mejora || 'normal') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+          <label class="bot-casilla"><input type="checkbox" name="copiar_exitosas"${cambiado.copiar_exitosas ? ' checked' : ''}> Copiar lo que funciona: todas las cuentas toman de base los títulos que más clientes traen en otras cuentas (con un cambio, para que Facebook no los vea repetidos)</label>
+          <div class="fila"><button class="primario">Guardar</button><span id="bots-mejora-aviso" class="tenue"></span></div>
+        </form>
+        <p class="tenue">Además, cada día los bots aprenden entre ellos solos: los títulos y ganchos que más chats traen se usan de ejemplo en todas las cuentas.</p></div>
+
+      <div class="tarjeta"><strong>Rendimiento por cuenta (últimos ${rend.dias} días)</strong>
+        ${cuentas.length ? `<table class="bot-tabla"><thead><tr><th>Cuenta</th><th>Publicaciones</th><th>Chats que trajeron</th><th>Por publicación</th><th>Chats en total</th><th>Compras</th></tr></thead><tbody>
+          ${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td>${v.publicaciones}</td><td>${v.chats_de_publicaciones}</td><td><strong>${v.por_publicacion}</strong></td><td>${v.chats}</td><td>${v.compras}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
+
+      <div class="tarjeta"><strong>Promociones</strong>
+        ${angulos.length ? `<table class="bot-tabla"><thead><tr><th>Promoción</th><th>Publicaciones</th><th>Chats</th><th>Por publicación</th></tr></thead><tbody>
+          ${angulos.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v.publicaciones}</td><td>${v.chats}</td><td><strong>${v.por_publicacion}</strong></td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
+
+      <div class="tarjeta"><strong>Títulos que más clientes traen (todas las cuentas)</strong>
+        ${rend.ranking.length ? `<ol class="bot-ranking">${rend.ranking.map(([t, n]) => `<li>${esc(t)} <span class="tenue">${n} puntos</span></li>`).join('')}</ol>` : '<p class="tenue">Todavía no hay suficientes datos (se arma con los clics y chats del historial de Marketplace).</p>'}
+        ${rend.publicaciones.length ? `<details><summary>Últimas publicaciones y cuántos chats trajeron</summary><table class="bot-tabla"><thead><tr><th>Cuándo</th><th>Cuenta</th><th>Título</th><th>Chats</th></tr></thead><tbody>
+          ${rend.publicaciones.slice(0, 60).map((p) => `<tr><td>${esc(horaLocal(p.ts))}</td><td>${esc(p.cuenta)}</td><td title="${esc(p.angulo)}">${esc(p.titulo)}</td><td>${p.chats}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>
+
+      ${rend.manual?.resumen ? `<div class="tarjeta"><strong>Lo que aprendieron los bots</strong><p>${esc(rend.manual.resumen)}</p>
+        ${rend.manual.consejos?.length ? `<strong>Consejos</strong><ul>${rend.manual.consejos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${rend.manual.evitar?.length ? `<strong>Evitar</strong><ul>${rend.manual.evitar.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}`
+  }
+
+  function pintarSugerencia(s) {
+    if (!s) return '<p class="tenue">La IA revisa el rendimiento de todas las cuentas y propone ajustes que puedes aplicar con un clic.</p>'
+    const ajustes = Object.entries(s.ajustes || {})
+    return `<p>${esc(s.resumen)}</p><p class="tenue">${esc(horaLocal(s.hecha))}${s.por ? ` · pedida por ${esc(s.por)}` : ''}</p>
+      ${ajustes.length ? `<strong>Ajustes que propone</strong><ul>${ajustes.map(([k, v]) => `<li>${esc(AJUSTES.find((a) => a[0] === k)?.[1] || (k === 'modo_mejora' ? 'Cómo elegir la promoción' : k === 'copiar_exitosas' ? 'Copiar lo que funciona' : k))}: <strong>${esc(Array.isArray(v) ? v.join(' · ') : typeof v === 'boolean' ? (v ? 'sí' : 'no') : String(v))}</strong></li>`).join('')}</ul>
+        <button type="button" id="bots-aplicar">Aplicar estos ajustes</button>` : ''}
+      ${s.promociones_nuevas?.length ? `<strong>Promociones para probar</strong><ul>${s.promociones_nuevas.map((p, i) => `<li>${esc(p)} <button type="button" data-bot-promo="${i}">Agregar</button></li>`).join('')}</ul>` : ''}
+      ${s.motivos?.length ? `<strong>Por cuenta</strong><ul>${s.motivos.map((m) => `<li><strong>${m.cuenta ? `${esc(m.cuenta)}: ` : ''}</strong>${esc(m.motivo)} <span class="tenue">${esc(m.sugerencia)}</span></li>`).join('')}</ul>` : ''}`
+  }
+
+  function ajustesDelForm(f) {
+    const a = {}
+    for (const [k, , tipo] of AJUSTES) {
+      const v = f[k].value.trim()
+      if (tipo === 'texto') a[k] = v || null
+      else if (tipo === 'lista') { const l = v.split('\n').map((x) => x.trim()).filter(Boolean); a[k] = l.length ? l : null }
+      else a[k] = v ? Number(v) : null
+    }
+    a.modo_mejora = f.modo_mejora.value === 'normal' ? null : f.modo_mejora.value
+    a.copiar_exitosas = f.copiar_exitosas.checked ? true : null
+    return a
+  }
+
+  async function aplicarSugerencia() {
+    const s = e.mejora?.sugerencia
+    if (!s) return
+    const validos = new Set([...AJUSTES.map((a) => a[0]), 'modo_mejora', 'copiar_exitosas'])
+    const a = Object.fromEntries(Object.entries(s.ajustes || {}).filter(([k]) => validos.has(k)))
+    if (!Object.keys(a).length) return
+    if (!confirm('¿Aplicar los ajustes que propone la IA a todas las cuentas? Puedes cambiarlos después aquí mismo.')) return
+    await api('PUT', '/api/bots/general', { ajustes: a })
+    pintarMejora()
+  }
+
+  async function agregarPromocion(i) {
+    const p = e.mejora?.sugerencia?.promociones_nuevas?.[i]
+    if (!p) return
+    const g = e.mejora.general
+    const actuales = g.cambiado?.angulos || g.actual?.angulos || []
+    if (actuales.includes(p)) return alert('Esa promoción ya está.')
+    if (!confirm(`¿Agregar «${p}» a las promociones de Marketplace de todas las cuentas?`)) return
+    await api('PUT', '/api/bots/general', { ajustes: { angulos: [...actuales, p] } })
+    alert('Agregada. La ves y la puedes quitar en «Promociones y mensajes».')
+    pintarMejora()
+  }
+
+  // ---------- eventos ----------
+  $('#p-bots').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button')
+    if (!b) return
+    try {
+      if (b.dataset.botsSeccion) return mostrar(b.dataset.botsSeccion)
+      if (b.dataset.botsFiltro) {
+        e.filtroFotos = b.dataset.botsFiltro
+        document.querySelectorAll('[data-bots-filtro]').forEach((x) => x.classList.toggle('activa', x === b))
+        return pintarFotos()
+      }
+      if (b.id === 'bots-fotos-agregar') return $('#bots-fotos-archivo').click()
+      if (b.dataset.botFoto) {
+        const quitar = b.dataset.quitar === '1'
+        if (quitar && !confirm('¿Quitar esta foto? Las PCs dejan de usarla en anuncios nuevos (no se borra del código).')) return
+        b.disabled = true
+        await api('PUT', `/api/bots/banco/${b.dataset.botFoto}`, { quitada: quitar })
+        return pintarFotos()
+      }
+      if (b.dataset.botChat) return abrirChat(b.dataset.botChat, b.dataset.conv)
+      if (b.dataset.botCancelar) {
+        await api('DELETE', `/api/bots/salida/${b.dataset.botCancelar}`)
+        return abrirChat(e.chat.cuenta, e.chat.conv)
+      }
+      if (b.id === 'bots-sugerir') {
+        b.disabled = true
+        b.textContent = 'Pensando…'
+        try {
+          e.mejora.sugerencia = await api('POST', '/api/bots/mejora/sugerir')
+          $('#bots-sugerencia').innerHTML = pintarSugerencia(e.mejora.sugerencia)
+        } finally {
+          b.disabled = false
+          b.textContent = 'Pedir sugerencias a la IA'
+        }
+        return
+      }
+      if (b.id === 'bots-aplicar') return aplicarSugerencia()
+      if (b.dataset.botPromo) return agregarPromocion(Number(b.dataset.botPromo))
+    } catch (err) {
+      alert(err.message)
+    }
+  })
+  $('#p-bots').addEventListener('submit', async (ev) => {
+    if (ev.target.id === 'bots-responder') {
+      ev.preventDefault()
+      const texto = ev.target.texto.value.trim()
+      if (!texto || !e.chat) return
+      if (!confirm(`¿Mandar este mensaje desde el perfil «${e.chat.cuenta}» de Facebook?\n\n${texto}`)) return
+      try {
+        await api('POST', `/api/bots/mensajes/${encodeURIComponent(e.chat.cuenta)}/${encodeURIComponent(e.chat.conv)}`, { texto })
+        abrirChat(e.chat.cuenta, e.chat.conv)
+      } catch (err) {
+        alert(err.message)
+      }
+    }
+    if (ev.target.id === 'bots-mejora-form') {
+      ev.preventDefault()
+      try {
+        await api('PUT', '/api/bots/general', { ajustes: ajustesDelForm(ev.target) })
+        $('#bots-mejora-aviso').textContent = 'Guardado: las PCs lo aplican desde su siguiente vuelta.'
+      } catch (err) {
+        alert(err.message)
+      }
+    }
+  })
+  $('#bots-fotos-archivo').addEventListener('change', (ev) => {
+    if (ev.target.files.length) subirFotos(ev.target.files)
+    ev.target.value = ''
+  })
+  let buscando = null
+  $('#bots-msg-buscar').addEventListener('input', () => { clearTimeout(buscando); buscando = setTimeout(pintarChats, 350) })
+  $('#bots-msg-cuenta').addEventListener('change', pintarChats)
+  $('#bots-msg-compras').addEventListener('change', pintarChats)
+
+  // Lo abierto se refresca mientras se ve (el chat abierto también).
+  setInterval(() => {
+    if ($('#p-bots').hidden) return
+    if (e.seccion === 'mensajes') { pintarChats(); if (e.chat) abrirChat(e.chat.cuenta, e.chat.conv) }
+  }, 20000)
+
+  return { mostrar, seccion: () => e.seccion }
+}

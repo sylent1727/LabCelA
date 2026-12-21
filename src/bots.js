@@ -6,6 +6,7 @@ import crypto from 'node:crypto'
 import { tokenNuevo } from './auth.js'
 import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
+import { syncExtra, controlExtra } from './bots-mejora.js'
 
 export const PREFIJO_BOTS = 'bt_'
 export const PC_CAIDA_MS = 5 * 60 * 1000 // sin reporte en 5 min = la PC o el programa de los bots se cayó
@@ -13,7 +14,13 @@ export const DIAS_EVENTOS = 30
 export const MALOS = ['sesion', 'verificacion', 'error']
 // Lo mismo que CAMPOS_CUENTA / CAMPOS_GENERAL de app/control_labcel.py.
 export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensajes_bot: 'si_no', hora_inicio: 'hora', hora_fin: 'hora', ciudad_marketplace: 'texto' }
-export const CAMPOS_GENERAL = { angulos: 'lista', bienvenida: 'lista', bienvenida_mp: 'lista' }
+export const CAMPOS_GENERAL = {
+  angulos: 'lista', bienvenida: 'lista', bienvenida_mp: 'lista',
+  // Mejora (1.34, pestaña Bots → Mejora; el bot los aplica en app/mejora.py)
+  enfoque: 'texto', enfoque_mensajes: 'texto', evitar: 'lista',
+  titulo_max: 'num:12:60', titulo_palabras_max: 'num:2:10', descripcion_max: 'num:80:1000',
+  modo_mejora: 'opcion:normal|explorar|aprovechar', copiar_exitosas: 'si_no',
+}
 const MAX_TEXTO = 4000
 const MAX_LISTA = 30
 const MAX_CUENTAS = 80
@@ -31,6 +38,11 @@ function valor(tipo, v) {
   if (tipo === 'texto') return typeof v === 'string' && v.trim() ? v.trim().slice(0, MAX_TEXTO) : undefined
   if (tipo === 'si_no') return typeof v === 'boolean' ? v : undefined
   if (tipo === 'hora') return Number.isInteger(v) && v >= 0 && v <= 24 ? v : undefined
+  if (tipo.startsWith('num:')) {
+    const [, min, max] = tipo.split(':').map(Number)
+    return Number.isInteger(v) && v >= min && v <= max ? v : undefined
+  }
+  if (tipo.startsWith('opcion:')) return tipo.slice(7).split('|').includes(v) ? v : undefined
   if (tipo === 'lista') {
     if (!Array.isArray(v)) return undefined
     const l = v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, MAX_TEXTO)).slice(0, MAX_LISTA)
@@ -113,11 +125,12 @@ export function controlPara(db) {
     if (Object.keys(a).length) r.cuentas[f.cuenta] = a
   }
   r.pausadas.sort()
-  return r
+  // 1.34: banco de fotos y mensajes escritos aquí (src/bots-mejora.js).
+  return { ...r, ...controlExtra(db) }
 }
 
 // Reporte de una PC → se guarda tal cual (limpio) y se anotan los cambios de estado de cada cuenta.
-export function syncBots(db, pc, cuerpo = {}) {
+export function syncBots(db, pc, cuerpo = {}, { carpeta = null } = {}) {
   const antes = leer(pc.reporte, {})
   const estadoAntes = new Map((antes.cuentas || []).map((c) => [c.nombre, c.estado]))
   const cuentas = []
@@ -133,8 +146,10 @@ export function syncBots(db, pc, cuerpo = {}) {
     log: (Array.isArray(cuerpo.log) ? cuerpo.log : []).slice(-100).map((l) => corto(l, 400)),
   }
   const anotar = db.prepare('INSERT INTO bots_eventos (pc, cuenta, estado, detalle) VALUES (?, ?, ?, ?)')
+  let extra = { subir_fotos: [] }
   db.exec('BEGIN')
   try {
+    extra = syncExtra(db, pc, cuerpo, { carpeta })
     for (const c of cuentas) {
       const previo = estadoAntes.get(c.nombre)
       const cambio = previo !== c.estado && (MALOS.includes(c.estado) || (previo && MALOS.includes(previo)))
@@ -147,7 +162,7 @@ export function syncBots(db, pc, cuerpo = {}) {
     db.exec('ROLLBACK')
     throw e
   }
-  return { ok: true, control: controlPara(db) }
+  return { ok: true, control: controlPara(db), subir_fotos: extra.subir_fotos }
 }
 
 // Ventana de Claude Code que trabaja en el código de los bots (para «Pedir un cambio»), si la persona la puede usar.

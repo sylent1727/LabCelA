@@ -178,7 +178,7 @@ test('servidor: dice si está ocupado solo a la misma computadora (no detrás de
   const pedir = (metodo, ruta, cuerpo, cookie, extra = {}) =>
     fetch(url + ruta, { method: metodo, headers: { 'content-type': 'application/json', 'x-mesa': '1', ...(cookie ? { cookie } : {}), ...extra }, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo) })
   try {
-    assert.deepEqual(await (await pedir('GET', '/api/servidor/ocupado')).json(), { ocupado: 0, preguntas: 0, aprobaciones: 0, descargas: 0 })
+    assert.deepEqual(await (await pedir('GET', '/api/servidor/ocupado')).json(), { ocupado: 0, preguntas: 0, aprobaciones: 0, descargas: 0, llamadas: 0 })
     // Lo que llega por Caddy/nginx (con X-Forwarded-For) no cuenta como «la misma computadora».
     assert.equal((await pedir('GET', '/api/servidor/ocupado', undefined, null, { 'x-forwarded-for': '203.0.113.9' })).status, 403)
 
@@ -192,11 +192,11 @@ test('servidor: dice si está ocupado solo a la misma computadora (no detrás de
       o = await (await pedir('GET', '/api/servidor/ocupado')).json()
       if (o.aprobaciones !== 1) await new Promise((r) => setTimeout(r, 10))
     }
-    assert.deepEqual(o, { ocupado: 2, preguntas: 1, aprobaciones: 1, descargas: 0 })
+    assert.deepEqual(o, { ocupado: 2, preguntas: 1, aprobaciones: 1, descargas: 0, llamadas: 0 })
     const [pendiente] = await (await pedir('GET', '/api/aprobaciones', undefined, dev)).json()
     await pedir('POST', `/api/aprobaciones/${pendiente.id}`, { si: true }, dev)
     await (await pregunta).text()
-    assert.deepEqual(await (await pedir('GET', '/api/servidor/ocupado')).json(), { ocupado: 0, preguntas: 0, aprobaciones: 0, descargas: 0 })
+    assert.deepEqual(await (await pedir('GET', '/api/servidor/ocupado')).json(), { ocupado: 0, preguntas: 0, aprobaciones: 0, descargas: 0, llamadas: 0 })
 
     const act = await (await pedir('GET', '/api/dev/actualizaciones', undefined, dev)).json()
     assert.deepEqual(act.servidor, { cuando: '2026-12-09T09:20:00.000Z', resultado: 'actualizada', de: '1.14.0', a: '1.15.0', detalle: '' })

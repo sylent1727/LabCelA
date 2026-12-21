@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage, powerMonitor } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage, powerMonitor, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -972,7 +972,7 @@ try {
 } catch {}
 
 // Permisos de la página: micrófono/cámara solo para el servidor elegido (en Mac, además, el permiso del sistema).
-const PERMISOS_SERVIDOR = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'notifications'])
+const PERMISOS_SERVIDOR = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'notifications', 'display-capture'])
 function configurarPermisos() {
   const origenDe = (url) => {
     try {
@@ -994,6 +994,16 @@ function configurarPermisos() {
     responder(true)
   })
   session.defaultSession.setPermissionCheckHandler((wc, permiso, origen) => !!origenPermitido && origenDe(origen) === origenPermitido && PERMISOS_SERVIDOR.has(permiso))
+  // Compartir pantalla en las llamadas (1.34): sin esto getDisplayMedia falla en Electron. Solo el servidor de LabCel.
+  // Donde el sistema tiene su propio selector (macOS 15+) lo usa; si no, comparte la pantalla principal (sin el audio
+  // de la computadora: se oiría la misma llamada otra vez).
+  session.defaultSession.setDisplayMediaRequestHandler((peticion, responder) => {
+    const origen = origenDe(peticion.securityOrigin || peticion.frame?.url || '')
+    if (!origenPermitido || origen !== origenPermitido) return responder({})
+    desktopCapturer.getSources({ types: ['screen'] })
+      .then((fuentes) => responder(fuentes[0] ? { video: fuentes[0] } : {}))
+      .catch(() => responder({}))
+  }, { useSystemPicker: true })
 }
 
 // ---------- ciclo de vida ----------
