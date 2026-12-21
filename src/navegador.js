@@ -27,6 +27,12 @@ const abiertos = new Map() // usuarioId -> { contexto, pagina, usado, tamano }
 const conVentana = new Set() // usuarioId que pidió ver el navegador en una ventana real (solo en la misma computadora)
 
 // Medidas válidas de la vista (las manda el panel según su tamaño).
+// Tope de la vista en vivo (1.32.18): sin él, una página con algo animado mandaba ~75 imágenes por segundo (~4 MB/s
+// por persona) y por internet el panel se sentía lento. Chrome no manda la siguiente imagen hasta que se confirma la
+// anterior, así que confirmar con retraso hace que Chrome haga menos (menos trabajo en el servidor) y la última
+// imagen igual llega: cuando la página deja de cambiar, lo que se ve es lo último.
+export const IMAGENES_POR_SEGUNDO = 15
+export const esperaConfirmar = (ahora, ultima, porSegundo = IMAGENES_POR_SEGUNDO) => Math.max(0, Math.round(1000 / porSegundo - (ahora - ultima)))
 const entre = (v, min, max, def) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : def)
 
 export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecutable, sinVentana = true, cerrarTrasMin = 30 }) {
@@ -216,9 +222,13 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
         await cdp?.detach().catch(() => {})
         activa = p
         cdp = await p.context().newCDPSession(p)
-        cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
-          cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
+        const sesion = cdp
+        let ultima = 0
+        sesion.on('Page.screencastFrame', ({ data, sessionId }) => {
           if (!parado) alCuadro(Buffer.from(data, 'base64'))
+          const espera = esperaConfirmar(Date.now(), ultima)
+          ultima = Date.now() + espera
+          setTimeout(() => sesion.send('Page.screencastFrameAck', { sessionId }).catch(() => {}), espera)
         })
         await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, everyNthFrame: 1 })
         // El screencast solo manda cuadros cuando la página se vuelve a pintar: en una página quieta no llegaría
