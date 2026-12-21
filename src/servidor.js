@@ -18,6 +18,7 @@ import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 import { crearDiagnostico } from './diagnostico-navegador.js'
+import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots } from './bots.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -149,6 +150,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       ventanas: usaVentanas(db, u),
       recordatorios: recordatorios && ['admin', 'dev'].includes(u.rol) ? recordatorios.cuantosListos() : null,
+      bots: ['admin', 'dev'].includes(u.rol) ? alertasBots(db) : null,
       asistentes: asistentesDe(db, u).map((a) => {
         const pg = ventanas.paginaAsistente(a.agente, a.sesion)
         return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url, tareas: !!a.tareas }
@@ -1277,6 +1279,20 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
   const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+
+  // ---------- bots de Facebook (1.33, src/bots.js) ----------
+  ruta('POST', '/api/bots/sync', async (req, res, { cuerpo }) => {
+    const pc = pcDeToken(db, llaveDe(req))
+    if (!pc) throw error(401, 'Llave de bots inválida o quitada')
+    json(res, 200, syncBots(db, pc, cuerpo))
+  }, { publica: true, sinCsrf: true, max: 2 * 1024 * 1024 })
+  ruta('GET', '/api/bots', async (req, res, { u }) => json(res, 200, panelBots(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
+  // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
+  ruta('POST', '/api/bots/pcs', async (req, res, { u, cuerpo }) => json(res, 200, crearLlaveBots(db, { nombre: cuerpo.nombre, usuarioId: u.id })), { admin: true })
+  ruta('DELETE', '/api/bots/pcs/:nombre', async (req, res, { u, p }) => json(res, 200, { ok: borrarPcBots(db, u.id, p.nombre) }), { admin: true })
+  ruta('PUT', '/api/bots/cuentas/:cuenta', async (req, res, { u, p, cuerpo }) =>
+    json(res, 200, cambiarCuentaBots(db, u, p.cuenta, { pausada: cuerpo.pausada, ajustes: cuerpo.ajustes })), { admin: true })
+  ruta('PUT', '/api/bots/general', async (req, res, { u, cuerpo }) => json(res, 200, cambiarGeneralBots(db, u, cuerpo.ajustes)), { admin: true })
   ruta('GET', '/api/admin/conexiones', async (req, res) => json(res, 200, listarConexiones(db)), { admin: true })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
   ruta('POST', '/api/admin/conexiones', async (req, res, { u, cuerpo }) => {

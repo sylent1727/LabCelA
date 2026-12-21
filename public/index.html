@@ -68,6 +68,7 @@
         <button data-pestana="navegador">Navegador</button>
         <button data-pestana="pc">Mi PC</button>
         <button data-pestana="ventanas" id="pestana-ventanas" hidden>Ventanas</button>
+        <button data-pestana="bots" id="pestana-bots" hidden>Bots</button>
         <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
         <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
         <span id="aviso-cabeza" class="tenue aviso-cabeza"></span>
@@ -255,6 +256,19 @@
         </div>
       </section>
 
+      <section id="p-bots" class="panel" hidden>
+        <div class="bots">
+          <div class="fila bots-titulo"><strong>Bots de Facebook</strong><span id="bots-info" class="tenue"></span>
+            <span class="bots-acciones"><button type="button" id="bots-cambio" hidden title="Abre en el Chat la ventana de Claude que trabaja en el código de los bots">Pedir un cambio al código</button>
+            <button type="button" id="bots-general">Promociones y mensajes</button>
+            <button type="button" id="bots-conectar">Conectar una PC</button></span></div>
+          <div id="bots-pcs" class="bots-pcs"></div>
+          <div id="bots-cuentas" class="bots-cuentas"><p class="tenue">Cargando…</p></div>
+          <details class="tarjeta bots-historial"><summary>Historial de avisos</summary><div id="bots-eventos"></div></details>
+          <p class="tenue">Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
+        </div>
+      </section>
+
       <section id="p-dev" class="panel" hidden></section>
 
       <section id="p-admin" class="panel" hidden>
@@ -276,6 +290,7 @@
   </div>
   <script src="/app.js" type="module"></script>
   <!-- Panel de páginas, pendientes y consumo: fuera de las pestañas para abrirse desde cualquiera -->
+  <dialog id="bots-dialogo" class="pagina-dialogo ajustado bots-dialogo"><form id="bots-form" method="dialog"></form></dialog>
   <dialog id="pagina-dialogo" class="pagina-dialogo">
     <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>
     <div id="pagina-dialogo-cuerpo" class="tablero" hidden></div>

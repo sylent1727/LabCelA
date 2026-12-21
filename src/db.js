@@ -404,6 +404,11 @@ CREATE TABLE IF NOT EXISTS solicitudes (
 -- Historial del chat de cada ventana (1.32.27): lo que se ve en «Chat», guardado para poder subir a ver lo anterior
 -- (antes solo en memoria, los últimos 300 pasos, y se perdía al reiniciar Claude o si nadie lo veía). Con secretos
 -- tapados; se borra a los DIAS_CHAT_VENTANAS días.
+-- Bots de Facebook (1.33, src/bots.js): PCs con su llave bt_ y su último reporte, lo cambiado desde aquí
+-- (pausas y mensajes; cuenta '*' = para todas) y los cambios de estado de cada perfil.
+CREATE TABLE IF NOT EXISTS bots_pcs (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL, usuario_id INTEGER, creado TEXT NOT NULL DEFAULT (datetime('now')), visto TEXT, reporte TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS bots_control (cuenta TEXT PRIMARY KEY, pausada INTEGER NOT NULL DEFAULT 0, ajustes TEXT NOT NULL DEFAULT '{}', actualizado TEXT, por TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS bots_eventos (id INTEGER PRIMARY KEY, pc TEXT NOT NULL, cuenta TEXT NOT NULL, estado TEXT NOT NULL, detalle TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS chat_ventanas (
   id INTEGER PRIMARY KEY,
   agente TEXT NOT NULL,

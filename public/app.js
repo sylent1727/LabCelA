@@ -105,6 +105,7 @@ async function refrescarYo() {
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-ventanas').hidden = !yo.ventanas
+  pintarPestanaBots(yo.bots)
   pintarAsistentesLateral()
   pintarVentanasLateral()
   actualizarMisPendientes()
@@ -186,6 +187,7 @@ $$('.pestanas button').forEach((b) =>
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
+    if (b.dataset.pestana === 'bots') abrirBots()
     if (b.dataset.pestana === 'ventanas') {
       if (vt.enChat) devolverVistaVentana()
       abrirVentanas()
@@ -3928,3 +3930,217 @@ async function tarjetaApps(c) {
     })
   })
 }
+
+// ---------- bots de Facebook (1.33, src/bots.js): cómo va cada perfil, pausas, mensajes y promociones ----------
+const bots = { datos: null, reloj: null }
+const BOT_ESTADOS = {
+  ok: ['Bien', 'ok'], trabajando: ['Trabajando', 'trabajando'], sesion: ['Sesión cerrada', 'mal'], verificacion: ['Pide verificación', 'mal'],
+  error: ['Con error', 'mal'], fuera_horario: ['Fuera de horario', 'quieto'], pausada: ['Pausada', 'quieto'], sin_datos: ['Sin datos', 'quieto'],
+}
+const BOT_HOY = [['mensajes', 'mensajes'], ['compras', 'de compra'], ['publicaciones', 'publicaciones'], ['respuestas', 'respuestas'], ['comentarios', 'comentarios'], ['dms', 'DMs']]
+const BOT_CAMPOS_GENERAL = [
+  ['angulos', 'Promociones de Marketplace', 'De qué habla cada publicación (una por renglón). La IA elige una y escribe el anuncio con ella.'],
+  ['bienvenida', 'Primer mensaje en Messenger', 'Si la IA no contesta, se manda uno de estos (uno por renglón).'],
+  ['bienvenida_mp', 'Primer mensaje a quien escribe por Marketplace', 'Uno por renglón.'],
+]
+
+function pintarPestanaBots(n) {
+  const b = $('#pestana-bots')
+  b.hidden = n === null || n === undefined
+  b.textContent = n ? `Bots (${n})` : 'Bots'
+  b.classList.toggle('con-aviso', !!n)
+}
+
+const botsVisible = () => !$('#p-bots').hidden
+const haceSql = (t) => {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(`${String(t).replace(' ', 'T')}Z`)) / 1000))
+  if (!Number.isFinite(s)) return ''
+  return s < 60 ? 'hace un momento' : s < 3600 ? `hace ${Math.round(s / 60)} min` : s < 86400 ? `hace ${Math.round(s / 3600)} h` : `hace ${Math.round(s / 86400)} días`
+}
+
+async function abrirBots() {
+  clearTimeout(bots.reloj)
+  try {
+    bots.datos = await api('GET', '/api/bots')
+    pintarBots()
+  } catch (e) {
+    $('#bots-cuentas').innerHTML = `<p class="tenue">${esc(e.message)}</p>`
+  }
+  if (botsVisible()) bots.reloj = setTimeout(abrirBots, 15000)
+}
+
+function estadoBot(c) {
+  if (c.pc_caida) return ['Su PC no reporta', 'mal']
+  if (c.pausada) return BOT_ESTADOS.pausada
+  return BOT_ESTADOS[c.estado] || BOT_ESTADOS.sin_datos
+}
+
+function pintarBots() {
+  const d = bots.datos
+  if (!d) return
+  pintarPestanaBots(d.alertas)
+  $('#bots-info').textContent = d.pcs.length ? `${d.cuentas.length} perfiles en ${d.pcs.length} PC${d.pcs.length === 1 ? '' : 's'}${d.alertas ? ` · ${d.alertas} por revisar` : ''}` : ''
+  $('#bots-cambio').hidden = !d.ventana
+  $('#bots-pcs').innerHTML = d.pcs.length
+    ? d.pcs.map((pc) => `<div class="bots-pc${pc.caida ? ' caida' : ''}"><div class="fila"><strong>${esc(pc.nombre)}</strong>
+        <span class="bot-chip ${pc.caida ? 'mal' : 'ok'}">${pc.caida ? 'Sin reporte' : 'Conectada'}</span>
+        <span class="tenue">${pc.visto ? `último reporte ${haceSql(pc.visto)}` : 'todavía no reporta'}${pc.version ? ` · versión ${esc(pc.version)}` : ''}</span>
+        <button type="button" class="bots-quitar" data-bots-quitar-pc="${esc(pc.nombre)}">Quitar</button></div>
+        ${pc.caida && pc.visto ? '<p class="bot-detalle">Hace más de 5 minutos que no reporta: la PC está apagada, sin internet o el programa de los bots se cerró.</p>' : ''}
+        ${pc.log.length ? `<details><summary>Bitácora de esta PC</summary><pre class="bots-log">${esc(pc.log.slice(-60).join('\n'))}</pre></details>` : ''}</div>`).join('')
+    : '<div class="tarjeta"><strong>Todavía no hay ninguna PC conectada.</strong><p class="tenue">Pulsa «Conectar una PC» y pega lo que te doy en el archivo .env de la carpeta de los bots.</p></div>'
+  const orden = { mal: 0, trabajando: 1, ok: 2, quieto: 3 }
+  const cuentas = [...d.cuentas].sort((a, b) => orden[estadoBot(a)[1]] - orden[estadoBot(b)[1]] || a.nombre.localeCompare(b.nombre))
+  $('#bots-cuentas').innerHTML = cuentas.map((c) => {
+    const [texto, clase] = estadoBot(c)
+    const a = { ...(c.ajustes || {}), ...(c.cambiado || {}) }
+    const hoy = BOT_HOY.filter(([k]) => c.hoy?.[k]).map(([k, t]) => `${c.hoy[k]} ${t}`).join(' · ') || 'nada todavía'
+    return `<div class="bot-tarjeta ${clase}">
+      <div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="bot-chip ${clase}">${esc(texto)}</span></div>
+      <p class="tenue">${esc(c.nombre)}${c.ciudad ? ` · ${esc(c.ciudad)}` : ''}${d.pcs.length > 1 ? ` · ${esc(c.pc)}` : ''}</p>
+      ${clase === 'mal' && !c.pc_caida ? `<p class="bot-detalle">${esc(c.detalle)}</p>` : ''}
+      ${c.error_cuenta ? `<p class="bot-detalle">${esc(c.error_cuenta)}</p>` : ''}
+      ${c.pausa_mp ? `<p class="bot-detalle">Marketplace en pausa (${esc(c.pausa_mp.motivo)}) hasta ${esc(new Date(c.pausa_mp.hasta).toLocaleString())}</p>` : ''}
+      <p class="tenue">Hoy: ${esc(hoy)}</p>
+      <p class="tenue">${c.ultima ? `Última actividad: ${esc(c.ultima.slice(5, 16))}` : 'Sin actividad en la bitácora'} · ${a.mensajes_bot === false ? 'sus mensajes los contesta ella' : 'la IA contesta sus mensajes'}${a.hora_inicio !== undefined ? ` · de ${a.hora_inicio} a ${a.hora_fin} h` : ''}</p>
+      ${Object.keys(c.cambiado || {}).length ? '<span class="etiqueta">Con cambios desde LabCel</span>' : ''}
+      <div class="fila"><button type="button" data-bot-pausa="${esc(c.nombre)}" data-pausar="${c.pausada ? '0' : '1'}">${c.pausada ? 'Reanudar' : 'Pausar'}</button>
+        <button type="button" data-bot-editar="${esc(c.nombre)}">Editar mensajes y horario</button></div>
+      ${c.lineas?.length ? `<details><summary>Últimas líneas</summary><pre class="bots-log">${esc(c.lineas.join('\n'))}</pre></details>` : ''}
+    </div>`
+  }).join('') || (d.pcs.length ? '<p class="tenue">La PC conectada todavía no manda perfiles.</p>' : '')
+  const NOMBRES = { sesion: 'cerró la sesión', verificacion: 'pide verificación', error: 'tuvo un error', ok: 'volvió a estar bien', trabajando: 'volvió a trabajar', fuera_horario: 'quedó fuera de horario', pausada: 'quedó en pausa', sin_datos: 'sin datos' }
+  $('#bots-eventos').innerHTML = d.eventos.length
+    ? `<ul class="bots-eventos">${d.eventos.map((e) => `<li><span class="tenue">${esc(haceSql(e.creado))}</span> <strong>${esc(e.cuenta)}</strong> ${esc(NOMBRES[e.estado] || e.estado)}${MALOS_BOT.includes(e.estado) && e.detalle ? `<br><small class="tenue">${esc(e.detalle)}</small>` : ''}</li>`).join('')}</ul>`
+    : '<p class="tenue">Sin avisos en los últimos 30 días.</p>'
+}
+const MALOS_BOT = ['sesion', 'verificacion', 'error']
+
+const lineasDe = (t) => String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)
+const igualJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+function dialogoBots(html, alGuardar) {
+  const dlg = $('#bots-dialogo')
+  const form = $('#bots-form')
+  form.innerHTML = html
+  // Enter o el botón principal = guardar; «Cancelar» y «Regresar a lo original» solo con clic (type="button").
+  const correr = async (accion) => {
+    if (accion === 'cancelar') return dlg.close()
+    try {
+      if (alGuardar && (await alGuardar(accion, form)) === false) return
+      dlg.close()
+      abrirBots()
+    } catch (e) {
+      alert(e.message)
+    }
+  }
+  form.onsubmit = (ev) => { ev.preventDefault(); correr(ev.submitter?.value || 'guardar') }
+  form.onclick = (ev) => { const b = ev.target.closest('button[data-accion]'); if (b) correr(b.dataset.accion) }
+  dlg.showModal()
+}
+
+function editarCuentaBot(nombre) {
+  const c = bots.datos.cuentas.find((x) => x.nombre === nombre)
+  if (!c) return
+  const a = { ...(c.ajustes || {}), ...(c.cambiado || {}) }
+  const cambiado = Object.keys(c.cambiado || {}).length
+  dialogoBots(`<div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="tenue">${esc(c.nombre)}</span></div>
+    <label class="bots-check"><input type="checkbox" name="mensajes_bot" ${a.mensajes_bot !== false ? 'checked' : ''}> La IA contesta sus mensajes de Messenger (sin palomita, los contesta ella a mano)</label>
+    <div class="fila"><label>Empieza a las <input type="number" name="hora_inicio" min="0" max="24" value="${esc(a.hora_inicio ?? '')}"></label>
+      <label>Termina a las <input type="number" name="hora_fin" min="0" max="24" value="${esc(a.hora_fin ?? '')}"></label></div>
+    <label>Ciudad de Marketplace<input name="ciudad_marketplace" value="${esc(a.ciudad_marketplace || '')}"></label>
+    <label>Cómo contesta la IA sus mensajes (instrucciones)<textarea name="contexto" rows="8">${esc(a.contexto || '')}</textarea></label>
+    <label>Mensajes de bienvenida de respaldo, uno por renglón (si la IA no contesta; vacío = los de todas las cuentas)<textarea name="respaldo_auto" rows="4">${esc((a.respaldo_auto || []).join('\n'))}</textarea></label>
+    <div class="fila bots-botones"><button type="button" data-accion="cancelar">Cancelar</button>
+      ${cambiado ? '<button type="button" data-accion="original" title="Quita lo cambiado desde LabCel y usa lo del archivo de la cuenta">Regresar a lo original</button>' : ''}
+      <button class="primario" value="guardar">Guardar</button></div>`, async (accion, f) => {
+    if (accion === 'original') {
+      if (!confirm('¿Quitar todos los cambios hechos desde LabCel a esta cuenta?')) return false
+      await api('PUT', `/api/bots/cuentas/${encodeURIComponent(nombre)}`, { ajustes: Object.fromEntries(Object.keys(c.cambiado).map((k) => [k, null])) })
+      return
+    }
+    const nuevo = {
+      mensajes_bot: f.mensajes_bot.checked,
+      hora_inicio: f.hora_inicio.value === '' ? null : Number(f.hora_inicio.value),
+      hora_fin: f.hora_fin.value === '' ? null : Number(f.hora_fin.value),
+      ciudad_marketplace: f.ciudad_marketplace.value.trim() || null,
+      contexto: f.contexto.value.trim() || null,
+      respaldo_auto: lineasDe(f.respaldo_auto.value).length ? lineasDe(f.respaldo_auto.value) : null,
+    }
+    const ajustes = {}
+    for (const [k, v] of Object.entries(nuevo)) {
+      const antes = k === 'respaldo_auto' && !a[k]?.length ? null : a[k] ?? null
+      if (!igualJson(v, antes)) ajustes[k] = v
+    }
+    if (Object.keys(ajustes).length) await api('PUT', `/api/bots/cuentas/${encodeURIComponent(nombre)}`, { ajustes })
+  })
+}
+
+function editarGeneralBots() {
+  const g = bots.datos?.general || { actual: {}, cambiado: {} }
+  const a = { ...g.actual, ...g.cambiado }
+  const cambiado = Object.keys(g.cambiado || {}).length
+  dialogoBots(`<strong>Promociones y mensajes de todas las cuentas</strong>
+    ${BOT_CAMPOS_GENERAL.map(([k, t, ayuda]) => `<label>${esc(t)}<small class="tenue">${esc(ayuda)}</small><textarea name="${k}" rows="${k === 'angulos' ? 8 : 4}">${esc((a[k] || []).join('\n'))}</textarea></label>`).join('')}
+    ${!Object.keys(g.actual || {}).length ? '<p class="tenue">Cuando la PC de los bots reporte, aquí verás lo que usa ahora.</p>' : ''}
+    <div class="fila bots-botones"><button type="button" data-accion="cancelar">Cancelar</button>
+      ${cambiado ? '<button type="button" data-accion="original" title="Usa otra vez los textos que vienen en el código de los bots">Regresar a los originales</button>' : ''}
+      <button class="primario" value="guardar">Guardar</button></div>`, async (accion, f) => {
+    if (accion === 'original') {
+      if (!confirm('¿Regresar a las promociones y mensajes originales?')) return false
+      await api('PUT', '/api/bots/general', { ajustes: Object.fromEntries(Object.keys(g.cambiado).map((k) => [k, null])) })
+      return
+    }
+    const ajustes = {}
+    for (const [k] of BOT_CAMPOS_GENERAL) {
+      const v = lineasDe(f[k].value)
+      if (!v.length) { if (g.cambiado?.[k]) ajustes[k] = null; continue }
+      if (!igualJson(v, a[k])) ajustes[k] = v
+    }
+    if (Object.keys(ajustes).length) await api('PUT', '/api/bots/general', { ajustes })
+  })
+}
+
+function conectarPcBots() {
+  dialogoBots(`<strong>Conectar una PC de bots</strong>
+    <p class="tenue">Se crea una llave para esa PC. Con ella la PC manda cada minuto cómo va cada perfil y recibe lo que cambies aquí. Si ya existía una PC con ese nombre, su llave anterior deja de servir.</p>
+    <label>Nombre de la PC<input name="nombre" maxlength="60" required placeholder="p. ej. PC bots oficina"></label>
+    <div class="fila bots-botones"><button type="button" data-accion="cancelar">Cancelar</button><button class="primario" value="crear">Crear llave</button></div>`, async (accion, f) => {
+    if (accion === 'listo') return // cierra y refresca
+    const r = await api('POST', '/api/bots/pcs', { nombre: f.nombre.value })
+    const lineas = `LABCEL_URL=${location.origin}\nLABCEL_LLAVE=${r.token}\nPC_NOMBRE=${r.nombre}`
+    f.innerHTML = `<strong>Llave de «${esc(r.nombre)}»</strong>
+      <p>1. En la PC de los bots, abre el archivo <code>.env</code> de la carpeta de los bots (normalmente <code>C:\\proyectos\\btfb</code>) y agrega al final estas líneas:</p>
+      <pre class="bots-log bots-llave">${esc(lineas)}</pre>
+      <p>2. Cierra la ventana de los bots y vuelve a abrir <code>iniciar_scheduler_ccf.bat</code>. En uno o dos minutos la PC aparece aquí como «Conectada».</p>
+      <p class="tenue">Esta llave solo se muestra ahora. Si la pierdes, crea otra con el mismo nombre.</p>
+      <div class="fila bots-botones"><button type="button" id="bots-copiar">Copiar</button><button class="primario" type="button" data-accion="listo">Listo</button></div>`
+    $('#bots-copiar').onclick = () => navigator.clipboard.writeText(lineas).then(() => { $('#bots-copiar').textContent = 'Copiado' })
+    return false
+  })
+}
+
+$('#p-bots').addEventListener('click', async (ev) => {
+  const t = ev.target.closest('button')
+  if (!t) return
+  try {
+    if (t.id === 'bots-conectar') return conectarPcBots()
+    if (t.id === 'bots-general') return editarGeneralBots()
+    if (t.id === 'bots-cambio' && bots.datos?.ventana) return irAVentanaEnChat(bots.datos.ventana, 'En los bots de Facebook (btfb): ')
+    if (t.dataset.botEditar) return editarCuentaBot(t.dataset.botEditar)
+    if (t.dataset.botPausa) {
+      const pausar = t.dataset.pausar === '1'
+      if (pausar && !confirm(`¿Pausar «${t.dataset.botPausa}»? Deja de abrir Facebook en esa cuenta (mensajes y Marketplace) hasta que la reanudes.`)) return
+      t.disabled = true
+      await api('PUT', `/api/bots/cuentas/${encodeURIComponent(t.dataset.botPausa)}`, { pausada: pausar })
+      return abrirBots()
+    }
+    if (t.dataset.botsQuitarPc) {
+      if (!confirm(`¿Quitar la PC «${t.dataset.botsQuitarPc}»? Su llave deja de servir y deja de verse aquí.`)) return
+      await api('DELETE', `/api/bots/pcs/${encodeURIComponent(t.dataset.botsQuitarPc)}`)
+      return abrirBots()
+    }
+  } catch (e) {
+    alert(e.message)
+  }
+})
