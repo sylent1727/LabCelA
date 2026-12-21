@@ -119,13 +119,14 @@ test('la ventana como chat: quién escribió qué, solo lo nuevo, sesión nueva 
     assert.equal(d.mensajes.at(-1).texto, 'Ya lo revisé.')
     assert.equal(d.trabajando, false)
 
-    // /clear o sesión nueva en esa carpeta: se ve la nueva.
+    // /clear o sesión nueva en esa carpeta: se ve la nueva DESPUÉS de lo de antes (1.32.27: el historial se guarda).
+    const historial = ['hola, soy mesa', '¡Hola! ¿En qué trabajamos?', 'revisa el login por favor', 'Ya lo revisé.', 'empezamos otra']
     const sesion2 = path.join(proyecto, 'sesion-2.jsonl')
     fs.writeFileSync(sesion2, usuario('empezamos otra'))
     fs.utimesSync(sesion2, new Date(), new Date(Date.now() + 5000))
     await agente.ciclo()
     d = await chat(d.c, d.p)
-    assert.deepEqual(d.mensajes.map((m) => m.texto), ['empezamos otra'])
+    assert.deepEqual(d.mensajes.map((m) => m.texto), historial)
 
     // El agente se reinicia (p. ej. al actualizar): empieza sin nada y vuelve a mandar la conversación completa.
     const otro = crearAgente({ servidor: url, llave: token, tmux, equipo: 'vps', cuenta: 'mesa', casa })
@@ -133,14 +134,14 @@ test('la ventana como chat: quién escribió qué, solo lo nuevo, sesión nueva 
     await chat()
     await otro.ciclo()
     await otro.ciclo()
-    assert.deepEqual((await chat()).mensajes.map((m) => m.texto), ['empezamos otra'])
+    assert.deepEqual((await chat()).mensajes.map((m) => m.texto), historial, 'el agente reinicia y no se repite nada')
 
     // Ventana que no es de Claude Code: sinChat.
     fs.rmSync(path.join(casa, '.claude'), { recursive: true })
     await agente.ciclo()
     d = await chat()
-    assert.equal(d.sinChat, true)
-    assert.deepEqual(d.mensajes, [])
+    assert.equal(d.sinChat, false, 'el historial guardado se sigue viendo')
+    assert.deepEqual(d.mensajes.map((m) => m.texto), historial)
   } finally {
     servidor.closeAllConnections()
     servidor.close()

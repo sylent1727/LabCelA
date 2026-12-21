@@ -401,6 +401,23 @@ CREATE TABLE IF NOT EXISTS solicitudes (
   enviada TEXT,
   respondida TEXT
 );
+-- Historial del chat de cada ventana (1.32.27): lo que se ve en «Chat», guardado para poder subir a ver lo anterior
+-- (antes solo en memoria, los últimos 300 pasos, y se perdía al reiniciar Claude o si nadie lo veía). Con secretos
+-- tapados; se borra a los DIAS_CHAT_VENTANAS días.
+CREATE TABLE IF NOT EXISTS chat_ventanas (
+  id INTEGER PRIMARY KEY,
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  pane TEXT NOT NULL,
+  clave TEXT NOT NULL,
+  quien TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  hora TEXT NOT NULL DEFAULT '',
+  autor TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (agente, sesion, clave)
+);
+CREATE INDEX IF NOT EXISTS chat_ventanas_sesion ON chat_ventanas (agente, sesion, id);
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,

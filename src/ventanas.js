@@ -147,6 +147,12 @@ export const TECLAS = new Set([
 const NOMBRE_VENTANA = /^[\w.-]{1,40}$/
 const MAX_MENSAJES = 300
 const QUIEN = new Set(['persona', 'claude', 'herramienta'])
+// Historial guardado (1.32.27).
+export const POR_PAGINA_CHAT = 200
+export const DIAS_CHAT_VENTANAS = 30
+// El resumen que Claude Code escribe al compactar llega como si lo hubiera escrito la persona: se muestra como aviso corto.
+export const RX_RESUMEN_COMPACTADO = /This session is being continued from a previous conversation|The summarized conversation included|Summary:\s*\n\s*1\. Primary Request/
+export const TEXTO_COMPACTADO = 'Claude resumió la conversación para seguir trabajando (se le llenó la memoria). Lo de antes sigue aquí arriba.'
 
 // Lo que se ve al final de la pantalla de Claude Code: ¿está trabajando? ¿pregunta algo con opciones (permiso, elegir)?
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][\w]|\x1b[=>]/g
@@ -261,6 +267,58 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     return e
   }
   const vivo = (e) => ahora() - e.visto < VIVO_MS
+  // ---------- historial del chat (1.32.27) ----------
+  let limpiezaChat = 0
+  function guardarChat(e, pane, mensajes) {
+    const v = e.ventanas.find((x) => x.pane === String(pane))
+    if (!v || !mensajes.length) return
+    const poner = db.prepare('INSERT OR IGNORE INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, hora, autor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    const limpio = (t) => String(t || '').replace(/\s+/g, ' ').trim()
+    db.exec('BEGIN')
+    try {
+      for (const m of mensajes) {
+        let { quien, texto } = m
+        // Sin id propio de Claude Code (líneas sin uuid): una huella del contenido para no confundirlos entre sí.
+        const clave = m.id && !m.id.startsWith(':') ? m.id : `h:${crypto.createHash('sha1').update(`${m.hora}|${quien}|${texto}|${m.id}`).digest('hex').slice(0, 20)}`
+        let autor = ''
+        if (quien === 'persona') {
+          if (RX_RESUMEN_COMPACTADO.test(texto.slice(0, 1500))) [quien, texto] = ['aviso', TEXTO_COMPACTADO]
+          else {
+            texto = sinPegado(texto)
+            const sol = texto.match(/^\[LabCel · ([^·\]]+?) · solicitud/)
+            autor = sol ? sol[1].trim() : (e.enviados.get(String(pane)) || []).find((x) => x.texto === limpio(texto))?.autor || ''
+          }
+        }
+        poner.run(e.nombre, v.sesion, String(pane), clave, quien, taparSecretos(texto), m.hora, autor)
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+    if (ahora() - limpiezaChat > 3600e3) {
+      limpiezaChat = ahora()
+      db.prepare('DELETE FROM chat_ventanas WHERE creado < datetime(\'now\', ?)').run(`-${DIAS_CHAT_VENTANAS} days`)
+    }
+  }
+  // Mensajes guardados de esa ventana: los últimos POR_PAGINA_CHAT, o los anteriores al id «antes». Si la sesión de tmux
+  // tiene varias ventanas/paneles, solo los de ese panel.
+  function historial(e, v, { antes = 0, limite = POR_PAGINA_CHAT } = {}) {
+    const solo = e.ventanas.filter((x) => x.sesion === v.sesion).length <= 1
+    const filas = db
+      .prepare(
+        `SELECT id, clave, quien, texto, hora, autor FROM chat_ventanas WHERE agente = ? AND sesion = ? AND (? OR pane = ?) AND (? = 0 OR id < ?)
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(e.nombre, v.sesion, solo ? 1 : 0, v.pane, Number(antes) || 0, Number(antes) || 0, limite + 1)
+    const mas = filas.length > limite
+    const mensajes = filas
+      .slice(0, limite)
+      .reverse()
+      .map((f) => ({ n: f.id, id: f.clave, quien: f.quien, texto: f.texto, hora: f.hora, ...(f.quien === 'persona' ? { autor: f.autor || e.cuenta || 'en la ventana' } : {}) }))
+    return { mensajes, mas }
+  }
+
   const buscar = (agenteId, pane) => {
     const e = agentes.get(Number(agenteId))
     if (!e || !vivo(e)) throw Object.assign(new Error('Ese agente de ventanas no está conectado'), { codigo: 404 })
@@ -408,6 +466,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           texto: String(m?.texto || '').slice(0, MAX_TEXTO),
           hora: String(m?.hora || '').slice(0, 40),
         }))
+        try {
+          guardarChat(e, pane, mensajes)
+        } catch {}
         e.chats.set(pane, {
           archivo: c.reinicio ? String(c.archivo || '').slice(0, 100) : previo.archivo,
           mensajes: (c.reinicio ? mensajes : previo.mensajes.concat(mensajes)).slice(-MAX_MENSAJES),
@@ -419,8 +480,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       for (const mapa of [e.pantallas, e.chats, e.enviados]) for (const pane of mapa.keys()) if (!existen.has(pane)) mapa.delete(pane)
       const limite = ahora() - MIRANDO_MS
       const mirar = [...e.mirando].filter(([pane, t]) => t > limite && existen.has(pane)).map(([pane]) => pane)
-      const chat = [...e.mirandoChat].filter(([pane, t]) => t > limite && existen.has(pane)).map(([pane]) => pane)
-      for (const pane of e.chats.keys()) if (!chat.includes(pane)) e.chats.delete(pane) // nadie la ve: se suelta
+      // 1.32.27: la conversación de TODAS las ventanas se sigue leyendo aunque nadie la vea (antes se soltaba y al volver
+      // solo se releía el final): así el historial guardado no tiene huecos. Solo llega lo nuevo de cada una.
+      const chat = [...existen]
       const reiniciarChat = chat.filter((pane) => !e.chats.has(pane))
       const ordenes = e.cola.splice(0)
       // Ventanas con relevo automático encendido (por sesión de tmux).
@@ -727,17 +789,19 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       if (Number(c) === ch.version && Number(p) === pv) return null
       const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || '') }
       if (Number(c) !== ch.version) {
-        // ¿Quién escribió cada mensaje? Si se mandó desde LabCel, quien lo mandó; si no, el dueño de la cuenta.
-        const enviados = e.enviados.get(pane) || []
-        const limpio = (t) => String(t).replace(/\s+/g, ' ').trim()
-        r.sinChat = !ch.archivo
-        r.mensajes = ch.mensajes.map((m) => {
-          if (m.quien !== 'persona') return m
-          const texto = sinPegado(m.texto)
-          return { ...m, texto, autor: enviados.find((x) => x.texto === limpio(texto))?.autor || e.cuenta || 'en la ventana' }
-        })
+        // 1.32.27: del historial guardado (con el autor de cada mensaje ya anotado al guardarlo).
+        const h = historial(e, v)
+        r.sinChat = !ch.archivo && !h.mensajes.length
+        r.mensajes = h.mensajes
+        r.mas = h.mas
       }
       return r
+    },
+
+    // Mensajes anteriores del chat de una ventana (botón «Ver mensajes anteriores»).
+    anteriores(agenteId, pane, antes) {
+      const { e, v } = buscar(agenteId, pane)
+      return historial(e, v, { antes: Number(antes) || 0 })
     },
 
     // Lado app: escribir texto o mandar una tecla especial. Queda en la bitácora.

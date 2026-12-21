@@ -418,3 +418,10 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .vt-decision-libre { margin-top: .3rem; gap: .4rem; }
 .vt-decision-libre input { flex: 1; }
 .msj.vt-resaltado { outline: 2px solid var(--acento, #c0582b); outline-offset: 3px; }
+
+/* Historial del chat de una ventana (1.32.27) */
+.vt-anteriores { display: flex; justify-content: center; margin: 4px 0 10px; }
+.vt-anteriores button { font-size: 13px; }
+.vt-dia { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--tenue, #888); font-size: 12px; text-transform: capitalize; }
+.vt-dia::before, .vt-dia::after { content: ''; flex: 1; border-top: 1px solid var(--borde, #444); }
+.vt-aviso-linea { margin: 8px auto; max-width: 70ch; text-align: center; font-size: 12px; color: var(--tenue, #888); border: 1px dashed var(--borde, #444); border-radius: 8px; padding: 6px 10px; }

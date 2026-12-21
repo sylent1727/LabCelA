@@ -441,7 +441,7 @@ async function elegirVentana(agente, pane, titulo) {
   $('.vt-vista').hidden = false
   $('#vt-mapa').hidden = true
   $('#vt-ver-mapa').classList.remove('activa')
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], pregunta: null, sinClaude: false, memoria: null, pagina: null, tablero: null, consumo: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], mas: false, conAnteriores: false, cargandoAnteriores: false, pregunta: null, sinClaude: false, memoria: null, pagina: null, tablero: null, consumo: null })
   $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
@@ -1074,7 +1074,7 @@ async function vtLeerChat(agente, pane) {
     vt.p = d.p
     if (d.mensajes) {
       vt.sinChat = d.sinChat
-      vt.mensajes = d.mensajes
+      vtJuntar(d.mensajes, d.mas)
       const ya = new Set(d.mensajes.filter((m) => m.quien === 'persona').map((m) => m.texto.replace(/\s+/g, ' ').trim()))
       vt.pendientes = vt.pendientes.filter((p) => !ya.has(p.texto.replace(/\s+/g, ' ').trim()) && Date.now() - p.cuando < 10 * 60000)
       vtPintarChat()
@@ -1083,6 +1083,59 @@ async function vtLeerChat(agente, pane) {
   } catch {
     $('#vt-estado').textContent = 'Sin conexión con el servidor…'
   }
+}
+// 1.32.27: el servidor guarda el historial; aquí se van juntando los mensajes (por su número) para que no desaparezcan
+// los que salen de la última página. Sin haber subido a ver los anteriores, solo se dejan los últimos 200.
+function vtJuntar(nuevos, mas) {
+  const porN = new Map(vt.mensajes.filter((m) => m.n).map((m) => [m.n, m]))
+  for (const m of nuevos) porN.set(m.n || `x${porN.size}`, m)
+  let lista = [...porN.values()].sort((a, b) => (a.n || 0) - (b.n || 0))
+  if (!vt.conAnteriores) {
+    if (lista.length > 200) mas = true
+    lista = lista.slice(-200)
+    vt.mas = !!mas
+  }
+  vt.mensajes = lista
+}
+async function vtCargarAnteriores() {
+  if (!vt.mas || vt.cargandoAnteriores || vt.agente === null) return
+  const antes = vt.mensajes.find((m) => m.n)?.n
+  if (!antes) return
+  const { agente, pane } = vt
+  vt.cargandoAnteriores = true
+  const caja = $('#vt-chat')
+  try {
+    const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}/chat/anteriores?antes=${antes}`, { credentials: 'same-origin' })
+    if (!r.ok) throw new Error()
+    const d = await r.json()
+    if (vt.agente !== agente || vt.pane !== pane) return
+    const desdeAbajo = caja.scrollHeight - caja.scrollTop
+    vt.conAnteriores = true
+    vt.mensajes = [...d.mensajes, ...vt.mensajes]
+    vt.mas = !!d.mas
+    vt.cargandoAnteriores = false
+    vtPintarChat()
+    caja.scrollTop = caja.scrollHeight - desdeAbajo // se queda viendo lo mismo
+  } catch {
+    $('#vt-estado').textContent = 'No se pudieron traer los mensajes anteriores.'
+  } finally {
+    vt.cargandoAnteriores = false
+  }
+}
+$('#vt-chat').addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-vt-anteriores]')) vtCargarAnteriores()
+})
+$('#vt-chat').addEventListener('scroll', (ev) => {
+  if (vt.modo === 'chat' && ev.currentTarget.scrollTop < 40) vtCargarAnteriores()
+})
+const vtDia = (h) => {
+  const d = new Date(h)
+  if (isNaN(d)) return ''
+  const hoy = new Date()
+  const ayer = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 1)
+  if (d.toDateString() === hoy.toDateString()) return 'Hoy'
+  if (d.toDateString() === ayer.toDateString()) return 'Ayer'
+  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
 }
 const vtHora = (h) => {
   const d = new Date(h)
@@ -1103,14 +1156,17 @@ function vtPintarChat() {
     else grupos.push(m.quien === 'herramienta' ? { quien: 'herramienta', pasos: [m] } : m)
   }
   const persona = (autor, texto, hora, extra = '') => `<div class="msj user${extra}"><small class="vt-autor">${esc(autor)}${hora ? ` · ${esc(hora)}` : ''}</small><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`
+  let diaAnterior = ''
   caja.innerHTML =
+    (vt.mas ? `<div class="vt-anteriores"><button type="button" data-vt-anteriores>${vt.cargandoAnteriores ? 'Cargando…' : 'Ver mensajes anteriores'}</button></div>` : '') +
     (grupos.length ? '' : '<p class="tenue">Todavía no hay mensajes en esta conversación.</p>') +
     grupos
       .map((g) => {
-        if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora))
-        if (g.quien === 'claude') return `<div class="msj assistant"><small class="vt-autor">Claude · ${esc(vtHora(g.hora))}</small>${md(g.texto)}</div>`
-        if (g.pasos.length === 1) return `<div class="vt-herr">${esc(g.pasos[0].texto)}</div>`
-        return `<details class="vt-herr"><summary>${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
+        // Separador cuando cambia el día (las horas solas confunden al subir a ver lo de antes).
+        const dia = vtDia(g.hora || g.pasos?.[0]?.hora)
+        const sep = dia && dia !== diaAnterior ? `<div class="vt-dia"><span>${esc(dia)}</span></div>` : ''
+        if (dia) diaAnterior = dia
+        return sep + vtGrupo(g)
       })
       .join('') +
     vt.pendientes
@@ -1118,6 +1174,13 @@ function vtPintarChat() {
       .join('')
   if (vtResaltar(caja)) return
   if (abajo || vt.pendientes.length) caja.scrollTop = caja.scrollHeight
+  function vtGrupo(g) {
+    if (g.quien === 'aviso') return `<div class="vt-aviso-linea">${esc(g.texto)}</div>`
+    if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora))
+    if (g.quien === 'claude') return `<div class="msj assistant"><small class="vt-autor">Claude · ${esc(vtHora(g.hora))}</small>${md(g.texto)}</div>`
+    if (g.pasos.length === 1) return `<div class="vt-herr">${esc(g.pasos[0].texto)}</div>`
+    return `<details class="vt-herr"><summary>${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
+  }
 }
 // Desde una decisión del mapa: el mensaje de Claude que más se parece a la pregunta se resalta (y la primera vez se
 // lleva a la vista). La pregunta del mapa la resume el lector, así que se compara por palabras.

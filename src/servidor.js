@@ -576,6 +576,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
     json(res, 200, r)
   })
+  ruta('GET', '/api/ventanas/:agente/:pane/chat/anteriores', async (req, res, { u, p, url }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.anteriores(p.agente, p.pane, url.searchParams.get('antes')))
+  })
   ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
