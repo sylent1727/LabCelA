@@ -99,3 +99,18 @@ jobs:
             dist/*.dmg
             dist/*.blockmap
             dist/latest*.yml
+  # Ya publicada la versión, la Mac que siga en la fila sobra: la corrida queda «cancelada» (gris) y no en rojo.
+  soltar:
+    needs: publicar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cancelar la Mac que sobra
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CORRIDA: ${{ github.run_id }}
+        run: bash despliegue/soltar-mac.sh

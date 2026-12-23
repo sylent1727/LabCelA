@@ -54,3 +54,17 @@ test('la receta y el guion piden las mismas máquinas', () => {
   assert.match(yml, /name: LabCel-IA-\$\{\{ matrix\.os \}\}/)
   assert.match(yml, /actions: read/)
 })
+
+test('ya publicada, solo se cancela si una Mac sigue en la fila', { skip: !hayBash }, () => {
+  const soltar = fs.readFileSync(new URL('../despliegue/soltar-mac.sh', import.meta.url), 'utf8')
+  const cancela = (enFila) => {
+    const r = spawnSync('bash', ['-s'], { input: `gh() { if [ "$1" = run ]; then echo "CANCELADA $3"; else printf '%s\\n' "$EN_FILA"; fi; }\n${soltar}`, encoding: 'utf8', env: { ...process.env, REPO: 'x/y', CORRIDA: '77', EN_FILA: enFila } })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.includes('CANCELADA 77')
+  }
+  assert.equal(cancela('construir (macos-latest)'), true)
+  assert.equal(cancela(''), false, 'nada en la fila')
+  assert.equal(cancela('otra tarea'), false)
+  const tarea = yml.slice(yml.indexOf('  soltar:'))
+  assert.match(tarea, /needs: publicar[\s\S]*actions: write[\s\S]*bash despliegue\/soltar-mac\.sh/, 'solo después de publicar')
+})
