@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { RAIZ } from './config.js'
 import { registrar } from './db.js'
 import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
-import { crearUsuario, iniciarSesion, usuarioDeToken, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, hashClave } from './auth.js'
+import { DIAS_SESION, crearUsuario, iniciarSesion, usuarioDeToken, renovarSesion, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, ponerClave } from './auth.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
@@ -130,11 +130,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
 
   // ---------- sesión ----------
+  const ponerCookie = (res, token) => res.setHeader('set-cookie', `mesa_sesion=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${DIAS_SESION * 86400}${config.cookieSegura ? '; Secure' : ''}`)
   ruta('POST', '/api/login', async (req, res, { cuerpo }) => {
     const r = iniciarSesion(db, cuerpo.usuario, cuerpo.clave)
     if (!r) throw error(401, 'Usuario o contraseña incorrectos')
-    const seguro = config.cookieSegura ? '; Secure' : ''
-    res.setHeader('set-cookie', `mesa_sesion=${encodeURIComponent(r.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${14 * 86400}${seguro}`)
+    ponerCookie(res, r.token)
     json(res, 200, { usuario: r.usuario })
   }, { publica: true })
 
@@ -180,7 +180,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/clave', async (req, res, { u, cuerpo }) => {
     if (!cuerpo.nueva || cuerpo.nueva.length < 8) throw error(400, 'La contraseña nueva debe tener al menos 8 caracteres')
     if (!iniciarSesion(db, u.usuario, cuerpo.actual)) throw error(401, 'La contraseña actual no coincide')
-    db.prepare('UPDATE usuarios SET clave_hash = ? WHERE id = ?').run(hashClave(cuerpo.nueva), u.id)
+    ponerClave(db, u.id, cuerpo.nueva, cookie(req, 'mesa_sesion'))
+    registrar(db, u.id, 'clave_cambiada', u.usuario)
     json(res, 200, { ok: true })
   })
 
@@ -739,9 +740,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       db.prepare(`UPDATE usuarios SET ${col} = ? WHERE id = ?`).run(v, p.id)
     }
     if (cuerpo.clave) {
-      if (cuerpo.clave.length < 8) throw error(400, 'La contraseña debe tener al menos 8 caracteres')
-      db.prepare('UPDATE usuarios SET clave_hash = ? WHERE id = ?').run(hashClave(cuerpo.clave), p.id)
-      db.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(p.id)
+      const de = db.prepare('SELECT usuario, rol FROM usuarios WHERE id = ?').get(p.id)
+      if (!de) throw error(404, 'No existe')
+      // Si no, un admin podría entrar como dev.
+      if (de.rol === 'dev' && u.rol !== 'dev') throw error(403, 'La contraseña de un desarrollador solo la cambia otro desarrollador, o desde el servidor')
+      ponerClave(db, p.id, cuerpo.clave)
+      registrar(db, u.id, 'clave_cambiada', de.usuario)
     }
     json(res, 200, { ok: true })
   }, { admin: true })
@@ -1524,6 +1528,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       // Protección CSRF: toda petición que cambia algo debe traer la cabecera propia (los formularios ajenos no pueden).
       // (sinCsrf: rutas que se autorizan solo con una llave propia, nunca con la cookie del navegador.)
       if (req.method !== 'GET' && !r.puente && !r.sinCsrf && req.headers['x-mesa'] !== '1') throw error(403, 'Falta cabecera x-mesa')
+      // Abrir LabCel o hacer algo renueva la sesión; lo que la pantalla pregunta sola cada rato, no.
+      if (contexto.u && !r.puente && (req.method !== 'GET' || url.pathname === '/api/yo')) {
+        const token = cookie(req, 'mesa_sesion')
+        if (renovarSesion(db, token)) ponerCookie(res, token)
+      }
       contexto.cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req, r.max, r.crudo)
       contexto.u && (contexto.u.puede_navegador = !!contexto.u.puede_navegador, contexto.u.puede_pc = !!contexto.u.puede_pc)
       await r.fn(req, res, contexto)

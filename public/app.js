@@ -2722,7 +2722,9 @@ async function adminUsuarios(c) {
         .map(
           (u) => `<tr data-id="${u.id}">
           <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)} · ${esc(u.rol)}</small><br>
-            <input data-wa value="${esc(u.whatsapp || '')}" placeholder="WhatsApp con lada" inputmode="tel" title="Para sus recordatorios de pendientes (p. ej. 5218112345678)" style="width:11rem"><br><button class="enlace" data-borrar>borrar</button></td>
+            <input data-wa value="${esc(u.whatsapp || '')}" placeholder="WhatsApp con lada" inputmode="tel" title="Para sus recordatorios de pendientes (p. ej. 5218112345678)" style="width:11rem"><br>
+            ${u.rol !== 'dev' || yo.usuario.rol === 'dev' ? `<button class="enlace" data-clave>Nueva contraseña</button> · ` : ''}<button class="enlace" data-borrar>borrar</button>
+            <form data-f-clave class="fila" hidden><input name="clave" type="password" minlength="8" required placeholder="Nueva (8+)" autocomplete="new-password" style="width:11rem"><button>Guardar</button></form></td>
           <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
           <td>${u.gasto_hoy}</td>
           <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
@@ -2750,6 +2752,24 @@ async function adminUsuarios(c) {
     $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))
     $('[data-pc]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { pc: e.target.checked }))
     $('[data-autorizar]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { autorizar: e.target.checked }))
+    $('[data-clave]', tr)?.addEventListener('click', () => {
+      const f = $('[data-f-clave]', tr)
+      f.hidden = !f.hidden
+      if (!f.hidden) f.clave.focus()
+    })
+    $('[data-f-clave]', tr).addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const mia = Number(id) === yo.usuario.id
+      try {
+        await api('PATCH', `/api/admin/usuarios/${id}`, { clave: e.target.clave.value })
+        e.target.reset()
+        e.target.hidden = true
+        alert(mia ? 'Contraseña cambiada. Vuelve a entrar con la nueva.' : 'Contraseña cambiada. Esa persona tiene que volver a entrar con la nueva.')
+        if (mia) location.reload()
+      } catch (err) {
+        alert(err.message)
+      }
+    })
     $('[data-borrar]', tr).addEventListener('click', async () => {
       if (confirm('¿Borrar este usuario y sus conversaciones? No se puede deshacer.')) {
         await api('DELETE', `/api/admin/usuarios/${id}`).catch((e) => alert(e.message))

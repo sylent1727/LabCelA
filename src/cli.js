@@ -1,6 +1,8 @@
 // Comandos de administración desde la terminal del servidor.
 //   node src/cli.js admin <usuario> "<Nombre>"                 crea un administrador (contraseña generada)
 //   node src/cli.js usuario <usuario> "<Nombre>" [--pc] [--tope 2]   crea un miembro (contraseña generada)
+//   node src/cli.js usuarios                                   lista los usuarios (por si alguien olvidó el suyo)
+//   node src/cli.js clave <usuario>                            le pone una contraseña nueva (generada) y cierra sus sesiones
 //   node src/cli.js sesiones [filtro]                          lista conversaciones de Claude Code de esta máquina
 //   node src/cli.js paquete "<Nombre>" <ruta> [<ruta>…]        crea/actualiza un paquete e importa rutas
 //   node src/cli.js dar <usuario> "<Paquete>"                  le da un paquete a un usuario
@@ -25,8 +27,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { cargarConfig, RAIZ } from './config.js'
-import { abrirBase } from './db.js'
-import { crearUsuario } from './auth.js'
+import { abrirBase, registrar } from './db.js'
+import { crearUsuario, ponerClave } from './auth.js'
 import { crearPaquete, importarRuta, darPaquete, leerJsonlClaudeCode } from './conocimiento.js'
 import { crearAjustes } from './ajustes.js'
 import { crearRespaldos, restaurarRespaldo } from './respaldos.js'
@@ -55,6 +57,17 @@ try {
       const clave = claveNueva()
       crearUsuario(db, { usuario, nombre, clave, rol: cmd === 'usuario' ? 'miembro' : cmd, tope: Number(valor('--tope', cmd === 'usuario' ? 2 : 20)), pc: bandera('--pc') })
       console.log(`Creado ${usuario}. Contraseña inicial (cámbiala al entrar): ${clave}`)
+      break
+    }
+    case 'usuarios':
+      for (const u of db.prepare('SELECT usuario, nombre, rol FROM usuarios ORDER BY usuario').all()) console.log(`${u.usuario}  ·  ${u.nombre}  ·  ${u.rol}`)
+      break
+    case 'clave': {
+      const id = idUsuario(args[0])
+      const clave = claveNueva()
+      ponerClave(db, id, clave)
+      registrar(db, null, 'clave_cambiada', String(args[0]).toLowerCase())
+      console.log(`Contraseña nueva de ${args[0]} (cámbiala al entrar, en «Mi PC» → «Cambiar mi contraseña»): ${clave}`)
       break
     }
     case 'sesiones': {

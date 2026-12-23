@@ -2,7 +2,7 @@
 import crypto from 'node:crypto'
 import { registrar } from './db.js'
 
-const DIAS_SESION = 14
+export const DIAS_SESION = 14 // sin usar LabCel; con uso se renueva sola (renovarSesion)
 
 export function hashClave(clave) {
   const sal = crypto.randomBytes(16)
@@ -57,6 +57,21 @@ export function usuarioDeToken(db, token) {
     )
     .get(sha256(token))
   return u || null
+}
+
+// Los días cuentan desde el último uso (1.40.2). Se anota como mucho una vez al día. true = hay que renovar la cookie.
+// Una sesión vencida o cerrada nunca revive.
+export function renovarSesion(db, token) {
+  if (!token) return false
+  return db.prepare(`UPDATE sesiones SET expira = datetime('now', ?) WHERE token_hash = ? AND expira > datetime('now') AND expira < datetime('now', ?)`)
+    .run(`+${DIAS_SESION} days`, sha256(token), `+${DIAS_SESION - 1} days`).changes > 0
+}
+
+// Contraseña nueva: cierra todas las sesiones de esa persona (menos la de `token`, si la cambió ella misma).
+export function ponerClave(db, usuarioId, clave, token = null) {
+  if (String(clave || '').length < 8) throw Object.assign(new Error('La contraseña debe tener al menos 8 caracteres'), { codigo: 400 })
+  db.prepare('UPDATE usuarios SET clave_hash = ? WHERE id = ?').run(hashClave(String(clave)), usuarioId)
+  db.prepare('DELETE FROM sesiones WHERE usuario_id = ? AND token_hash <> ?').run(usuarioId, token ? sha256(token) : '')
 }
 
 export function cerrarSesion(db, token) {
