@@ -529,6 +529,8 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bots-cuentas { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: .7rem; margin-bottom: 1rem; }
 .bot-tarjeta { background: var(--panel); border: 1px solid var(--borde); border-left: 3px solid var(--borde); border-radius: var(--radio); padding: .7rem .9rem; display: flex; flex-direction: column; gap: .3rem; }
 .bot-tarjeta p { margin: 0; }
+.bot-tarjeta > .fila:has(button) { flex-wrap: wrap; margin-top: auto; gap: .35rem; }
+.bot-tarjeta > .fila button { padding: .35rem .55rem; font-size: .88rem; }
 .bot-tarjeta.mal { border-left-color: var(--mal); }
 .bot-tarjeta.ok { border-left-color: var(--ok); }
 .bot-tarjeta.trabajando { border-left-color: #2b6cb0; }
@@ -706,6 +708,36 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
     .bot-burbujas { max-height: none; flex: 1; min-height: 0; }
   }
 }
+
+/* Bots → Platicar (1.39): la conversación se desplaza por dentro y el cuadro queda siempre abajo. */
+.bots.en-platica { display: flex; flex-direction: column; height: 100%; min-height: 20rem; }
+.en-platica .bots-secciones { flex: none; }
+.en-platica #bots-platica { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .7rem; width: 100%; max-width: 56rem; margin-inline: auto; container-type: inline-size; }
+#bots-platica[hidden] { display: none; }
+.pl-mensajes { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1rem; padding: .2rem .3rem; }
+.pl-mensajes > * { flex: none; }
+.pl-inicio { margin: auto 0; }
+.pl-ideas { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.pl-ideas button { text-align: left; }
+.pl-ia { display: flex; flex-direction: column; gap: .7rem; }
+.pl-texto, .pl-codigo { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.pl-codigo { background: var(--fondo); border: 1px solid var(--borde); border-radius: 8px; padding: .6rem .7rem; font-size: .92rem; max-height: 16rem; overflow: auto; }
+.pl-propuesta { display: flex; flex-direction: column; gap: .5rem; background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio); padding: .8rem .9rem; overflow-wrap: anywhere; }
+.pl-propuesta p { margin: 0; }
+.pl-propuesta[data-estado="propuesta"] { border-color: var(--acento); }
+.pl-propuesta[data-estado="descartada"], .pl-propuesta[data-estado="deshecha"] { opacity: .7; }
+.pl-propuesta fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.pl-propuesta dl { margin: 0; display: grid; gap: .6rem; }
+.pl-propuesta dl > div { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .3rem .8rem; }
+.pl-propuesta dt { color: var(--tenue); }
+.pl-propuesta dd { margin: 0; min-width: 0; }
+.pl-propuesta textarea { width: 100%; padding: .45rem .55rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); }
+@container (max-width: 560px) { .pl-propuesta dl > div { grid-template-columns: minmax(0, 1fr); } }
+.grupos-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .35rem .8rem; max-height: 14rem; overflow: auto; border: 1px solid var(--borde); border-radius: 6px; padding: .5rem .6rem; }
+.bots-dialogo .grupos-lista .bot-casilla { flex-direction: row; }
+.bots-donde { border: 1px solid var(--borde); border-radius: 8px; padding: .7rem; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: .7rem; }
+.bots-donde[hidden] { display: none; }
+.bots-donde p { margin: 0; }
 
 /* Llamadas: elegir micrófono, bocina y cámara (1.34.1) */
 .ll-dispositivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .6rem; padding: .7rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); }

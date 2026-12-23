@@ -3,6 +3,7 @@
 // al día por perfil; también las que puso la persona a mano) y las personas que preguntaron por ese título.
 // Facebook no da más interacciones por publicación en esa página: «interacción» aquí es que alguien escribió.
 import { taparSecretos } from './conocimiento.js'
+import { cuentasDePc } from './bots-perfiles.js'
 
 const RX_CUENTA = /^[a-z0-9_-]{1,40}$/
 const MAX_POR_PC = 800
@@ -50,7 +51,7 @@ export function publicacionesBots(db) {
   }
   const perfiles = cerrar(porPerfil)
   const con = new Set(perfiles.map((p) => p.cuenta))
-  const todos = new Set(db.prepare('SELECT reporte FROM bots_pcs').all().flatMap((x) => (leer(x.reporte, {}).cuentas || []).map((c) => c.nombre)))
+  const todos = new Set(db.prepare('SELECT nombre, reporte FROM bots_pcs').all().flatMap((x) => cuentasDePc(db, x).map((c) => c.nombre)))
   const total = { publicaciones: unicas.length, clics: unicas.reduce((s, p) => s + p.clics, 0), personas: unicas.reduce((s, p) => s + p.personas, 0) }
   return { publicaciones: unicas, perfiles, titulos: cerrar(porTitulo), faltan: [...todos].filter((c) => !con.has(c)).sort(), total: { ...total, por_cien: porCien(total.personas, total.clics) }, actualizado }
 }

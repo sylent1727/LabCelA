@@ -419,6 +419,9 @@ CREATE TABLE IF NOT EXISTS bots_salida (id INTEGER PRIMARY KEY, cuenta TEXT NOT 
 -- 1.36: lo que se marca en un chat (vendido / ya atendido hasta ese mensaje) y lo que gasta la IA de los bots por día.
 CREATE TABLE IF NOT EXISTS bots_chats (cuenta TEXT NOT NULL, conv_id TEXT NOT NULL, autor TEXT NOT NULL DEFAULT '', vendido_en TEXT, vendido_por TEXT NOT NULL DEFAULT '', atendido TEXT, PRIMARY KEY (cuenta, conv_id));
 CREATE TABLE IF NOT EXISTS bots_consumo (pc TEXT NOT NULL, dia TEXT NOT NULL, cuenta TEXT NOT NULL DEFAULT '', para TEXT NOT NULL, modelo TEXT NOT NULL DEFAULT '', llamadas INTEGER NOT NULL DEFAULT 0, entrada INTEGER NOT NULL DEFAULT 0, salida INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, sin_precio INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (pc, dia, cuenta, para, modelo));
+CREATE TABLE IF NOT EXISTS bots_perfiles (cuenta TEXT PRIMARY KEY, pc TEXT NOT NULL, quitado INTEGER NOT NULL DEFAULT 0, motivo TEXT NOT NULL DEFAULT '', por TEXT NOT NULL DEFAULT '', actualizado TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS bots_abrir (id INTEGER PRIMARY KEY, cuenta TEXT NOT NULL, pc TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'pendiente', detalle TEXT NOT NULL DEFAULT '', por TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (datetime('now')), actualizado TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS bots_platica (id INTEGER PRIMARY KEY, rol TEXT NOT NULL, usuario_id INTEGER, nombre TEXT NOT NULL DEFAULT '', texto TEXT NOT NULL, propuestas TEXT NOT NULL DEFAULT '[]', creado TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS bots_mejora (pc TEXT PRIMARY KEY, fotos TEXT NOT NULL DEFAULT '', rendimiento TEXT NOT NULL DEFAULT '', actualizado TEXT);
 -- Bots de Facebook (1.33, src/bots.js): PCs con su llave bt_ y su último reporte, lo cambiado desde aquí
 -- (pausas y mensajes; cuenta '*' = para todas) y los cambios de estado de cada perfil.

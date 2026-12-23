@@ -8,6 +8,7 @@ import { taparSecretos } from './conocimiento.js'
 import { costoUsd } from './llm.js'
 import { fechaHora } from './orquestador.js'
 import { PC_CAIDA_MS, controlPara, problemasBots } from './bots.js'
+import { cuentasDePc } from './bots-perfiles.js'
 import { soloVistaPrevia } from './bots-mejora.js'
 import { diaDe, fechaSql, inicioDeDia, msDeSql, sumarDias } from './zona.js'
 import { USOS_BOTS } from './gastos.js'
@@ -109,12 +110,12 @@ export function resumenBots(db, ahora = Date.now()) {
   const ahorita = embudo(comparables, ahora - DIAS_RESUMEN * DIA, ahora + HORA)
   const cambio = antes.personas >= MIN_COMPARAR ? Math.round((ahorita.personas / antes.personas - 1) * 100) : null
 
-  const pcs = db.prepare('SELECT visto, reporte FROM bots_pcs').all()
+  const pcs = db.prepare('SELECT nombre, visto, reporte FROM bots_pcs').all()
   const pausadas = new Set(controlPara(db).pausadas)
   const problemas = problemasBots(db, ahora)
   const conProblema = new Set(problemas.filter((p) => p.tipo === 'cuenta').map((p) => p.cuenta))
   const perfiles = new Map()
-  for (const pc of pcs) for (const c of leer(pc.reporte, {}).cuentas || []) perfiles.set(c.nombre, { nombre: c.nombre_fb || c.nombre, bien: !!pc.visto && ahora - msDeSql(pc.visto) <= PC_CAIDA_MS && !pausadas.has(c.nombre) && !conProblema.has(c.nombre) })
+  for (const pc of pcs) for (const c of cuentasDePc(db, pc)) perfiles.set(c.nombre, { nombre: c.nombre_fb || c.nombre, bien: !!pc.visto && ahora - msDeSql(pc.visto) <= PC_CAIDA_MS && !pausadas.has(c.nombre) && !conProblema.has(c.nombre) })
 
   const esperan = new Map()
   for (const c of chats) if (c.espera) { const x = esperan.get(c.cuenta) || { cuenta: c.cuenta, n: 0, desde: Infinity, contestables: 0 }; x.n++; if (!c.lista) x.contestables++; x.desde = Math.min(x.desde, c.ultimo); esperan.set(c.cuenta, x) }

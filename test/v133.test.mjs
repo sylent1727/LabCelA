@@ -63,7 +63,7 @@ test('bots: llave por PC, reporte, alertas, pausas y mensajes de ida y vuelta', 
 
     const r1 = await sync(llave.token, reporte())
     assert.equal(r1.status, 200)
-    assert.deepEqual(r1.cuerpo.control, { pausadas: [], general: {}, cuentas: {}, fotos: { activas: [], quitadas: [] }, salida: [] })
+    assert.deepEqual(r1.cuerpo.control, { pausadas: [], general: {}, cuentas: {}, fotos: { activas: [], quitadas: [] }, salida: [], perfiles: { agregados: [], quitados: [] }, abrir: [] })
     let panel = (await pedir(brayan, 'GET', '/api/bots')).cuerpo
     assert.equal(panel.pcs.length, 1)
     assert.equal(panel.pcs[0].caida, false)
@@ -94,7 +94,7 @@ test('bots: llave por PC, reporte, alertas, pausas y mensajes de ida y vuelta', 
       general: { angulos: ['enfócate en el Buen Fin'] },
       cuentas: { maritza: { contexto: 'Contesta corto', respaldo_auto: ['Hola, ¿de qué ciudad?'], hora_fin: 20 } },
       fotos: { activas: [], quitadas: [] },
-      salida: [],
+      salida: [], perfiles: { agregados: [], quitados: [] }, abrir: [],
     })
     panel = (await pedir(brayan, 'GET', '/api/bots')).cuerpo
     assert.equal(panel.alertas, 0)

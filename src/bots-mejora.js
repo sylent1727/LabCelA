@@ -14,6 +14,7 @@ import { taparSecretos } from './conocimiento.js'
 import { costoUsd } from './llm.js'
 import { fechaHora, leerJson } from './orquestador.js'
 import { limpiarClics } from './bots-publicaciones.js'
+import { cuentasDePc } from './bots-perfiles.js'
 import { estadoChats, embudoPorCuenta, pct } from './bots-resumen.js'
 
 export const DIAS_MENSAJES = 30
@@ -224,7 +225,7 @@ function lecturaBots(db, conChats) {
   const cambios = new Map(db.prepare('SELECT cuenta, ajustes FROM bots_control').all().map((f) => [f.cuenta, leer(f.ajustes, {})]))
   const cuentas = new Map()
   for (const pc of db.prepare('SELECT nombre, visto, reporte FROM bots_pcs ORDER BY visto').all()) {
-    for (const c of leer(pc.reporte, {}).cuentas || []) {
+    for (const c of cuentasDePc(db, pc)) {
       const cambio = cambios.get(c.nombre) || {}
       const a = { ...(c.ajustes || {}), ...cambio }
       cuentas.set(c.nombre, {

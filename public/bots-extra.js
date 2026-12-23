@@ -1,6 +1,7 @@
 // Pestaña Bots, segunda parte (1.34, src/bots-mejora.js): banco de fotos, mensajes de los perfiles y mejora entre
 // cuentas. Lo de «Perfiles» sigue en app.js.
 import { iniciarPublicaciones } from './bots-publicaciones.js'
+import { iniciarPlatica } from './bots-platica.js'
 
 export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   const e = { seccion: 'resumen', chat: null, filtroFotos: 'activas', mejora: null }
@@ -10,13 +11,16 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   }
 
   const publicaciones = iniciarPublicaciones({ api, $, esc, horaLocal })
+  const platica = iniciarPlatica({ api, $, esc, horaLocal })
 
   function mostrar(seccion) {
     e.seccion = seccion
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
-    for (const s of ['resumen', 'perfiles', 'fotos', 'mensajes', 'publicaciones', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    for (const s of ['resumen', 'platica', 'perfiles', 'fotos', 'mensajes', 'publicaciones', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
     $('.bots').classList.toggle('en-mensajes', seccion === 'mensajes')
-    $('#bots-nota').hidden = ['resumen', 'mensajes', 'publicaciones'].includes(seccion)
+    $('.bots').classList.toggle('en-platica', seccion === 'platica')
+    $('#bots-nota').hidden = ['resumen', 'platica', 'mensajes', 'publicaciones'].includes(seccion)
+    if (seccion === 'platica') platica.abrir()
     if (seccion === 'resumen') pintarResumen()
     if (seccion === 'fotos') pintarFotos()
     if (seccion === 'mensajes') { pintarChats(); pintarGeneralLectura().catch(() => {}) }
@@ -39,7 +43,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     return [titulo, [total && `${bien} de ${total} ${total === 1 ? 'perfil' : 'perfiles'} trabajando`, pausados && `${pausados} en pausa`, mal ? `${mal} ${mal === 1 ? 'cosa necesita' : 'cosas necesitan'} que hagas algo` : ''].filter(Boolean).join('. ') + (total || mal ? '.' : '')]
   }
   function filasAtencion(r) {
-    const filas = r.problemas.map((p) => `<li><div><strong>${esc(p.titulo)}</strong><span class="tenue">${esc(p.detalle)}</span></div><button type="button" data-ir-bots="${p.tipo === 'lectura' ? 'lectura' : 'perfiles'}">Ver</button></li>`)
+    const filas = r.problemas.map((p) => `<li><div><strong>${esc(p.titulo)}</strong><span class="tenue">${esc(p.detalle)}</span></div>${p.platicar ? `<button type="button" data-platicar="${esc(`¿Qué hago con ${p.cuenta}? ${p.titulo.split(': ').slice(1).join(': ')}.`)}">Platicarlo</button>` : `<button type="button" data-ir-bots="${p.tipo === 'lectura' ? 'lectura' : 'perfiles'}">Ver</button>`}</li>`)
     const primeras = r.esperan.slice(0, 5)
     filas.push(...primeras.map((x) => `<li><div><strong>${esc(x.nombre)}: ${personas(x.n)} ${x.n === 1 ? 'espera' : 'esperan'} respuesta</strong><span class="tenue">${x.n === 1 ? 'Desde' : 'La primera, desde'} hace ${hace(x.desde)}.${x.contestables ? '' : ' Se contesta desde su Facebook: aquí solo se ve el último mensaje.'}</span></div><button type="button" data-ir-chats="espera" data-cuenta="${esc(x.cuenta)}">${x.contestables ? 'Contestar' : 'Ver'}</button></li>`))
     if (r.esperan.length > primeras.length) filas.push(`<li><div><strong>Y ${r.esperan.length - primeras.length} perfiles más con personas esperando</strong></div><button type="button" data-ir-chats="espera">Ver todas</button></li>`)
@@ -399,6 +403,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
         if (b.dataset.irBots === 'lectura') { $('#bots-lectura').open = true; $('#bots-lectura').scrollIntoView({ block: 'nearest' }) }
         return
       }
+      if (b.dataset.platicar) { mostrar('platica'); return platica.mandar(b.dataset.platicar) }
       if (b.dataset.irChats) return irAChats(b.dataset.irChats, b.dataset.cuenta)
       if ('irGastos' in b.dataset) return irA('gastos')
       if (b.id === 'bots-notificar') { await Notification.requestPermission(); return pintarResumen() }
@@ -515,6 +520,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   setInterval(() => {
     if ($('#p-bots').hidden) return
     if (e.seccion === 'resumen' && Date.now() - (e.resumenVisto || 0) > 55000) pintarResumen()
+    if (e.seccion === 'platica') platica.refrescar()
     if (e.seccion === 'fotos' && e.fotosFaltan) pintarFotos({ siCambio: true })
     if (e.seccion === 'mensajes') { pintarChats(); if (e.chat) abrirChat(e.chat.cuenta, e.chat.conv) }
   }, 20000)

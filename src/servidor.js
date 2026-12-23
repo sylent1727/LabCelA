@@ -24,6 +24,8 @@ import { gastos, gastoMes, avisoDelMes, guardarAvisoDelMes, AVISO_DESDE } from '
 import { diaDe, inicioHoySql, msDeSql } from './zona.js'
 import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
 import { publicacionesBots, motivosClics, resumenParaIa } from './bots-publicaciones.js'
+import { verPlatica, platicar, decidirPropuesta } from './bots-platica.js'
+import { agregarPerfil, cambiarPerfil, abrirPerfil } from './bots-perfiles.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -1417,9 +1419,26 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
     json(res, 200, await sugerirMejoraBots(db, { obrero, usuario: u, precios: config.precios || {}, datos }))
   }, { admin: true })
+  // Platicar (1.39): la IA opina y propone; cada cambio lo aplica una persona.
+  ruta('GET', '/api/bots/platica', async (req, res) => json(res, 200, verPlatica(db)), { admin: true })
+  ruta('POST', '/api/bots/platica', async (req, res, { u, cuerpo }) => {
+    if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`)
+    json(res, 200, await platicar(db, { obrero, usuario: u, texto: cuerpo.texto, precios: config.precios || {} }))
+  }, { admin: true })
+  ruta('POST', '/api/bots/platica/:id/:n', async (req, res, { u, p, cuerpo }) => json(res, 200, decidirPropuesta(db, u, p.id, p.n, cuerpo, { ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
   ruta('POST', '/api/bots/pcs', async (req, res, { u, cuerpo }) => json(res, 200, crearLlaveBots(db, { nombre: cuerpo.nombre, usuarioId: u.id })), { admin: true })
   ruta('DELETE', '/api/bots/pcs/:nombre', async (req, res, { u, p }) => json(res, 200, { ok: borrarPcBots(db, u.id, p.nombre) }), { admin: true })
+  // Perfiles (1.39): agregar, cambiar de PC, quitar, volver a poner, y abrir Facebook en su PC para iniciar sesión.
+  ruta('POST', '/api/bots/perfiles', async (req, res, { u, cuerpo }) => {
+    const r = agregarPerfil(db, u, cuerpo)
+    const { nombre_fb, ciudad_marketplace } = cuerpo.ajustes || {}
+    const corto = (t) => String(t || '').trim().slice(0, 80) || null
+    cambiarCuentaBots(db, u, r.cuenta, { ajustes: { nombre_fb: corto(nombre_fb), ciudad_marketplace: corto(ciudad_marketplace) } })
+    json(res, 200, r)
+  }, { admin: true })
+  ruta('PUT', '/api/bots/perfiles/:cuenta', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarPerfil(db, u, p.cuenta, cuerpo)), { admin: true })
+  ruta('POST', '/api/bots/perfiles/:cuenta/abrir', async (req, res, { u, p }) => json(res, 200, abrirPerfil(db, u, p.cuenta)), { admin: true })
   ruta('PUT', '/api/bots/cuentas/:cuenta', async (req, res, { u, p, cuerpo }) =>
     json(res, 200, cambiarCuentaBots(db, u, p.cuenta, { pausada: cuerpo.pausada, ajustes: cuerpo.ajustes })), { admin: true })
   ruta('PUT', '/api/bots/general', async (req, res, { u, cuerpo }) => json(res, 200, cambiarGeneralBots(db, u, cuerpo.ajustes)), { admin: true })

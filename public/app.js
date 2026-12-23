@@ -5,6 +5,8 @@ import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { iniciarLlamadas } from './llamadas.js'
 import { iniciarBotsExtra } from './bots-extra.js'
+import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupos.js'
+import { botonesPerfil, campoPc, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
 const escritorio = window.labcel || null
@@ -4020,6 +4022,7 @@ async function tarjetaApps(c) {
 const bots = { datos: null, reloj: null }
 const BOT_ESTADOS = {
   ok: ['Bien', 'ok'], trabajando: ['Trabajando', 'trabajando'], sesion: ['Sesión cerrada', 'mal'], verificacion: ['Pide verificación', 'mal'],
+  suspendida: ['Suspendida', 'mal'], inhabilitada: ['Dada de baja', 'mal'],
   error: ['Con error', 'mal'], fuera_horario: ['Fuera de horario', 'quieto'], pausada: ['Pausada', 'quieto'], sin_datos: ['Sin datos', 'quieto'],
 }
 const BOT_HOY = [['mensajes', 'mensajes'], ['compras', 'preguntaron'], ['publicaciones', 'publicaciones'], ['respuestas', 'respuestas'], ['comentarios', 'comentarios'], ['dms', 'DMs']]
@@ -4058,6 +4061,10 @@ async function abrirBots() {
 function estadoBot(c) {
   if (c.pc_caida) return ['Su PC no reporta', 'mal']
   if (c.pausada) return BOT_ESTADOS.pausada
+  if (c.problemas?.some((p) => p.tipo === 'sin_marketplace')) return ['Sin Marketplace', 'mal']
+  if (c.estado !== 'fuera_horario' && c.problemas?.some((p) => p.tipo === 'no_publica')) return ['Sin publicar', 'mal']
+  // Terminó su vuelta sin errores, pero no publicó: «Bien» engañaba.
+  if (['ok', 'trabajando'].includes(c.estado) && c.pausa_mp && Date.parse(c.pausa_mp.hasta) > Date.now() && ((c.cambiado?.publicar_en || c.ajustes?.publicar_en || 'marketplace') === 'marketplace')) return ['Sin publicar', 'mal']
   return BOT_ESTADOS[c.estado] || BOT_ESTADOS.sin_datos
 }
 
@@ -4077,32 +4084,42 @@ function pintarBots() {
     : '<div class="tarjeta"><strong>Todavía no hay ninguna PC conectada.</strong><p class="tenue">Pulsa «Conectar una PC» y pega lo que te doy en el archivo .env de la carpeta de los bots.</p></div>'
   const orden = { mal: 0, trabajando: 1, ok: 2, quieto: 3 }
   const cuentas = [...d.cuentas].sort((a, b) => orden[estadoBot(a)[1]] - orden[estadoBot(b)[1]] || a.nombre.localeCompare(b.nombre))
+  const listas = listasPerfiles(d, esc, haceSql)
+  $('#bots-agregar').hidden = !d.pcs.length
+  $('#bots-quitados').hidden = !listas.n
+  $('#bots-quitados summary').textContent = `Perfiles quitados (${listas.n})`
+  $('#bots-quitados ul').innerHTML = listas.quitados
   $('#bots-cuentas').innerHTML = cuentas.map((c) => {
     const [texto, clase] = estadoBot(c)
     const a = { ...(c.ajustes || {}), ...(c.cambiado || {}) }
     const hoy = BOT_HOY.filter(([k]) => c.hoy?.[k]).map(([k, t]) => `${c.hoy[k]} ${t}`).join(' · ') || 'nada todavía'
+    const pc = d.pcs.find((x) => x.nombre === c.pc)
+    const problema = c.pc_caida ? null : c.problemas?.find((p) => ['cuenta', 'sin_marketplace', 'no_publica', 'pausa_mp'].includes(p.tipo))
     return `<div class="bot-tarjeta ${clase}">
       <div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="bot-chip ${clase}">${esc(texto)}</span></div>
       <p class="tenue">${esc(c.nombre)}${c.ciudad ? ` · ${esc(c.ciudad)}` : ''}${d.pcs.length > 1 ? ` · ${esc(c.pc)}` : ''}</p>
-      ${clase === 'mal' && !c.pc_caida ? `<p class="bot-detalle">${esc(c.detalle)}</p>` : ''}
+      ${problema ? `<p class="bot-detalle"><strong>${esc(problema.titulo.charAt(0).toUpperCase() + problema.titulo.slice(1))}.</strong> ${esc(problema.detalle)}</p>` : clase === 'mal' && !c.pc_caida && c.estado !== 'ok' ? `<p class="bot-detalle">${esc(c.detalle)}</p>` : ''}
       ${c.error_cuenta ? `<p class="bot-detalle">${esc(c.error_cuenta)}</p>` : ''}
-      ${c.pausa_mp ? `<p class="bot-detalle">Marketplace en pausa (${esc(c.pausa_mp.motivo)}) hasta ${esc(new Date(c.pausa_mp.hasta).toLocaleString())}</p>` : ''}
-      <p class="tenue">Hoy: ${esc(hoy)}</p>
+      ${lineaAbrir(d.abrir?.[c.nombre], esc)}
+      ${c.pausa_mp && !problema ? `<p class="bot-detalle">Marketplace en pausa (${esc(c.pausa_mp.motivo)}) hasta ${esc(new Date(c.pausa_mp.hasta).toLocaleString())}</p>` : ''}
+      ${lineaDonde(c, a, esc, (t) => haceSql(new Date(t).toISOString().slice(0, 19)))}
+      <p class="tenue">Hoy: ${esc(hoy)}${c.publico?.ultima ? ` · última publicación en Marketplace ${esc(haceSql(new Date(c.publico.ultima).toISOString().slice(0, 19)))}` : ''}</p>
       <p class="tenue">${c.ultima ? `Última actividad: ${esc(c.ultima.slice(5, 16))}` : 'Sin actividad en la bitácora'} · ${({ contesta: 'la IA contesta sus mensajes', leer: 'sus mensajes se leen completos; contesta ella', lista: 'sus mensajes los contesta ella', apagado: 'sus mensajes no se leen' })[modoMensajes(c, a)]}${a.hora_inicio !== undefined ? ` · de ${a.hora_inicio} a ${a.hora_fin} h` : ''}</p>
       ${Object.keys(c.cambiado || {}).length ? '<span class="etiqueta">Con cambios desde LabCel</span>' : ''}
       <div class="fila"><button type="button" data-bot-pausa="${esc(c.nombre)}" data-pausar="${c.pausada ? '0' : '1'}">${c.pausada ? 'Reanudar' : 'Pausar'}</button>
-        <button type="button" data-bot-editar="${esc(c.nombre)}">Editar mensajes y horario</button></div>
+        <button type="button" data-bot-editar="${esc(c.nombre)}">Editar</button>
+        ${botonesPerfil(c, pc, d.abrir?.[c.nombre], esc)}</div>
       ${c.lineas?.length ? `<details><summary>Últimas líneas</summary><pre class="bots-log">${esc(c.lineas.join('\n'))}</pre></details>` : ''}
     </div>`
-  }).join('') || (d.pcs.length ? '<p class="tenue">La PC conectada todavía no manda perfiles.</p>' : '')
-  const NOMBRES = { sesion: 'cerró la sesión', verificacion: 'pide verificación', error: 'tuvo un error', ok: 'volvió a estar bien', trabajando: 'volvió a trabajar', fuera_horario: 'quedó fuera de horario', pausada: 'quedó en pausa', sin_datos: 'sin datos' }
+  }).join('') + listas.llegan || (d.pcs.length ? '<p class="tenue">La PC conectada todavía no manda perfiles.</p>' : '')
+  const NOMBRES = { suspendida: 'fue suspendida por Facebook', inhabilitada: 'fue dada de baja por Facebook', sesion: 'cerró la sesión', verificacion: 'pide verificación', error: 'tuvo un error', ok: 'volvió a estar bien', trabajando: 'volvió a trabajar', fuera_horario: 'quedó fuera de horario', pausada: 'quedó en pausa', sin_datos: 'sin datos' }
   $('#bots-eventos').innerHTML = d.eventos.length
     ? `<ul class="bots-eventos">${d.eventos.map((e) => `<li><span class="tenue">${esc(haceSql(e.creado))}</span> <strong>${esc(e.cuenta)}</strong> ${esc(NOMBRES[e.estado] || e.estado)}${MALOS_BOT.includes(e.estado) && e.detalle ? `<br><small class="tenue">${esc(e.detalle)}</small>` : ''}</li>`).join('')}</ul>`
     : '<p class="tenue">Sin avisos en los últimos 30 días.</p>'
 }
 // Igual que el bot: lo elegido en LabCel manda; si no, lo que reporta la PC; si no, la palomita de antes.
 const modoMensajes = (c, a) => c.cambiado?.modo_mensajes || (c.cambiado?.mensajes_bot === undefined ? a.modo_mensajes : '') || (a.mensajes_bot === false ? 'lista' : 'contesta')
-const MALOS_BOT = ['sesion', 'verificacion', 'error']
+const MALOS_BOT = ['sesion', 'verificacion', 'error', 'suspendida', 'inhabilitada']
 
 const lineasDe = (t) => String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)
 const igualJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -4134,6 +4151,9 @@ function editarCuentaBot(nombre) {
   const cambiado = Object.keys(c.cambiado || {}).length
   const modo = modoMensajes(c, a)
   dialogoBots(`<div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="tenue">${esc(c.nombre)}</span></div>
+    <label>Su nombre en Facebook<small class="tenue">Tal como sale en su perfil: con eso el bot reconoce sus propios mensajes.</small><input name="nombre_fb" maxlength="80" value="${esc(a.nombre_fb || c.nombre_fb || '')}"></label>
+    ${campoPc(c, bots.datos.pcs, esc)}
+    ${camposDonde(c, a, esc)}
     <label>Sus mensajes de Messenger<select name="modo_mensajes">${[['contesta', 'La IA lee y contesta (y los manda al CRM)'], ['leer', 'Leer completos sin contestar (en Facebook quedan como leídos)'], ['lista', 'Solo ver el último mensaje (en Facebook siguen sin leer)'], ['apagado', 'No leer sus mensajes']].map(([k, t]) => `<option value="${k}"${k === modo ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
     <label>Máximo de respuestas de la IA al día<input type="number" name="max_auto_resp_dia" min="0" max="100" value="${esc(a.max_auto_resp_dia ?? '')}"></label>
     <div class="fila"><label>Empieza a las <input type="number" name="hora_inicio" min="0" max="24" value="${esc(a.hora_inicio ?? '')}"></label>
@@ -4163,8 +4183,14 @@ function editarCuentaBot(nombre) {
       if (!igualJson(v, antes)) ajustes[k] = v
     }
     if (f.modo_mensajes.value !== modo) ajustes.modo_mensajes = f.modo_mensajes.value
+    Object.assign(ajustes, leerDonde(f, a))
+    if (f.nombre_fb.value.trim() !== (a.nombre_fb || c.nombre_fb || '')) ajustes.nombre_fb = f.nombre_fb.value.trim() || null
+    const pc = f.pc && !f.pc.disabled && f.pc.value !== c.pc ? f.pc.value : ''
+    if (pc && !confirm(`¿Cambiar «${nombre}» a la PC «${pc}»? Ahí hay que iniciar sesión otra vez.`)) return false
     if (Object.keys(ajustes).length) await api('PUT', `/api/bots/cuentas/${encodeURIComponent(nombre)}`, { ajustes })
+    if (pc) await api('PUT', `/api/bots/perfiles/${encodeURIComponent(nombre)}`, { accion: 'mover', pc })
   })
+  alCambiarDonde($('#bots-form'))
 }
 
 function editarGeneralBots() {
@@ -4219,6 +4245,19 @@ $('#p-bots').addEventListener('click', async (ev) => {
     if (t.id === 'bots-general') return editarGeneralBots()
     if (t.id === 'bots-cambio' && bots.datos?.ventana) return irAVentanaEnChat(bots.datos.ventana, 'En los bots de Facebook (btfb): ')
     if (t.dataset.botEditar) return editarCuentaBot(t.dataset.botEditar)
+    if (t.id === 'bots-agregar') return dialogoBots(formAgregar(bots.datos.pcs, esc), (_, f) => api('POST', '/api/bots/perfiles', leerAgregar(f)))
+    if (t.dataset.perfilQuitar) {
+      const cuenta = t.dataset.perfilQuitar
+      return dialogoBots(formQuitar(bots.datos.cuentas.find((x) => x.nombre === cuenta) || { nombre: cuenta }, esc), (_, f) => api('PUT', `/api/bots/perfiles/${encodeURIComponent(cuenta)}`, { accion: 'quitar', motivo: f.motivo.value }))
+    }
+    if (t.dataset.perfilVolver || t.dataset.perfilAbrir) {
+      t.disabled = true
+      try {
+        if (t.dataset.perfilVolver) await api('PUT', `/api/bots/perfiles/${encodeURIComponent(t.dataset.perfilVolver)}`, { accion: 'volver' })
+        else await api('POST', `/api/bots/perfiles/${encodeURIComponent(t.dataset.perfilAbrir)}/abrir`)
+      } finally { t.disabled = false }
+      return abrirBots()
+    }
     if (t.dataset.botPausa) {
       const pausar = t.dataset.pausar === '1'
       if (pausar && !confirm(`¿Pausar «${t.dataset.botPausa}»? Deja de abrir Facebook en esa cuenta (mensajes y Marketplace) hasta que la reanudes.`)) return

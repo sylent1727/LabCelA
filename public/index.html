@@ -270,15 +270,21 @@
 
       <section id="p-bots" class="panel" hidden>
         <div class="bots">
-          <div class="bots-secciones"><button type="button" data-bots-seccion="resumen" class="activa">Resumen</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="perfiles">Perfiles</button><button type="button" data-bots-seccion="fotos">Fotos</button><button type="button" data-bots-seccion="publicaciones">Publicaciones</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
+          <div class="bots-secciones"><button type="button" data-bots-seccion="resumen" class="activa">Resumen</button><button type="button" data-bots-seccion="platica">Platicar</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="perfiles">Perfiles</button><button type="button" data-bots-seccion="fotos">Fotos</button><button type="button" data-bots-seccion="publicaciones">Publicaciones</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
           <div id="bots-resumen"><p class="tenue">Cargando…</p></div>
+          <div id="bots-platica" hidden>
+            <div id="pl-mensajes" class="pl-mensajes"><p class="tenue">Cargando…</p></div>
+            <form id="pl-form" class="bot-responder"><textarea id="pl-entrada" rows="2" maxlength="3000" aria-label="Escribe sobre tus bots" placeholder="Pregunta o pide un cambio para tus bots"></textarea><button class="primario" id="pl-enviar">Enviar</button></form>
+          </div>
           <div id="bots-perfiles" hidden>
             <div class="fila bots-titulo"><span id="bots-info" class="tenue"></span>
             <span class="bots-acciones"><button type="button" id="bots-cambio" hidden title="Abre en el Chat la ventana de Claude que trabaja en el código de los bots">Pedir un cambio al código</button>
+            <button type="button" id="bots-agregar" class="primario" hidden>Agregar perfil</button>
             <button type="button" id="bots-general">Promociones y mensajes</button>
             <button type="button" id="bots-conectar">Conectar una PC</button></span></div>
             <div id="bots-pcs" class="bots-pcs"></div>
             <div id="bots-cuentas" class="bots-cuentas"><p class="tenue">Cargando…</p></div>
+            <details id="bots-quitados" class="tarjeta" hidden><summary>Perfiles quitados</summary><ul class="atencion"></ul></details>
             <details class="tarjeta bots-historial"><summary>Historial de avisos</summary><div id="bots-eventos"></div></details>
           </div>
           <div id="bots-fotos" hidden>
@@ -310,7 +316,7 @@
           </div>
           <div id="bots-publicaciones" hidden><p class="tenue">Cargando…</p></div>
           <div id="bots-mejora" hidden><div id="bots-mejora-cuerpo"><p class="tenue">Cargando…</p></div></div>
-          <p id="bots-nota" class="tenue" hidden>Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
+          <p id="bots-nota" class="tenue" hidden>Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Las contraseñas de Facebook nunca se piden ni se ven aquí.</p>
         </div>
       </section>
 
