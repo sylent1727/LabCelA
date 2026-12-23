@@ -52,10 +52,11 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .lateral { border-right: 1px solid var(--borde); background: var(--panel); display: flex; flex-direction: column; padding: .9rem; gap: .7rem; min-height: 0; }
 .marca { font-weight: 700; color: var(--acento); font-size: 1.15rem; }
 .lista-conv { list-style: none; padding: 0; margin: 0; }
-.lista-conv li { padding: .45rem .55rem; border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: space-between; gap: .4rem; }
+.lista-conv li { padding: .45rem .55rem; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: .4rem; }
+.conv-titulo { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lista-conv li:hover, .lista-conv li.activa { background: var(--acento-claro); }
-.lista-conv li .x { visibility: hidden; color: var(--tenue); }
-.lista-conv li:hover .x { visibility: visible; }
+.lista-conv li .x { flex: none; border: 0; background: none; padding: .1rem .35rem; border-radius: 6px; line-height: 1.2; color: var(--tenue); }
+.lista-conv li .x:hover, .lista-conv li .x:focus-visible { color: var(--mal); background: var(--panel); }
 .pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
 /* Aviso de versión nueva del servidor (1.32.16) */
 .aviso-version { display: flex; align-items: flex-start; gap: .8rem; padding: .55rem .9rem; border-bottom: 1px solid var(--borde); background: var(--panel); font-size: .86rem; }
@@ -553,6 +554,9 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .llamadas { padding: 1rem 1.2rem; max-width: 82rem; margin-inline: auto; }
 .ll-encabezado { margin-bottom: .8rem; }
 .ll-encabezado .primario, .ll-tarjeta .ll-unirme { margin-left: auto; }
+.ll-enlace-caja { display: flex; gap: .5rem; }
+.ll-enlace-caja input { flex: 1; min-width: 0; }
+.ll-aviso-local { margin: 0; color: var(--mal); font-size: .9rem; }
 .ll-tarjeta p { margin: .3rem 0 0; }
 .ll-anteriores { margin: .4rem 0; padding-left: 1.1rem; display: grid; gap: .35rem; }
 .ll-enlace { background: none; border: 0; padding: 0; color: var(--acento); text-decoration: underline; cursor: pointer; }
@@ -663,6 +667,20 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bot-tabla { width: 100%; border-collapse: collapse; margin-top: .5rem; font-size: .9rem; }
 .bot-tabla th, .bot-tabla td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--borde); }
 .bot-tabla th { color: var(--tenue); font-weight: 500; }
+.bot-tabla .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Publicaciones (1.37) */
+#bots-publicaciones { container-type: inline-size; }
+.pub-filtros { margin-bottom: .8rem; }
+.pub-filtros input { flex: 1; min-width: 11rem; }
+.pub-barras { list-style: none; margin: .5rem 0 0; padding: 0; }
+.pub-barras li { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr) 4.5rem; align-items: center; gap: .8rem; padding: .35rem 0; }
+.pub-barras strong { text-align: right; font-variant-numeric: tabular-nums; }
+.pub-nombre { min-width: 0; line-height: 1.3; }
+.pub-nombre span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pub-de { display: block; }
+.bot-tabla td { overflow-wrap: anywhere; }
+@container (max-width: 640px) { .pub-barras li { grid-template-columns: minmax(0, 1fr) auto; } .pub-barras .g-riel { grid-column: 1 / -1; grid-row: 2; } }
+.bots-avance { margin: 0; padding: .5rem .7rem; border-left: 3px solid var(--acento); border-radius: 6px; background: var(--panel); }
 .bot-ranking { margin: .4rem 0; padding-left: 1.3rem; display: grid; gap: .25rem; }
 #bots-mensajes { container-type: inline-size; }
 /* Mensajes usa el alto de la pantalla: la lista y la conversación se desplazan por dentro, no toda la página. */

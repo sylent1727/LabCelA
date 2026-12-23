@@ -1,5 +1,7 @@
 // Pestaña Bots, segunda parte (1.34, src/bots-mejora.js): banco de fotos, mensajes de los perfiles y mejora entre
 // cuentas. Lo de «Perfiles» sigue en app.js.
+import { iniciarPublicaciones } from './bots-publicaciones.js'
+
 export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   const e = { seccion: 'resumen', chat: null, filtroFotos: 'activas', mejora: null }
   const horaLocal = (t) => {
@@ -7,15 +9,18 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     return isNaN(d) ? String(t || '') : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   }
 
+  const publicaciones = iniciarPublicaciones({ api, $, esc, horaLocal })
+
   function mostrar(seccion) {
     e.seccion = seccion
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
-    for (const s of ['resumen', 'perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    for (const s of ['resumen', 'perfiles', 'fotos', 'mensajes', 'publicaciones', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
     $('.bots').classList.toggle('en-mensajes', seccion === 'mensajes')
-    $('#bots-nota').hidden = ['resumen', 'mensajes'].includes(seccion)
+    $('#bots-nota').hidden = ['resumen', 'mensajes', 'publicaciones'].includes(seccion)
     if (seccion === 'resumen') pintarResumen()
     if (seccion === 'fotos') pintarFotos()
     if (seccion === 'mensajes') { pintarChats(); pintarGeneralLectura().catch(() => {}) }
+    if (seccion === 'publicaciones') publicaciones.pintar()
     if (seccion === 'mejora') pintarMejora()
   }
 
@@ -87,15 +92,22 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   }
 
   // ---------- banco de fotos ----------
-  async function pintarFotos() {
+  async function pintarFotos({ siCambio = false } = {}) {
     const caja = $('#bots-fotos-lista')
     try {
       const d = await api('GET', '/api/bots/banco')
-      $('#bots-fotos-info').textContent = `${d.activas} fotos en uso (cada anuncio lleva 3, las que menos se han usado)`
+      const huella = JSON.stringify([d, e.filtroFotos])
+      if (siCambio && huella === e.fotosVistas) return // el refresco solo no vuelve a pintar lo mismo
+      e.fotosVistas = huella
+      e.fotosFaltan = d.faltan
+      $('#bots-fotos-info').textContent = d.faltan
+        ? `${d.activas - d.faltan} de ${d.activas} fotos ya se ven aquí; las demás van llegando solas. Los bots ya usan todas.`
+        : `${d.activas} fotos en uso (cada anuncio lleva 3, las que menos se han usado)`
+      if (d.errores?.length) $('#bots-fotos-aviso').textContent = `Una foto no se pudo subir desde «${d.errores[0].pc}»: ${d.errores[0].error}. Se intenta otra vez en el siguiente reporte.`
       const lista = d.fotos.filter((f) => (e.filtroFotos === 'activas' ? !f.quitada : e.filtroFotos === 'quitadas' ? f.quitada : true))
       caja.innerHTML = lista.length
         ? lista.map((f) => `<div class="bot-foto${f.quitada ? ' quitada' : ''}">
-            ${f.ver ? `<img src="/api/bots/fotos/${f.sha}" alt="" loading="lazy">` : '<div class="bot-foto-sin">La PC la está subiendo…</div>'}
+            ${f.ver ? `<img src="/api/bots/fotos/${f.sha}" alt="" loading="lazy">` : '<div class="bot-foto-sin">Falta que la PC la suba</div>'}
             <div class="bot-foto-pie"><span class="bot-foto-nombre" title="${esc(f.nombre)}">${esc(f.nombre)}</span>
               <span class="tenue">${f.usos.n ? `Usada ${f.usos.n} ${f.usos.n === 1 ? 'vez' : 'veces'} en ${f.usos.cuentas} ${f.usos.cuentas === 1 ? 'cuenta' : 'cuentas'}` : 'Sin usar todavía'}</span>
               <span class="tenue">${f.origen === 'labcel' ? `Subida aquí${f.por ? ` por ${esc(f.por)}` : ''}` : 'Del código de los bots'}</span>
@@ -132,12 +144,13 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     apagado: ['No leer', 'No entra a sus mensajes.'],
   }
   const CLASE_LECTURA = { bien: 'ok', mal: 'mal' }
-  const TEXTO_LECTURA = { bien: 'Bien', aviso: 'Revisar', mal: 'Con problema', sin_datos: 'Sin datos', apagado: 'Apagado' }
+  const TEXTO_LECTURA = { bien: 'Bien', aviso: 'Revisar', mal: 'Con problema', sin_datos: 'En espera', apagado: 'Apagado' }
 
   function pintarLectura(lista) {
     e.lectura = lista
     const n = (x) => lista.filter((c) => c.estado === x).length
-    $('#bots-lectura-resumen').textContent = lista.length ? `${n('bien')} bien${n('aviso') ? ` · ${n('aviso')} por revisar` : ''}${n('mal') ? ` · ${n('mal')} con problema` : ''}${n('sin_datos') ? ` · ${n('sin_datos')} sin datos` : ''}` : 'todavía no reporta ninguna PC'
+    $('#bots-lectura-resumen').textContent = lista.length ? `${n('bien')} bien${n('aviso') ? ` · ${n('aviso')} por revisar` : ''}${n('mal') ? ` · ${n('mal')} con problema` : ''}${n('sin_datos') ? ` · ${n('sin_datos')} en espera` : ''}` : 'todavía no reporta ninguna PC'
+    avanceLectura(lista)
     const caja = $('#bots-lectura-lista')
     if (caja.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return // no cerrar la lista mientras se elige
     const orden = { mal: 0, aviso: 1, sin_datos: 2, bien: 3, apagado: 4 }
@@ -148,6 +161,19 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
         <label><select data-lectura-modo="${esc(c.cuenta)}" title="${esc(MODOS_LECTURA[c.modo]?.[1] || '')}">${Object.entries(MODOS_LECTURA).map(([k, [t]]) => `<option value="${k}"${k === c.modo ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
           <small class="tenue">${esc(MODOS_LECTURA[c.modo]?.[1] || '')}</small></label>
         <button type="button" data-lectura-releer="${esc(c.cuenta)}" ${c.releyendo || c.modo === 'apagado' ? 'disabled' : ''} title="Vuelve a revisar sus chats y trae otra vez el último mes">${c.releyendo ? 'Pedido…' : 'Volver a leer'}</button></div>`).join('') || '<p class="tenue">Cuando una PC de los bots reporte, aquí salen sus perfiles.</p>'
+  }
+
+  // Arriba de los chats: cuántos perfiles ya se leyeron, para que «solo salen los de uno» no parezca una falla.
+  function avanceLectura(lista) {
+    const activos = lista.filter((c) => c.estado !== 'apagado')
+    const faltan = activos.filter((c) => c.estado === 'sin_datos')
+    const viejos = faltan.filter((c) => c.version_vieja)
+    const caja = $('#bots-msg-avance')
+    caja.hidden = !faltan.length
+    if (!faltan.length) return
+    caja.textContent = viejos.length
+      ? `La PC «${viejos[0].pc}» todavía no instala el último cambio de los bots: por eso faltan los chats de ${viejos.length} ${viejos.length === 1 ? 'perfil' : 'perfiles'}. Lo instala sola al terminar su vuelta; para que sea ya, cierra y vuelve a abrir el programa de los bots en esa PC.`
+      : `Ya se leyeron ${activos.length - faltan.length} de ${activos.length} perfiles. Los demás se leen por turnos y sus chats aparecen aquí solos; el motivo de cada uno está en «Cómo se leen los mensajes».`
   }
 
   async function pintarGeneralLectura() {
@@ -298,25 +324,26 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
 
       <div class="tarjeta"><strong>Rendimiento por cuenta (últimos ${rend.dias} días)</strong>
         <p class="tenue">${rend.exacto ? 'Cada persona cuenta para el anuncio por el que preguntó.' : 'Las personas que trajo cada anuncio son un cálculo aproximado: las que escribieron en las 24 horas siguientes.'}</p>
-        ${cuentas.length ? `<table class="bot-tabla"><thead><tr><th>Cuenta</th><th>Publicaciones</th><th>Personas que trajeron</th><th>Por publicación</th><th>Personas en total</th><th>Se les contestó</th><th>Compraron</th></tr></thead><tbody>
-          ${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td>${v.publicaciones}</td><td>${v.chats_de_publicaciones}</td><td><strong>${v.por_publicacion}</strong></td><td>${v.personas}</td><td>${v.contestadas_pct === null ? 'no se sabe' : `${v.contestadas_pct}%`}</td><td>${v.vendidas}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
+        ${cuentas.length ? `<div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Cuenta</th><th>Publicaciones</th><th>Personas que trajeron</th><th>Por publicación</th><th>Personas en total</th><th>Se les contestó</th><th>Compraron</th></tr></thead><tbody>
+          ${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td>${v.publicaciones}</td><td>${v.chats_de_publicaciones}</td><td><strong>${v.por_publicacion}</strong></td><td>${v.personas}</td><td>${v.contestadas_pct === null ? 'no se sabe' : `${v.contestadas_pct}%`}</td><td>${v.vendidas}</td></tr>`).join('')}</tbody></table></div>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
 
       <div class="tarjeta"><strong>Promociones</strong>
-        ${angulos.length ? `<table class="bot-tabla"><thead><tr><th>Promoción</th><th>Publicaciones</th><th>Personas</th><th>Por publicación</th></tr></thead><tbody>
-          ${angulos.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v.publicaciones}</td><td>${v.chats}</td><td><strong>${v.por_publicacion}</strong></td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
+        ${angulos.length ? `<div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Promoción</th><th>Publicaciones</th><th>Personas</th><th>Por publicación</th></tr></thead><tbody>
+          ${angulos.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v.publicaciones}</td><td>${v.chats}</td><td><strong>${v.por_publicacion}</strong></td></tr>`).join('')}</tbody></table></div>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
 
       <div class="tarjeta"><strong>Títulos que más clientes traen (todas las cuentas)</strong>
         ${rend.ranking.length ? `<ol class="bot-ranking">${rend.ranking.map(([t, n]) => `<li>${esc(t)} <span class="tenue">${n} puntos</span></li>`).join('')}</ol>` : '<p class="tenue">Todavía no hay suficientes datos (se arma con los clics y chats del historial de Marketplace).</p>'}
-        ${rend.publicaciones.length ? `<details><summary>Últimas publicaciones y a cuántas personas trajeron</summary><table class="bot-tabla"><thead><tr><th>Cuándo</th><th>Cuenta</th><th>Título</th><th>Personas</th></tr></thead><tbody>
-          ${rend.publicaciones.slice(0, 60).map((p) => `<tr><td>${esc(horaLocal(p.ts))}</td><td>${esc(p.cuenta)}</td><td title="${esc(p.angulo)}">${esc(p.titulo)}</td><td>${p.chats}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>
+        ${rend.publicaciones.length ? `<details><summary>Últimas publicaciones y a cuántas personas trajeron</summary><div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Cuándo</th><th>Cuenta</th><th>Título</th><th>Personas</th></tr></thead><tbody>
+          ${rend.publicaciones.slice(0, 60).map((p) => `<tr><td>${esc(horaLocal(p.ts))}</td><td>${esc(p.cuenta)}</td><td title="${esc(p.angulo)}">${esc(p.titulo)}</td><td>${p.chats}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</div>
 
       ${rend.manual?.resumen ? `<div class="tarjeta"><strong>Lo que aprendieron los bots</strong><p>${esc(rend.manual.resumen)}</p>
+        ${rend.manual.cuentas?.length ? `<p class="tenue">Con datos de ${rend.manual.cuentas.length} ${rend.manual.cuentas.length === 1 ? 'perfil' : 'perfiles'}: ${esc(rend.manual.cuentas.join(', '))}.</p>` : ''}
         ${rend.manual.consejos?.length ? `<strong>Consejos</strong><ul>${rend.manual.consejos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${rend.manual.evitar?.length ? `<strong>Evitar</strong><ul>${rend.manual.evitar.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>` : ''}`
   }
 
   function pintarSugerencia(s) {
-    if (!s) return '<p class="tenue">La IA revisa el rendimiento de todas las cuentas y propone ajustes que puedes aplicar con un clic.</p>'
+    if (!s) return '<p class="tenue">La IA compara todos los perfiles (clics, personas, títulos y promociones) y propone ajustes que puedes aplicar con un clic.</p>'
     const ajustes = Object.entries(s.ajustes || {})
     return `<p>${esc(s.resumen)}</p><p class="tenue">${esc(horaLocal(s.hecha))}${s.por ? ` · pedida por ${esc(s.por)}` : ''}</p>
       ${ajustes.length ? `<strong>Ajustes que propone</strong><ul>${ajustes.map(([k, v]) => `<li>${esc(AJUSTES.find((a) => a[0] === k)?.[1] || (k === 'modo_mejora' ? 'Cómo elegir la promoción' : k === 'copiar_exitosas' ? 'Copiar lo que funciona' : k))}: <strong>${esc(Array.isArray(v) ? v.join(' · ') : typeof v === 'boolean' ? (v ? 'sí' : 'no') : String(v))}</strong></li>`).join('')}</ul>
@@ -488,6 +515,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   setInterval(() => {
     if ($('#p-bots').hidden) return
     if (e.seccion === 'resumen' && Date.now() - (e.resumenVisto || 0) > 55000) pintarResumen()
+    if (e.seccion === 'fotos' && e.fotosFaltan) pintarFotos({ siCambio: true })
     if (e.seccion === 'mensajes') { pintarChats(); if (e.chat) abrirChat(e.chat.cuenta, e.chat.conv) }
   }, 20000)
 

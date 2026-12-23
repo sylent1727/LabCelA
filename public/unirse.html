@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Entrar a la llamada · LabCel</title>
+  <link rel="icon" href="/icono.png">
+  <link rel="stylesheet" href="/unirse.css">
+</head>
+<body>
+  <main id="entrada" class="entrada">
+    <form id="forma" class="tarjeta">
+      <span class="marca">LabCel</span>
+      <h1 id="titulo">Llamada</h1>
+      <p id="detalle" class="tenue">Revisando el enlace…</p>
+      <div id="datos" hidden>
+        <label>Tu nombre<input id="nombre" maxlength="40" autocomplete="name" required placeholder="Así te van a ver los demás"></label>
+        <button class="primario" value="camara">Entrar con cámara</button>
+        <button value="voz">Entrar solo con voz</button>
+        <p class="tenue">Tu teléfono o computadora te va a pedir permiso para usar el micrófono y la cámara. No necesitas instalar nada.</p>
+        <p id="transcribe" class="tenue" hidden>Esta llamada se está transcribiendo.</p>
+      </div>
+      <button type="button" id="otra-vez" hidden>Intentar otra vez</button>
+    </form>
+  </main>
+  <section id="sala" class="sala" hidden>
+    <header><strong id="sala-titulo"></strong><span id="sala-info" class="tenue"></span></header>
+    <p id="aviso" class="aviso" role="status" hidden></p>
+    <div id="videos" class="videos"></div>
+    <p id="ia" class="ia" hidden></p>
+    <footer class="controles">
+      <button type="button" id="micro"></button>
+      <button type="button" id="camara"></button>
+      <button type="button" id="voltear" title="Cambiar de cámara" aria-label="Cambiar de cámara" hidden></button>
+      <button type="button" id="pantalla" title="Compartir mi pantalla" aria-label="Compartir mi pantalla" hidden></button>
+      <button type="button" id="salir" class="colgar" title="Salir de la llamada" aria-label="Salir de la llamada"></button>
+    </footer>
+  </section>
+  <script type="module" src="/unirse.js"></script>
+</body>
+</html>

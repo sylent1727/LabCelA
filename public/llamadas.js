@@ -35,6 +35,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
           <span class="tenue">de ${esc(l.creador)}</span>
           <span class="tenue">${l.conectados.length ? `${l.conectados.length} adentro: ${esc(l.conectados.map((c) => c.nombre).join(', '))}` : 'nadie adentro todavía'}</span>
           <button class="primario ll-unirme" data-ll-entrar="${l.id}">Entrar</button>
+          <button type="button" data-ll-enlace="${l.id}" title="Para quien no tiene la app: entra desde su teléfono o PC">Enlace</button>
           ${l.creador_id === yo().usuario.id || ['admin', 'dev'].includes(yo().usuario.rol) ? `<button type="button" data-ll-terminar-lista="${l.id}" title="Termina la llamada para todos">Terminar</button>` : ''}</div>
           ${l.objetivo ? `<p class="tenue">${esc(l.objetivo)}</p>` : ''}
           <p class="tenue">Invitados: ${esc([l.creador, ...l.invitados.map((i) => i.nombre)].join(', '))}</p></div>`).join('')
@@ -65,6 +66,36 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       }
     }
     dlg.showModal()
+  }
+
+  // Enlace para quien no tiene cuenta ni app (1.37): se copia o se comparte; también se puede quitar.
+  async function abrirEnlace(id) {
+    const { enlace, vence } = await api('POST', `/api/llamadas/${id}/enlace`)
+    const direccion = `${location.origin}/unirse#${enlace}`
+    const local = /^(localhost|127\.|\[::1\])/.test(location.hostname)
+    const dlg = $('#ll-dialogo')
+    $('#ll-form').onsubmit = (ev) => ev.preventDefault()
+    $('#ll-form').innerHTML = `<strong>Invitar con un enlace</strong>
+      <p class="tenue">Quien lo abra escribe su nombre y entra con cámara o solo con voz, desde su teléfono o una PC, sin instalar nada. No ve la transcripción ni nada más de LabCel, y lo que diga no sale en la transcripción.</p>
+      <div class="ll-enlace-caja"><input readonly value="${esc(direccion)}" aria-label="Enlace de la llamada"><button type="button" class="primario" data-copiar>Copiar</button></div>
+      ${local ? '<p class="ll-aviso-local">Este LabCel solo funciona en esta computadora: el enlace no abre desde otro teléfono o PC. Haz la llamada en el servidor del equipo.</p>' : ''}
+      <p class="tenue">Cualquiera que tenga el enlace puede entrar mientras haya alguien del equipo adentro. Deja de servir al terminar la llamada o en 24 horas (${esc(fechaLocal(vence.slice(0, 19)))}).</p>
+      <div class="fila ll-botones"><button type="button" data-quitar title="El enlace deja de servir y salen quienes entraron con él">Quitar enlace</button>${navigator.share ? '<button type="button" data-compartir>Compartir…</button>' : ''}<button type="button" data-ll-cerrar>Listo</button></div>`
+    const caja = $('#ll-form')
+    caja.querySelector('input').onfocus = (ev) => ev.target.select()
+    caja.querySelector('[data-copiar]').onclick = async (ev) => {
+      try {
+        await navigator.clipboard.writeText(direccion)
+        ev.target.textContent = 'Copiado'
+        setTimeout(() => { ev.target.textContent = 'Copiar' }, 2500)
+      } catch { caja.querySelector('input').focus() }
+    }
+    if (navigator.share) caja.querySelector('[data-compartir]').onclick = () => navigator.share({ title: 'Llamada de LabCel', url: direccion }).catch(() => {})
+    caja.querySelector('[data-quitar]').onclick = async () => {
+      if (!confirm('¿Quitar el enlace? Deja de servir y salen de la llamada quienes entraron con él.')) return
+      try { await api('DELETE', `/api/llamadas/${id}/enlace`); dlg.close() } catch (e) { alert(e.message) }
+    }
+    if (!dlg.open) dlg.showModal()
   }
 
   async function verAnterior(id) {
@@ -846,6 +877,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     try {
       if (b.dataset.llEntrar) return entrar(Number(b.dataset.llEntrar))
       if (b.dataset.llDescartar) { ll.descartadas.add(Number(b.dataset.llDescartar)); return pintarEntrante(null) }
+      if (b.dataset.llEnlace) return await abrirEnlace(Number(b.dataset.llEnlace))
       if (b.dataset.llVer) return verAnterior(Number(b.dataset.llVer))
       if (b.dataset.llTerminarLista) {
         if (!confirm('¿Terminar esta llamada para todos? Quien siga adentro sale y queda en «Llamadas anteriores».')) return
@@ -864,6 +896,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         case 'll-nueva': return nueva()
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
         case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } else if (s) encenderCamara(); return
+        case 'll-enlace': if (s) await abrirEnlace(s.id); return
         case 'll-pantalla': return alternarPantalla()
         case 'll-dispositivos-boton': {
           const panel = $('#ll-dispositivos')

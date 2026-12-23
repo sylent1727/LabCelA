@@ -131,6 +131,12 @@ function limpiarLectura(l) {
   }
 }
 
+// Cómo quedó la última actualización del programa en esa PC (app/actualizar.py).
+function limpiarActualizacion(a) {
+  if (!a || !['actualizado', 'revertido', 'cambios locales'].includes(a.resultado)) return null
+  return { resultado: a.resultado, commit: corto(a.commit, 12), detalle: corto(a.detalle, 300), ts: corto(a.ts, 40) }
+}
+
 export function controlPara(db) {
   const filas = db.prepare('SELECT * FROM bots_control').all()
   const r = { pausadas: [], general: {}, cuentas: {} }
@@ -157,6 +163,7 @@ export function syncBots(db, pc, cuerpo = {}, { carpeta = null, precios = {} } =
     equipo: corto(cuerpo.pc, 80),
     version: corto(cuerpo.version, 120),
     iniciado: corto(cuerpo.iniciado, 40),
+    actualizacion: limpiarActualizacion(cuerpo.actualizacion),
     cuentas,
     general: limpiarAjustes(CAMPOS_GENERAL, cuerpo.general || {}),
     log: (Array.isArray(cuerpo.log) ? cuerpo.log : []).slice(-100).map((l) => corto(l, 400)),
@@ -202,7 +209,7 @@ export function panelBots(db, { usuario, ventanas = null, tieneAcceso = () => fa
     const r = leer(pc.reporte, {})
     const visto = msDeSql(pc.visto)
     const caida = !visto || ahora - visto > PC_CAIDA_MS
-    pcs.push({ nombre: pc.nombre, equipo: r.equipo || '', version: r.version || '', iniciado: r.iniciado || '', visto: pc.visto, caida, cuentas: (r.cuentas || []).length, log: r.log || [] })
+    pcs.push({ nombre: pc.nombre, equipo: r.equipo || '', version: r.version || '', actualizacion: r.actualizacion || null, iniciado: r.iniciado || '', visto: pc.visto, caida, cuentas: (r.cuentas || []).length, log: r.log || [] })
     if (Object.keys(r.general || {}).length) general = r.general
     for (const c of r.cuentas || []) {
       cuentas.push({
@@ -235,6 +242,11 @@ export function problemasBots(db, ahora = Date.now()) {
     if (!visto || ahora - visto > PC_CAIDA_MS) {
       r.push({ clave: `pc:${pc.nombre}`, tipo: 'pc', pc: pc.nombre, cuenta: '', titulo: `La PC «${pc.nombre}» no reporta`, detalle: visto ? 'Está apagada, sin internet o se cerró el programa de los bots.' : 'Todavía no se ha conectado: falta poner su llave.' })
       continue
+    }
+    const act = leer(pc.reporte, {}).actualizacion
+    if (act && act.resultado !== 'actualizado') {
+      r.push({ clave: `version:${pc.nombre}:${act.commit}`, tipo: 'pc', pc: pc.nombre, cuenta: '', titulo: `La PC «${pc.nombre}» no pudo instalar el último cambio de los bots`,
+        detalle: act.resultado === 'revertido' ? 'Fallaron sus pruebas y siguió con la versión anterior: los bots trabajan, pero sin lo nuevo. Pide que lo revisen en el código.' : 'En esa PC hay archivos del programa cambiados a mano y no se tocaron. Pide que lo revisen en el código.' })
     }
     for (const c of leer(pc.reporte, {}).cuentas || []) {
       if (pausadas.has(c.nombre)) continue

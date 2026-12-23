@@ -270,7 +270,7 @@
 
       <section id="p-bots" class="panel" hidden>
         <div class="bots">
-          <div class="bots-secciones"><button type="button" data-bots-seccion="resumen" class="activa">Resumen</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="perfiles">Perfiles</button><button type="button" data-bots-seccion="fotos">Fotos</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
+          <div class="bots-secciones"><button type="button" data-bots-seccion="resumen" class="activa">Resumen</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="perfiles">Perfiles</button><button type="button" data-bots-seccion="fotos">Fotos</button><button type="button" data-bots-seccion="publicaciones">Publicaciones</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
           <div id="bots-resumen"><p class="tenue">Cargando…</p></div>
           <div id="bots-perfiles" hidden>
             <div class="fila bots-titulo"><span id="bots-info" class="tenue"></span>
@@ -302,11 +302,13 @@
                 <div class="bots-msg-filtros"><select id="bots-msg-cuenta"><option value="">Todas las cuentas</option></select>
                   <input id="bots-msg-buscar" placeholder="Buscar en los mensajes" autocomplete="off">
                   <select id="bots-msg-ver" aria-label="Qué chats ver"><option value="">Todos los chats</option><option value="espera">Esperan respuesta</option><option value="seguimiento">Para dar seguimiento</option><option value="interesados">Preguntaron por un equipo</option><option value="vendidos">Vendidos</option></select></div>
+                <p id="bots-msg-avance" class="tenue bots-avance" hidden></p>
                 <div id="bots-chats" class="bot-chats"></div>
               </div>
               <div id="bots-chat" class="bots-msg-chat"><p class="tenue">Elige un chat para ver la conversación y contestar desde el perfil.</p></div>
             </div>
           </div>
+          <div id="bots-publicaciones" hidden><p class="tenue">Cargando…</p></div>
           <div id="bots-mejora" hidden><div id="bots-mejora-cuerpo"><p class="tenue">Cargando…</p></div></div>
           <p id="bots-nota" class="tenue" hidden>Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
         </div>
@@ -337,6 +339,7 @@
               <button type="button" id="ll-micro" class="ll-boton"></button>
               <button type="button" id="ll-camara" class="ll-boton"></button>
               <button type="button" id="ll-pantalla" class="ll-boton"></button>
+              <button type="button" id="ll-enlace" class="ll-boton" data-ico="enlace" title="Invitar con un enlace: entran desde su teléfono o PC, sin la app" aria-label="Invitar con un enlace"></button>
               <button type="button" id="ll-dispositivos-boton" class="ll-boton" data-ico="ajustes" title="Elegir micrófono, bocina y cámara"></button>
               <button type="button" id="ll-transcribir" class="ll-boton-texto">Transcribir</button>
               <button type="button" id="ll-ia" class="ll-boton-texto">Invitar a la IA</button>

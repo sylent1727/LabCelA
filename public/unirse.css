@@ -1,0 +1,50 @@
+/* Página para entrar a una llamada con un enlace (1.37): teléfono o PC, sin cuenta. Mismos colores que estilo.css. */
+:root {
+  --fondo: #f6f5f2; --panel: #ffffff; --borde: #e3e0d8; --texto: #1f1d1a; --tenue: #6d6a63; --acento: #b5532c; --ok: #2f7d4f; --mal: #b42318;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto); background: var(--fondo); color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) { :root { --fondo: #171614; --panel: #201f1c; --borde: #34322d; --texto: #ece9e2; --tenue: #a09c93; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: .75rem 1rem; cursor: pointer; }
+button:hover { border-color: var(--acento); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+.tenue { color: var(--tenue); font-size: .92rem; }
+.entrada { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
+.tarjeta { width: min(400px, 100%); background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 1.4rem; display: grid; gap: .7rem; }
+.tarjeta h1 { margin: 0; font-size: 1.4rem; overflow-wrap: anywhere; }
+.tarjeta p { margin: 0; line-height: 1.45; }
+.marca { color: var(--acento); font-weight: 700; }
+#datos { display: grid; gap: .7rem; }
+label { display: grid; gap: .3rem; }
+input { padding: .7rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--fondo); font-size: 16px; } /* 16px: el iPhone no acerca la página al escribir */
+
+.sala { height: 100vh; height: 100dvh; display: flex; flex-direction: column; gap: .5rem; overflow: hidden;
+  padding: max(.6rem, env(safe-area-inset-top)) max(.6rem, env(safe-area-inset-right)) max(.6rem, env(safe-area-inset-bottom)) max(.6rem, env(safe-area-inset-left)); }
+.sala header { display: flex; gap: .6rem; align-items: baseline; min-width: 0; }
+.sala header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sala header span { flex: none; }
+.aviso, .ia { margin: 0; background: var(--panel); border: 1px solid var(--borde); border-left: 3px solid var(--acento); border-radius: 8px; padding: .5rem .8rem; font-size: .92rem; }
+.ia { max-height: 25%; overflow: auto; }
+.videos { flex: 1; min-height: 0; display: grid; gap: .5rem; grid-template-columns: repeat(var(--columnas, 1), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+@media (orientation: portrait) { .videos { grid-template-columns: repeat(var(--columnas-alto, 1), minmax(0, 1fr)); } }
+.mosaico { position: relative; min-height: 0; background: #2a2825; border-radius: 12px; overflow: hidden; }
+.mosaico video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mosaico.pantalla video { object-fit: contain; background: #111; }
+.mosaico.espejo video { transform: scaleX(-1); }
+.mosaico.conectando { opacity: .6; }
+.inicial { display: none; position: absolute; inset: 0; place-items: center; color: #fff; font-size: 2.6rem; font-weight: 600; }
+.sin-video .inicial { display: grid; }
+.sin-video video { visibility: hidden; }
+.quien { position: absolute; left: .5rem; bottom: .5rem; max-width: calc(100% - 1rem); display: flex; gap: .35rem; align-items: center; background: rgb(0 0 0 / .55); color: #fff; padding: .15rem .55rem; border-radius: 999px; font-size: .85rem; }
+.quien span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quien svg { flex: none; width: 1em; height: 1em; }
+.controles { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: .7rem; }
+.controles button { width: 3.3rem; height: 3.3rem; border-radius: 50%; padding: 0; display: grid; place-items: center; }
+.controles svg { width: 1.4rem; height: 1.4rem; }
+.controles .apagado, .controles .colgar { background: var(--mal); border-color: var(--mal); color: #fff; }
+.controles .activo { background: var(--ok); border-color: var(--ok); color: #fff; }

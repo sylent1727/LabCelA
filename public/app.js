@@ -32,6 +32,7 @@ const ICONOS = {
   colgar: '<path d="M10.7 13.3a16 16 0 0 0 3.3 2.4l1.3-1.3a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6A2 2 0 0 1 22 16.5v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.5 4.2 2 2 0 0 1 4.5 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8.3 9.7"/><path d="m22 2-8 8M14 2l8 8"/>',
 }
 Object.assign(ICONOS, {
+  enlace: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5z"/>',
   bots: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2 13v3M22 13v3"/><circle cx="12" cy="3" r="1"/>',
   telefono: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
@@ -1650,9 +1651,9 @@ async function cargarConversaciones() {
   for (const c of lista) {
     const li = document.createElement('li')
     li.className = c.id === convActual ? 'activa' : ''
-    li.innerHTML = `<span>${c.asistente_id ? '<small class="etiqueta">Asistente</small> ' : ''}${esc(c.titulo)}</span><span class="x" title="Borrar">✕</span>`
+    li.innerHTML = `<span class="conv-titulo" title="${esc(c.titulo)}">${c.asistente_id ? '<small class="etiqueta">Asistente</small> ' : ''}${esc(c.titulo)}</span><button type="button" class="x" title="Borrar esta conversación" aria-label="Borrar «${esc(c.titulo)}»">✕</button>`
     li.addEventListener('click', (e) => {
-      if (e.target.classList.contains('x')) return borrarConv(c.id)
+      if (e.target.closest('.x')) return borrarConv(c.id)
       abrirConv(c.id)
     })
     ul.append(li)

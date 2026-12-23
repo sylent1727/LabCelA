@@ -102,7 +102,7 @@ export function armar(config, sobrescribir = {}) {
   const mapa = crearMapa({ db, ventanas, obrero, precios: config.precios })
   // Llamadas del equipo con cámara, transcripción (oyente de voz) y la IA (obrero).
   const vozLocal = sobrescribir.vozLocal ?? (sobrescribir.db ? null : crearVozLocal({ carpeta: config.datos }))
-  const llamadas = crearLlamadas({ db, obrero, voz, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms })
+  const llamadas = crearLlamadas({ db, obrero, voz, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms, solosMs: config.llamadas?.solos_ms })
   const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal })
   return { llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }

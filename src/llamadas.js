@@ -69,19 +69,33 @@ const leer = (t, d) => { try { return JSON.parse(t) } catch { return d } }
 // Clave temporal de TURN (la «REST API» de coturn con use-auth-secret): usuario = «vence:id», clave = HMAC-SHA1 del
 // usuario con el secreto, en base64. Vence en HORAS_TURN; el secreto nunca sale del servidor.
 export const HORAS_TURN = 12
-export function claveTurn(secreto, usuarioId, ahoraMs = Date.now()) {
-  const username = `${Math.floor(ahoraMs / 1000) + HORAS_TURN * 3600}:${usuarioId}`
+export function claveTurn(secreto, usuarioId, ahoraMs = Date.now(), horas = HORAS_TURN) {
+  const username = `${Math.floor(ahoraMs / 1000) + horas * 3600}:${usuarioId}`
   return { username, credential: crypto.createHmac('sha1', secreto).update(username).digest('base64') }
 }
 
-export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs }) {
+// Enlace para entrar sin cuenta ni app (1.37): quien lo abre escribe su nombre y entra desde el navegador del teléfono o
+// de la PC. Solo ve y oye ESA llamada: ni transcripción, ni guía, ni nada más de LabCel. Id negativo = invitado de fuera.
+export const HORAS_ENLACE = 24
+export const HORAS_TURN_INVITADO = 4
+export const MAX_INVITADOS_MEMORIA = 60
+export const SOLOS_MS = 2 * 60 * 1000 // sin nadie del equipo adentro, los de fuera salen (si no, la llamada nunca acaba)
+const RX_ENLACE = /^[A-Za-z0-9_-]{20,80}$/
+const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex')
+export function paraInvitado(ev) {
+  if (ev.tipo === 'hola') return { tipo: 'hola', yo: ev.yo, otros: ev.otros, ice: ev.ice, llamada: { titulo: ev.llamada.titulo, transcribir: ev.llamada.transcribir } }
+  if (ev.tipo === 'texto') return ev.linea.usuario_id === 0 ? { tipo: 'ia', texto: ev.linea.texto } : null // lo que contesta la IA lo oyen todos
+  return ['entro', 'salio', 'senal', 'estado', 'transcribir', 'fin', 'reemplazada', 'sin_equipo'].includes(ev.tipo) ? ev : null
+}
+
+export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs, solosMs = SOLOS_MS }) {
   // STUN (encontrarse a través del router) + el relevo TURN si está configurado (pasa el video cuando la red no deja
   // conectarse directo: oficinas, datos del celular, routers sin «hairpin»).
   const iceDe = (u) => {
     const lista = [...(ice || ICE_DE_FABRICA)]
     let t = null
     try { t = turn() } catch {}
-    if (t) lista.push({ urls: t.urls, ...claveTurn(t.secreto, u.id, ahora()) })
+    if (t) lista.push({ urls: t.urls, ...claveTurn(t.secreto, u.id, ahora(), u.invitado ? HORAS_TURN_INVITADO : HORAS_TURN) })
     return lista
   }
   silencioMs = silencioMs || SILENCIO_PREGUNTA_MS
@@ -89,6 +103,10 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   const sondeos = new Map() // clave → { llamada, usuario, con } (personas conectadas preguntando cada momento)
   const finales = new Map() // clave de un sondeo cerrado → últimos eventos (p. ej. «reemplazada»)
   const esperas = new Map() // id de llamada → temporizador de una pregunta sin contestar
+  const enlaces = new Map() // id de llamada → enlace (en claro solo en memoria, para poder copiarlo otra vez)
+  const deFuera = new Map() // id negativo → { id, nombre, invitado: id de llamada, llave }
+  const solos = new Map() // id de llamada → temporizador: quedaron solo invitados de fuera
+  let ultimoDeFuera = 0
   const pensando = new Set() // llamadas donde la IA ya está contestando (una a la vez)
 
   const fila = (id) => db.prepare('SELECT * FROM llamadas WHERE id = ?').get(Number(id))
@@ -99,6 +117,10 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   function exigir(u, id, { entrar = false } = {}) {
     const l = fila(id)
     if (!l) throw error(404, 'Esa llamada no existe')
+    if (u.invitado) { // solo llega aquí por las rutas /api/invitado, ya revisado su enlace y su llave
+      if (u.invitado === l.id && entrar) return l
+      throw error(403, 'No estás invitado a esta llamada')
+    }
     if (!(l.creador_id === u.id || esInvitado(l.id, u.id) || (!entrar && esAdmin(u)))) throw error(403, 'No estás invitado a esta llamada')
     return l
   }
@@ -126,13 +148,14 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       try { previa.cerrar({ tipo: 'reemplazada' }) } catch {}
       emitir(l.id, { tipo: 'salio', id: u.id })
     }
-    const yo = { enviar, cerrar, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false } }
+    const yo = { enviar: u.invitado ? (ev) => { const x = paraInvitado(ev); if (x) enviar(x) } : enviar, cerrar, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false } }
     const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado }))
     sala.set(u.id, yo)
     if (l.creador_id !== u.id) db.prepare("UPDATE llamada_invitados SET entro = COALESCE(entro, datetime('now')) WHERE llamada_id = ? AND usuario_id = ?").run(l.id, u.id)
-    enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: iceDe(u) })
+    yo.enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: iceDe(u) })
     emitir(l.id, { tipo: 'entro', id: u.id, nombre: u.nombre, estado: yo.estado }, { salvo: u.id })
-    registrar(db, u.id, 'llamada_entro', String(l.id))
+    registrar(db, u.invitado ? null : u.id, 'llamada_entro', u.invitado ? `${l.id}: ${u.nombre}, con el enlace` : String(l.id))
+    revisarSolos(l.id)
     return yo
   }
 
@@ -143,6 +166,52 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     try { yo.cerrar(null) } catch {}
     if (!sala.size) salas.delete(Number(llamadaId))
     emitir(llamadaId, { tipo: 'salio', id: usuarioId })
+    revisarSolos(Number(llamadaId))
+  }
+
+  const hayEquipo = (id) => [...conectados(id).keys()].some((x) => x > 0)
+  // Si solo quedaron invitados de fuera, se espera un poco (alguien del equipo pudo recargar) y se les saca.
+  function revisarSolos(id) {
+    clearTimeout(solos.get(id))
+    solos.delete(id)
+    if (!conectados(id).size || hayEquipo(id)) return
+    const t = setTimeout(() => { solos.delete(id); if (!hayEquipo(id)) sacarDeFuera(id, { tipo: 'sin_equipo' }) }, solosMs)
+    t.unref?.()
+    solos.set(id, t)
+  }
+
+  function sacarDeFuera(id, ev) {
+    for (const [uid, c] of [...conectados(id)]) {
+      if (uid > 0) continue
+      const sala = salas.get(id)
+      sala.delete(uid)
+      if (!sala.size) salas.delete(id)
+      try { c.cerrar(ev) } catch {}
+      emitir(id, { tipo: 'salio', id: uid })
+    }
+  }
+
+  function quitarEnlaceDe(id, ev) {
+    db.prepare("UPDATE llamadas SET enlace_hash = '', enlace_vence = NULL WHERE id = ?").run(id)
+    enlaces.delete(id)
+    sacarDeFuera(id, ev)
+    for (const [k, g] of deFuera) if (g.invitado === id) deFuera.delete(k)
+  }
+
+  function llamadaDeEnlace(enlace) {
+    const no = error(404, 'Este enlace ya no sirve: la llamada terminó o lo quitaron. Pide uno nuevo.')
+    if (!RX_ENLACE.test(String(enlace || ''))) throw no
+    const l = db.prepare("SELECT * FROM llamadas WHERE enlace_hash = ? AND enlace_hash <> '' AND terminada IS NULL").get(sha256(enlace))
+    if (!l || !(Date.parse(l.enlace_vence) > ahora())) throw no
+    return l
+  }
+
+  function invitadoDe(enlace, id, llave) {
+    const l = llamadaDeEnlace(enlace)
+    const g = deFuera.get(Number(id))
+    // 410 = la página vuelve a entrar sola con el mismo nombre (p. ej. si el servidor se reinició).
+    if (!g || g.invitado !== l.id || g.llave !== sha256(llave)) throw error(410, 'Tu entrada ya no está; entra de nuevo')
+    return g
   }
 
   const publica = (l) => ({
@@ -240,6 +309,59 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     // Para /api/servidor/ocupado: con gente en una llamada el servidor no se reinicia para actualizarse.
     enCurso: () => [...salas.values()].reduce((s, m) => s + (m.size > 0 ? 1 : 0), 0),
 
+    // El enlace de una llamada: el mismo para todos los de adentro mientras no lo quiten.
+    enlace(u, id) {
+      const l = exigir(u, id, { entrar: true })
+      if (l.terminada) throw error(409, 'La llamada ya terminó')
+      let enlace = enlaces.get(l.id)
+      const sirve = enlace && l.enlace_hash === sha256(enlace) && Date.parse(l.enlace_vence) > ahora()
+      if (!sirve) {
+        enlace = crypto.randomBytes(24).toString('base64url')
+        const vence = new Date(ahora() + HORAS_ENLACE * 3600e3).toISOString()
+        db.prepare('UPDATE llamadas SET enlace_hash = ?, enlace_vence = ? WHERE id = ?').run(sha256(enlace), vence, l.id)
+        enlaces.set(l.id, enlace)
+        registrar(db, u.id, 'llamada_enlace', String(l.id))
+      }
+      return { enlace, vence: fila(l.id).enlace_vence }
+    },
+
+    quitarEnlace(u, id) {
+      const l = exigir(u, id, { entrar: true })
+      quitarEnlaceDe(l.id, { tipo: 'fin', por: u.nombre })
+      registrar(db, u.id, 'llamada_enlace_quitado', String(l.id))
+      return { ok: true }
+    },
+
+    // ---------- lo único que puede hacer quien entra con el enlace ----------
+    invitado: {
+      info(enlace) {
+        const l = llamadaDeEnlace(enlace)
+        return { titulo: l.titulo, de: publica(l).creador, adentro: conectados(l.id).size, abierta: hayEquipo(l.id), transcribir: !!l.transcribir }
+      },
+      entrar(enlace, nombre) {
+        const l = llamadaDeEnlace(enlace)
+        nombre = String(nombre || '').replace(/[\p{C}<>]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40)
+        if (!nombre) throw error(400, 'Escribe tu nombre')
+        if (!hayEquipo(l.id)) throw error(425, 'Todavía no entra nadie del equipo')
+        revisarCupo(l.id, null)
+        // Entradas viejas que ya no están en la llamada: se olvidan (y nadie llena la memoria con un enlace).
+        const suyas = [...deFuera.values()].filter((g) => g.invitado === l.id)
+        for (const g of suyas) if (suyas.length >= MAX_INVITADOS_MEMORIA && !conectados(l.id).has(g.id)) deFuera.delete(g.id)
+        const llave = crypto.randomBytes(18).toString('base64url')
+        const g = { id: --ultimoDeFuera, nombre: `${nombre} (invitado)`, invitado: l.id, llave: sha256(llave) }
+        deFuera.set(g.id, g)
+        return { id: g.id, llave, nombre }
+      },
+      sondeo(enlace, id, llave, clave, res) {
+        const g = invitadoDe(enlace, id, llave)
+        if (!clave && !hayEquipo(g.invitado)) throw error(425, 'Todavía no entra nadie del equipo')
+        return api.sondeo(g, g.invitado, clave, res)
+      },
+      senal(enlace, id, llave, cuerpo) { const g = invitadoDe(enlace, id, llave); return api.senal(g, g.invitado, cuerpo) },
+      estado(enlace, id, llave, cuerpo) { const g = invitadoDe(enlace, id, llave); return api.estado(g, g.invitado, cuerpo) },
+      soltar(enlace, id, llave, clave) { const g = invitadoDe(enlace, id, llave); return api.soltar(g, clave) },
+    },
+
     personas: () => db.prepare('SELECT id, nombre FROM usuarios ORDER BY nombre').all(),
 
     crear(u, { titulo, objetivo, invitados: ids } = {}) {
@@ -310,7 +432,8 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
         const x = sondeos.get(clave)
         if (!x || x.usuario !== u.id || x.llamada !== Number(id)) {
           const ultimos = finales.get(clave)
-          if (ultimos) return { clave, eventos: ultimos }
+          finales.delete(clave) // se dan una vez; sin nada que decir (se soltó por no preguntar), hay que entrar de nuevo
+          if (ultimos?.length) return { clave, eventos: ultimos }
           throw error(410, 'Esa conexión ya no está; entra de nuevo')
         }
         clearTimeout(x.suelta)
@@ -504,6 +627,9 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       emitir(l.id, { tipo: 'fin', por: u.nombre })
       for (const c of conectados(l.id).values()) { try { c.cerrar(null) } catch {} }
       salas.delete(l.id)
+      clearTimeout(solos.get(l.id))
+      solos.delete(l.id)
+      quitarEnlaceDe(l.id, null)
       clearTimeout(esperas.get(l.id))
       esperas.delete(l.id)
       registrar(db, u.id, 'llamada_terminada', String(l.id))

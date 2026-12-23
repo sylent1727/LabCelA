@@ -469,6 +469,10 @@ export const COLUMNAS_NUEVAS = [
   ['documentos', 'texto', "TEXT NOT NULL DEFAULT ''"],
   ['conversaciones', 'asistente_id', 'INTEGER'], // conversación con un asistente (null = con LabCel IA)
   ['usuarios', 'whatsapp', "TEXT NOT NULL DEFAULT ''"], // número con lada, solo dígitos (recordatorios, 1.24)
+  ['bots_mejora', 'clics', "TEXT NOT NULL DEFAULT ''"], // 1.37: clics y personas por publicación (src/bots-publicaciones.js)
+  ['bots_mejora', 'clics_en', 'TEXT'],
+  ['llamadas', 'enlace_hash', "TEXT NOT NULL DEFAULT ''"], // 1.37: enlace para entrar sin cuenta (solo el hash)
+  ['llamadas', 'enlace_vence', 'TEXT'],
   ['usuarios', 'pc_automatico', 'INTEGER NOT NULL DEFAULT 0'], // abrir programas/páginas en su PC sin pedir el sí (1.31)
 ]
 

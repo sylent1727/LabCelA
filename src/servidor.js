@@ -23,6 +23,7 @@ import { resumenBots, marcarChat, borradorChat } from './bots-resumen.js'
 import { gastos, gastoMes, avisoDelMes, guardarAvisoDelMes, AVISO_DESDE } from './gastos.js'
 import { diaDe, inicioHoySql, msDeSql } from './zona.js'
 import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
+import { publicacionesBots, motivosClics, resumenParaIa } from './bots-publicaciones.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -1327,6 +1328,19 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/llamadas/:id/guia', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().guia(u, p.id, cuerpo)))
   ruta('POST', '/api/llamadas/:id/preguntar', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().preguntar(u, p.id, cuerpo.pregunta)))
   ruta('POST', '/api/llamadas/:id/resumen', async (req, res, { u, p }) => json(res, 200, await conLlamadas().resumen(u, p.id)))
+  // Enlace para entrar sin cuenta (1.37): copiar o quitar, solo quien está invitado a la llamada.
+  ruta('POST', '/api/llamadas/:id/enlace', async (req, res, { u, p }) => json(res, 200, conLlamadas().enlace(u, p.id)))
+  ruta('DELETE', '/api/llamadas/:id/enlace', async (req, res, { u, p }) => json(res, 200, conLlamadas().quitarEnlace(u, p.id)))
+  // Lo que usa la página /unirse. Se autoriza con el enlace (cabecera, nunca en la dirección: no queda en registros) y,
+  // ya adentro, con la llave de esa entrada. No hay sesión: nada más de LabCel responde a estas llaves.
+  const deInvitado = (req) => { const [id, llave] = String(req.headers['x-invitado'] || '').split('.'); return [String(req.headers['x-enlace'] || ''), Number(id), llave || ''] }
+  const conInvitado = () => conLlamadas().invitado
+  ruta('GET', '/api/invitado', async (req, res) => json(res, 200, conInvitado().info(deInvitado(req)[0])), { publica: true })
+  ruta('POST', '/api/invitado/entrar', async (req, res, { cuerpo }) => json(res, 200, conInvitado().entrar(deInvitado(req)[0], cuerpo.nombre)), { publica: true, max: 4096 })
+  ruta('GET', '/api/invitado/sondeo', async (req, res, { url }) => json(res, 200, await conInvitado().sondeo(...deInvitado(req), (url.searchParams.get('c') || '').slice(0, 64), res)), { publica: true })
+  ruta('POST', '/api/invitado/senal', async (req, res, { cuerpo }) => json(res, 200, conInvitado().senal(...deInvitado(req), cuerpo)), { publica: true, max: 128 * 1024 })
+  ruta('POST', '/api/invitado/estado', async (req, res, { cuerpo }) => json(res, 200, conInvitado().estado(...deInvitado(req), cuerpo)), { publica: true, max: 4096 })
+  ruta('POST', '/api/invitado/soltar', async (req, res, { cuerpo }) => json(res, 200, conInvitado().soltar(...deInvitado(req), String(cuerpo.clave || ''))), { publica: true, max: 4096 })
   ruta('POST', '/api/llamadas/:id/terminar', async (req, res, { u, p }) => json(res, 200, conLlamadas().terminar(u, p.id)))
 
   // ---------- bots de Facebook (1.33, src/bots.js; fotos, mensajes y mejora 1.34, src/bots-mejora.js) ----------
@@ -1375,13 +1389,19 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const panel = panelBots(db, {})
     const rend = rendimientoBots(db)
     const estados = Object.fromEntries(panel.cuentas.map((c) => [c.nombre, c.pc_caida ? 'error' : c.estado]))
-    return { rend, motivos: motivosBots(rend, { pausadas: controlPara(db).pausadas, estados }), general: panel.general }
+    const publicaciones = publicacionesBots(db)
+    return { rend, publicaciones, motivos: [...motivosBots(rend, { pausadas: controlPara(db).pausadas, estados }), ...motivosClics(publicaciones)], general: panel.general }
   }
-  ruta('GET', '/api/bots/mejora', async (req, res) => json(res, 200, { ...datosMejora(), sugerencia: ultimaSugerenciaBots(db) }), { admin: true })
+  ruta('GET', '/api/bots/mejora', async (req, res) => {
+    const { publicaciones, ...d } = datosMejora()
+    json(res, 200, { ...d, sugerencia: ultimaSugerenciaBots(db) })
+  }, { admin: true })
+  // Clics y personas por publicación, de todos los perfiles (1.37, src/bots-publicaciones.js).
+  ruta('GET', '/api/bots/publicaciones', async (req, res) => json(res, 200, publicacionesBots(db)), { admin: true })
   ruta('POST', '/api/bots/mejora/sugerir', async (req, res, { u }) => {
     const d = datosMejora()
     const datos = {
-      cuentas: d.rend.cuentas, promociones: d.rend.angulos, titulos_que_mas_traen: d.rend.ranking, manual: d.rend.manual,
+      cuentas: d.rend.cuentas, publicaciones: resumenParaIa(d.publicaciones), promociones: d.rend.angulos, titulos_que_mas_traen: d.rend.ranking, manual: d.rend.manual,
       motivos: d.motivos, ajustes_actuales: { ...d.general.actual, ...d.general.cambiado }, dias: d.rend.dias,
     }
     json(res, 200, await sugerirMejoraBots(db, { obrero, usuario: u, precios: config.precios || {}, datos }))
@@ -1434,7 +1454,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // ---------- despachador ----------
   async function manejar(req, res) {
     const url = new URL(req.url, 'http://x')
-    if (!url.pathname.startsWith('/api/')) return servirEstatico(url.pathname, res)
+    if (!url.pathname.startsWith('/api/')) return servirEstatico(url.pathname === '/unirse' ? '/unirse.html' : url.pathname, res)
     const r = rutas.find((x) => x.metodo === req.method && x.rx.test(url.pathname))
     if (!r) return json(res, 404, { error: 'No existe' })
     try {
@@ -1472,6 +1492,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     res.writeHead(200, {
       'content-type': TIPOS[path.extname(archivo)] || 'application/octet-stream',
       'x-content-type-options': 'nosniff',
+      ...(pathname === '/unirse.html' ? { 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' } : {}),
       // Solo el hilo que transcribe puede usar WebAssembly (1.35); la página sigue igual de cerrada.
       'content-security-policy': archivo === path.join(publicoDir, 'voz-local-obrero.js')
         ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
