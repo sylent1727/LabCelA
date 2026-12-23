@@ -361,10 +361,10 @@ test('bots: banco de fotos, mensajes de los perfiles con respuesta desde LabCel,
     assert.equal(m.rend.cuentas.karina.por_publicacion, 3)
     assert.equal(m.rend.angulos['no revisan buró'].por_publicacion, 2.4)
     const textos = m.motivos.map((x) => `${x.cuenta}: ${x.motivo}`)
-    assert.ok(textos.some((t) => t.startsWith('luis: Sus publicaciones traen menos chats')), textos.join('\n'))
+    assert.ok(textos.some((t) => t.startsWith('luis: Sus publicaciones traen menos personas')), textos.join('\n'))
     assert.ok(textos.some((t) => t.startsWith('blanca: Está detenida')))
-    assert.ok(textos.some((t) => t.includes('«no revisan buró» es la que más chats trae')))
-    assert.ok(textos.some((t) => t.includes('«seguro gratis» no ha traído chats')))
+    assert.ok(textos.some((t) => t.includes('«no revisan buró» es la que más personas trae')))
+    assert.ok(textos.some((t) => t.includes('«seguro gratis» no ha traído a nadie')))
     assert.equal(m.rend.manual.resumen, 'Los títulos cortos traen más chats')
     const sug = (await pedir('POST', '/api/bots/mejora/sugerir')).cuerpo
     assert.equal(sug.ajustes.modo_mejora, 'aprovechar')

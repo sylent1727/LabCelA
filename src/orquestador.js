@@ -15,6 +15,7 @@ import { buscar, paquetesDe } from './conocimiento.js'
 import { indiceSkills, skillsDe, textoSkill } from './skills.js'
 import { herramientasPara, recortar, GRUPOS } from './herramientas.js'
 import { costoUsd } from './llm.js'
+import { inicioHoySql } from './zona.js'
 import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 import { campoEnVivo } from './vivo.js'
 import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
@@ -148,7 +149,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const soloConsulta = () => (config.obtenerSoloConsulta ? !!config.obtenerSoloConsulta() : !!config.solo_consulta)
 
   function gastoHoy(usuarioId) {
-    return db.prepare(`SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE usuario_id = ? AND date(creado) = date('now')`).get(usuarioId).t
+    return db.prepare('SELECT COALESCE(SUM(usd),0) AS t FROM consumo WHERE usuario_id = ? AND creado >= ?').get(usuarioId, inicioHoySql()).t
   }
 
   function anotar(usuario, conversacionId, papel, r) {

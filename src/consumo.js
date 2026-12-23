@@ -14,9 +14,11 @@ const PRECIOS = [
   ['claude-mythos-5-1', P(10, 50, 0.25)],
   ['claude-fable-5', P(10, 50, 1)],
   ['claude-mythos-5', P(10, 50, 1)],
+  ['claude-opus-5-6', P(4, 20, 0.2)],
   ['claude-opus-5-5', P(4, 20, 0.2)],
   ['claude-opus-5', P(5, 25)],
   ['claude-opus-4-8', P(5, 25)],
+  ['claude-sonnet-5-6', P(2, 10, 0.1)],
   ['claude-sonnet-5-5', P(2, 10, 0.1)],
   ['claude-sonnet-5', P(2, 10)],
   ['claude-haiku-5-5 (>100K)', P(0.5, 2.5)], // la petición pasó de 100K tokens de entrada

@@ -8,6 +8,7 @@
 //      sin comandos ni cambios), le pregunta y la tira. Gasta el plan de Claude de esa cuenta: se enciende por asistente
 //      (aquí) y en el servidor (cli.js ventanas … --fondo).
 // Quién puede: admin/dev, todos; los demás, si el asistente es de «todo el equipo» o de alguno de sus puestos.
+import { inicioHoySql } from './zona.js'
 import { registrar } from './db.js'
 import { tieneAccesoVentana } from './ventanas.js'
 
@@ -151,4 +152,4 @@ export function borrarAsistente(db, usuario, id) {
 
 // ¿Cuántas preguntas «a fondo» lleva hoy esta persona?
 export const fondoHoy = (db, usuarioId) =>
-  db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'asistente_fondo' AND date(creado) = date('now')").get(usuarioId).n
+  db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'asistente_fondo' AND creado >= ?").get(usuarioId, inicioHoySql()).n

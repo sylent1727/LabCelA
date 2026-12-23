@@ -5,6 +5,8 @@ import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { iniciarLlamadas } from './llamadas.js'
 import { iniciarBotsExtra } from './bots-extra.js'
+import { iniciarGastos } from './gastos.js'
+import { iniciarAvisos } from './avisos.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 // Íconos de línea (mismo trazo que el texto). Los botones con data-ico="nombre" se llenan al cargar.
@@ -29,6 +31,15 @@ const ICONOS = {
   pantalla: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   colgar: '<path d="M10.7 13.3a16 16 0 0 0 3.3 2.4l1.3-1.3a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6A2 2 0 0 1 22 16.5v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.5 4.2 2 2 0 0 1 4.5 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8.3 9.7"/><path d="m22 2-8 8M14 2l8 8"/>',
 }
+Object.assign(ICONOS, {
+  chat: '<path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5z"/>',
+  bots: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2 13v3M22 13v3"/><circle cx="12" cy="3" r="1"/>',
+  telefono: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+  whatsapp: '<path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.6-4.3a8.5 8.5 0 1 1 15.4-4.7z"/><path d="M9 9c0 3.5 2.5 6 6 6"/>',
+  gastos: '<circle cx="12" cy="12" r="9"/><path d="M15 9.2c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2.1 0 3 6 1.4 6 4.4 0 1.3-1.3 2.1-3 2.1-1.5 0-2.6-.6-3.1-1.6M12 6v12"/>',
+  engrane: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/><circle cx="12" cy="12" r="4"/>',
+  codigo: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
+})
 const icono = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n] || ''}</svg>`
 document.querySelectorAll('[data-ico]').forEach((b) => (b.innerHTML = icono(b.dataset.ico)))
 const $ = (s, el = document) => el.querySelector(s)
@@ -108,10 +119,22 @@ $('#salir').addEventListener('click', async () => {
   mostrarLogin()
 })
 
+// Lo que lleva hoy cada quien, con aviso antes de llegar a su tope (el día empieza a medianoche de México).
+function pintarGastoHoy(usd, tope) {
+  const caja = $('#gasto')
+  const dinero = (n) => `$${Number(n).toFixed(2)}`
+  if (!(tope > 0)) { caja.textContent = `Hoy llevas ${dinero(usd)} de IA`; return }
+  const parte = usd / tope
+  caja.classList.toggle('mal', parte >= 1)
+  caja.innerHTML = `<span>${parte >= 1 ? 'Llegaste a tu tope de hoy' : parte >= 0.8 ? 'Te queda poco para tu tope de hoy' : 'Hoy llevas'} ${dinero(usd)} de ${dinero(tope)}</span>
+    <span class="medidor${parte >= 1 ? ' mal' : ''}"><span style="width:${Math.min(100, Math.round(parte * 100))}%"></span></span>${parte >= 1 ? '<span>Se reinicia a medianoche.</span>' : ''}`
+}
+
 async function refrescarYo() {
   yo = await api('GET', '/api/yo')
   $('#quien').textContent = `${yo.usuario.nombre} · ${yo.usuario.rol}`
-  $('#gasto').textContent = `Hoy: ${yo.gasto_hoy.toFixed(4)} / ${yo.usuario.tope_diario_usd} USD`
+  pintarGastoHoy(yo.gasto_hoy, yo.usuario.tope_diario_usd)
+  $('#pestana-gastos').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
   $('#pestana-ventanas').hidden = !yo.ventanas
@@ -162,6 +185,7 @@ async function arrancar() {
   clearInterval(relojAprobaciones)
   relojAprobaciones = setInterval(actualizarAprobaciones, 10000)
   mostrarResumenWa() // no bloquea: aparece cuando esté listo
+  avisos.revisar()
 }
 
 async function actualizarAprobaciones() {
@@ -184,10 +208,27 @@ async function actualizarAprobaciones() {
 }
 
 // ---------- pestañas ----------
+const irA = (pestana) => $(`.pestanas button[data-pestana="${pestana}"]`)?.click()
+// Menú de la izquierda (1.36): cada sección con su icono; lo que se usa menos va en «Más», que recuerda si quedó abierto.
+for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
+  const b = $(`.pestanas button[data-pestana="${p}"]`)
+  b.innerHTML = `${icono(i)}<span>${b.textContent}</span>`
+}
+const navMas = $('#nav-mas')
+navMas.open = localStorage.getItem('nav-mas') === '1'
+navMas.addEventListener('toggle', () => localStorage.setItem('nav-mas', navMas.open ? '1' : '0'))
+// Elegir una conversación, un asistente o una ventana desde otra sección lleva al Chat.
+$('.lateral').addEventListener('click', (ev) => {
+  if (!$('#p-chat').hidden || ev.target.classList.contains('x')) return
+  if (ev.target.closest('#lista-conv li, #nueva, #asistentes-lateral button, #ventanas-lista button')) irA('chat')
+}, true)
+
 $$('.pestanas button').forEach((b) =>
   b.addEventListener('click', () => {
+    if (b.closest('#nav-mas')) navMas.open = true
     $$('.pestanas button').forEach((x) => x.classList.toggle('activa', x === b))
     $$('.panel').forEach((p) => (p.hidden = p.id !== `p-${b.dataset.pestana}`))
+    $('.lateral').classList.toggle('fuera-del-chat', b.dataset.pestana !== 'chat')
     if (b.dataset.pestana === 'navegador') {
       $('#p-navegador').append($('.nav-marco')) // el mismo navegador, en grande
       verNavegador()
@@ -197,7 +238,9 @@ $$('.pestanas button').forEach((b) =>
     if (b.dataset.pestana === 'admin') abrirAdmin('usuarios')
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
-    if (b.dataset.pestana === 'bots') abrirBots()
+    if (b.dataset.pestana === 'bots') { abrirBots(); botsExtra.abrir() }
+    if (b.dataset.pestana === 'gastos') gastosEquipo.abrir()
+    if (['bots', 'gastos'].includes(b.dataset.pestana)) avisos.cerrar()
     if (b.dataset.pestana === 'llamadas') llamadas.abrir()
     if (b.dataset.pestana === 'ventanas') {
       if (vt.enChat) devolverVistaVentana()
@@ -2621,7 +2664,7 @@ async function abrirAdmin(sub) {
   c.innerHTML = '<p class="tenue">Cargando…</p>'
   $('#admin-contenido').replaceChildren(c)
   try {
-    await ({ asistentes: adminAsistentes, usuarios: adminUsuarios, autorizaciones: adminAutorizaciones, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, consumo: adminConsumo, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
+    await ({ asistentes: adminAsistentes, usuarios: adminUsuarios, autorizaciones: adminAutorizaciones, puestos: adminPuestos, conocimiento: adminConocimiento, skills: adminSkills, respuestas: adminRespuestas, reglas: adminReglas, conversaciones: adminConversaciones })[sub](c)
   } catch (e) {
     c.innerHTML = `<p class="error">${esc(e.message)}</p>`
   }
@@ -3329,15 +3372,6 @@ async function adminRespuestas(c) {
   $('#r-probar', c).addEventListener('keydown', (e) => e.key === 'Enter' && probar())
 }
 
-async function adminConsumo(c) {
-  const d = await api('GET', '/api/admin/consumo')
-  c.innerHTML = `<div class="tarjeta"><h3>Consumo (30 días)</h3>
-    <p>Promedio por pregunta: <strong>${d.por_pregunta?.usd_promedio ?? 0} USD</strong> (${d.por_pregunta?.preguntas ?? 0} preguntas)</p>
-    <table><thead><tr><th>Día</th><th>Usuario</th><th>Papel</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>USD</th></tr></thead><tbody>
-    ${d.por_usuario.map((r) => `<tr><td>${esc(r.dia)}</td><td>${esc(r.usuario)}</td><td>${esc(r.papel)}</td><td>${r.llamadas}</td><td>${r.entrada}</td><td>${r.cache_lectura}</td><td>${r.salida}</td><td>${r.usd}</td></tr>`).join('')}
-    </tbody></table></div>`
-}
-
 // ---------- asistentes (administración) ----------
 async function adminAsistentes(c, editar = null) {
   const d = await api('GET', '/api/admin/asistentes')
@@ -3966,7 +4000,7 @@ const BOT_ESTADOS = {
   ok: ['Bien', 'ok'], trabajando: ['Trabajando', 'trabajando'], sesion: ['Sesión cerrada', 'mal'], verificacion: ['Pide verificación', 'mal'],
   error: ['Con error', 'mal'], fuera_horario: ['Fuera de horario', 'quieto'], pausada: ['Pausada', 'quieto'], sin_datos: ['Sin datos', 'quieto'],
 }
-const BOT_HOY = [['mensajes', 'mensajes'], ['compras', 'de compra'], ['publicaciones', 'publicaciones'], ['respuestas', 'respuestas'], ['comentarios', 'comentarios'], ['dms', 'DMs']]
+const BOT_HOY = [['mensajes', 'mensajes'], ['compras', 'preguntaron'], ['publicaciones', 'publicaciones'], ['respuestas', 'respuestas'], ['comentarios', 'comentarios'], ['dms', 'DMs']]
 const BOT_CAMPOS_GENERAL = [
   ['angulos', 'Promociones de Marketplace', 'De qué habla cada publicación (una por renglón). La IA elige una y escribe el anuncio con ella.'],
   ['bienvenida', 'Primer mensaje en Messenger', 'Si la IA no contesta, se manda uno de estos (uno por renglón).'],
@@ -3976,8 +4010,9 @@ const BOT_CAMPOS_GENERAL = [
 function pintarPestanaBots(n) {
   const b = $('#pestana-bots')
   b.hidden = n === null || n === undefined
-  b.textContent = n ? `Bots (${n})` : 'Bots'
-  b.classList.toggle('con-aviso', !!n)
+  $('span', b).textContent = 'Bots'
+  $('.contador', b)?.remove()
+  if (n) b.insertAdjacentHTML('beforeend', `<b class="contador" title="Cosas que necesitan atención">${n}</b>`)
 }
 
 const botsVisible = () => !$('#p-bots').hidden
@@ -4184,4 +4219,8 @@ const llamadas = iniciarLlamadas({ api, $, esc, icono, yo: () => yo, aBase64, al
 llamadas.revisarEntrantes()
 
 // ---------- bots: banco de fotos, mensajes y mejora (1.34, public/bots-extra.js) ----------
-iniciarBotsExtra({ api, $, esc, aBase64 })
+const botsExtra = iniciarBotsExtra({ api, $, esc, aBase64, irA })
+
+// ---------- gastos y avisos (1.36, public/gastos.js y public/avisos.js) ----------
+const gastosEquipo = iniciarGastos({ api, $, esc })
+const avisos = iniciarAvisos({ api, $, esc, esAdmin: () => !!yo && esAdminRol(yo.usuario.rol), ir: (p) => { irA(p); if (p === 'bots') botsExtra.mostrar('resumen') } })

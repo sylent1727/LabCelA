@@ -7,6 +7,7 @@ import { tokenNuevo } from './auth.js'
 import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
 import { syncExtra, controlExtra } from './bots-mejora.js'
+import { guardarConsumoBots } from './gastos.js'
 
 export const PREFIJO_BOTS = 'bt_'
 export const PC_CAIDA_MS = 5 * 60 * 1000 // sin reporte en 5 min = la PC o el programa de los bots se cayó
@@ -145,7 +146,7 @@ export function controlPara(db) {
 }
 
 // Reporte de una PC → se guarda tal cual (limpio) y se anotan los cambios de estado de cada cuenta.
-export function syncBots(db, pc, cuerpo = {}, { carpeta = null } = {}) {
+export function syncBots(db, pc, cuerpo = {}, { carpeta = null, precios = {} } = {}) {
   const antes = leer(pc.reporte, {})
   const estadoAntes = new Map((antes.cuentas || []).map((c) => [c.nombre, c.estado]))
   const cuentas = []
@@ -165,6 +166,7 @@ export function syncBots(db, pc, cuerpo = {}, { carpeta = null } = {}) {
   db.exec('BEGIN')
   try {
     extra = syncExtra(db, pc, cuerpo, { carpeta })
+    guardarConsumoBots(db, pc.nombre, cuerpo.consumo_ia, { precios })
     for (const c of cuentas) {
       const previo = estadoAntes.get(c.nombre)
       const cambio = previo !== c.estado && (MALOS.includes(c.estado) || (previo && MALOS.includes(previo)))
@@ -224,17 +226,35 @@ export function panelBots(db, { usuario, ventanas = null, tieneAcceso = () => fa
   }
 }
 
-// Cuántas cosas necesitan a alguien: PCs caídas y cuentas con la sesión cerrada, verificación o error.
-export function alertasBots(db, ahora = Date.now()) {
-  let n = 0
-  for (const pc of db.prepare('SELECT visto, reporte FROM bots_pcs').all()) {
-    const visto = msDeSql(pc.visto)
-    if (!visto || ahora - visto > PC_CAIDA_MS) { n++; continue }
-    const pausadas = new Set(controlPara(db).pausadas)
-    for (const c of leer(pc.reporte, {}).cuentas || []) if (MALOS.includes(c.estado) && !pausadas.has(c.nombre)) n++
+// Qué necesita que alguien haga algo. `clave` identifica el problema para no avisar dos veces de lo mismo.
+export function problemasBots(db, ahora = Date.now()) {
+  const pausadas = new Set(controlPara(db).pausadas)
+  const r = []
+  for (const pc of db.prepare('SELECT nombre, visto, reporte FROM bots_pcs ORDER BY nombre').all()) {
+    const visto = pc.visto ? msDeSql(pc.visto) : 0
+    if (!visto || ahora - visto > PC_CAIDA_MS) {
+      r.push({ clave: `pc:${pc.nombre}`, tipo: 'pc', pc: pc.nombre, cuenta: '', titulo: `La PC «${pc.nombre}» no reporta`, detalle: visto ? 'Está apagada, sin internet o se cerró el programa de los bots.' : 'Todavía no se ha conectado: falta poner su llave.' })
+      continue
+    }
+    for (const c of leer(pc.reporte, {}).cuentas || []) {
+      if (pausadas.has(c.nombre)) continue
+      const nombre = c.nombre_fb || c.nombre
+      if (MALOS.includes(c.estado)) {
+        const [titulo, detalle] = {
+          sesion: ['Facebook cerró la sesión', 'Hay que volver a entrar en ese perfil, en su PC. Mientras, no publica ni contesta.'],
+          verificacion: ['Facebook pide confirmar la identidad', 'Hay que hacer la verificación en ese perfil, en su PC.'],
+          error: ['Falló su última vuelta', 'Suele arreglarse solo en la siguiente; si sigue así, revisa su PC.'],
+        }[c.estado]
+        r.push({ clave: `cuenta:${c.nombre}:${c.estado}`, tipo: 'cuenta', pc: pc.nombre, cuenta: c.nombre, titulo: `${nombre}: ${titulo}`, detalle, ...(c.estado === 'error' ? { avisar: false } : {}) })
+      } else if (c.lectura?.estado === 'mal') {
+        r.push({ clave: `lectura:${c.nombre}`, tipo: 'lectura', pc: pc.nombre, cuenta: c.nombre, titulo: `${nombre}: no se leen sus mensajes`, detalle: c.lectura.motivo || '' })
+      }
+    }
   }
-  return n
+  return r
 }
+
+export const alertasBots = (db, ahora = Date.now()) => problemasBots(db, ahora).length
 
 function guardarControl(db, cuenta, cambios) {
   const fila = db.prepare('SELECT * FROM bots_control WHERE cuenta = ?').get(cuenta)

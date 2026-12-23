@@ -18,7 +18,10 @@ import { limpiarNumero } from './recordatorios.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 import { crearDiagnostico } from './diagnostico-navegador.js'
-import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots, controlPara } from './bots.js'
+import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots, controlPara, problemasBots } from './bots.js'
+import { resumenBots, marcarChat, borradorChat } from './bots-resumen.js'
+import { gastos, gastoMes, avisoDelMes, guardarAvisoDelMes, AVISO_DESDE } from './gastos.js'
+import { diaDe, inicioHoySql, msDeSql } from './zona.js'
 import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
@@ -255,7 +258,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (g.modo_prueba || proveedores.obrero.modelo !== 'codex-plan') return
     const tope = Number(g.codex.tope_dia) || 0
     if (tope > 0 && u.rol !== 'dev') {
-      const n = db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'pregunta_codex' AND creado >= datetime('now', 'localtime', 'start of day', 'utc')").get(u.id).n
+      const n = db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE usuario_id = ? AND accion = 'pregunta_codex' AND creado >= ?").get(u.id, inicioHoySql()).n
       if (n >= tope) throw error(429, `Llegaste a tus ${tope} preguntas de hoy (Codex usa el plan del jefe). Pídele a un administrador que suba el tope o espera a mañana.`)
     }
     registrar(db, u.id, 'pregunta_codex', '')
@@ -880,19 +883,18 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { total: estado.skills.size })
   }, { admin: true })
 
-  ruta('GET', '/api/admin/consumo', async (req, res) => {
-    json(res, 200, {
-      por_usuario: db.prepare(
-        `SELECT u.usuario, date(c.creado) AS dia, c.papel, COUNT(*) AS llamadas, SUM(c.entrada) AS entrada, SUM(c.salida) AS salida,
-          SUM(c.cache_lectura) AS cache_lectura, ROUND(SUM(c.usd), 5) AS usd
-         FROM consumo c JOIN usuarios u ON u.id = c.usuario_id
-         WHERE c.creado >= datetime('now', '-30 days')
-         GROUP BY u.usuario, dia, c.papel ORDER BY dia DESC, u.usuario`).all(),
-      por_pregunta: db.prepare(
-        `SELECT ROUND(AVG(t), 5) AS usd_promedio, COUNT(*) AS preguntas FROM (
-           SELECT SUM(usd) AS t FROM consumo WHERE creado >= datetime('now', '-30 days') AND conversacion_id IS NOT NULL
-           GROUP BY conversacion_id, strftime('%Y-%m-%d %H:%M', creado))`).get(),
-    })
+  // Gastos (1.36, src/gastos.js) y lo que hay que avisarle a un admin aunque esté en otra pestaña.
+  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, gastos(db, { ajustes, precios: config.precios || {} })), { admin: true })
+  ruta('PUT', '/api/admin/gastos/aviso', async (req, res, { u, cuerpo }) => json(res, 200, guardarAvisoDelMes(db, ajustes, u, cuerpo.usd)), { admin: true })
+  ruta('GET', '/api/admin/avisos', async (req, res) => {
+    const avisos = problemasBots(db).map((p) => ({ ...p, ir: 'bots' }))
+    const limite = avisoDelMes(db, ajustes)
+    const mes = limite ? gastoMes(db) : 0
+    if (limite && mes >= limite * AVISO_DESDE) {
+      const paso = mes >= limite
+      avisos.push({ clave: `gasto:${diaDe(Date.now()).slice(0, 7)}:${paso ? 'paso' : 'cerca'}`, tipo: 'gasto', ir: 'gastos', titulo: paso ? 'El gasto del mes ya pasó tu aviso' : 'El gasto del mes se acerca a tu aviso', detalle: `Van $${mes.toFixed(2)} de $${limite} USD.` })
+    }
+    json(res, 200, { avisos })
   }, { admin: true })
   ruta('GET', '/api/admin/instrucciones', async (req, res) => json(res, 200, { texto: config.instrucciones || '' }), { admin: true })
   ruta('PUT', '/api/admin/instrucciones', async (req, res, { cuerpo }) => {
@@ -1332,7 +1334,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/bots/sync', async (req, res, { cuerpo }) => {
     const pc = pcDeToken(db, llaveDe(req))
     if (!pc) throw error(401, 'Llave de bots inválida o quitada')
-    json(res, 200, syncBots(db, pc, cuerpo, { carpeta: carpetaFotosBots }))
+    json(res, 200, syncBots(db, pc, cuerpo, { carpeta: carpetaFotosBots, precios: config.precios || {} }))
   }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
   ruta('GET', '/api/bots', async (req, res, { u }) => json(res, 200, panelBots(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
   // Banco de fotos (1.34): la PC sube las suyas (para verlas aquí) y baja las subidas aquí, con su llave.
@@ -1357,9 +1359,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('PUT', '/api/bots/banco/:sha', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarFotoBanco(db, u, p.sha, cuerpo.quitada === true)), { admin: true })
   // Mensajes de los perfiles y respuestas escritas aquí.
   ruta('GET', '/api/bots/mensajes', async (req, res, { url }) =>
-    json(res, 200, chatsBots(db, { cuenta: url.searchParams.get('cuenta') || '', buscar: (url.searchParams.get('q') || '').slice(0, 100), soloCompras: url.searchParams.get('compras') === '1' })), { admin: true })
+    json(res, 200, chatsBots(db, { cuenta: url.searchParams.get('cuenta') || '', buscar: (url.searchParams.get('q') || '').slice(0, 100), soloCompras: url.searchParams.get('compras') === '1', ver: url.searchParams.get('ver') || '' })), { admin: true })
   ruta('GET', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { p }) => json(res, 200, chatBots(db, p.cuenta, p.conv)), { admin: true })
   ruta('POST', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, responderChatBots(db, u, p.cuenta, p.conv, cuerpo.texto)), { admin: true })
+  // 1.36: resumen con personas reales, «Vendido» / «Ya está atendido» y borrador de la IA (lo manda una persona).
+  ruta('GET', '/api/bots/resumen', async (req, res) => json(res, 200, resumenBots(db)), { admin: true })
+  ruta('PUT', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, marcarChat(db, u, p.cuenta, p.conv, cuerpo)), { admin: true })
+  ruta('POST', '/api/bots/mensajes/:cuenta/:conv/borrador', async (req, res, { u, p }) => {
+    if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`)
+    json(res, 200, await borradorChat(db, { obrero, usuario: u, precios: config.precios || {}, cuenta: p.cuenta, conv: p.conv }))
+  }, { admin: true })
   ruta('DELETE', '/api/bots/salida/:id', async (req, res, { u, p }) => json(res, 200, cancelarSalidaBots(db, u, p.id)), { admin: true })
   // Mejora: rendimiento de todas las PCs, motivos y sugerencias de la IA.
   const datosMejora = () => {

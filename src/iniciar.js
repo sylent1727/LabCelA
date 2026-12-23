@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { cargarConfig } from './config.js'
 import { abrirBase } from './db.js'
 import { cargarSkills } from './skills.js'
+import { ponerZona } from './zona.js'
 import { crearGestorNavegador } from './navegador.js'
 import { crearPuente } from './puente.js'
 import { crearOrquestador } from './orquestador.js'
@@ -47,6 +48,7 @@ export function armar(config, sobrescribir = {}) {
       sinVentana: config.navegador?.sinVentana !== false,
     })
   const puente = sobrescribir.puente || crearPuente()
+  ponerZona(config.zona) // el día del negocio empieza a medianoche de aquí (topes y gastos)
   const espacioDe = (u) => {
     const d = path.join(config.datos, 'espacios', u.usuario)
     fs.mkdirSync(d, { recursive: true })

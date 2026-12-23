@@ -13,6 +13,7 @@ import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
 import { costoUsd } from './llm.js'
 import { fechaHora, leerJson } from './orquestador.js'
+import { estadoChats, embudoPorCuenta, pct } from './bots-resumen.js'
 
 export const DIAS_MENSAJES = 30
 export const DIAS_SALIDA = 2 // lo que no salió en 2 días se da por vencido
@@ -122,6 +123,7 @@ function limpiarRendimiento(r) {
   const m = r.manual || {}
   return {
     dias: num(r.dias) || 14,
+    exacto: r.exacto === true, // cada persona contada en el anuncio por el que preguntó (1.36)
     cuentas,
     angulos,
     publicaciones: (Array.isArray(r.publicaciones) ? r.publicaciones : []).slice(0, 200).map((p) => ({
@@ -233,7 +235,9 @@ function lecturaBots(db, conChats) {
 }
 const valorModo = (c) => c?.modo_mensajes || (c?.mensajes_bot === false ? 'lista' : c?.mensajes_bot === true ? 'contesta' : '')
 
-export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false } = {}) {
+// ver: '' | espera | seguimiento | interesados | vendidos (1.36, src/bots-resumen.js)
+export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false, ver = '' } = {}, ahora = Date.now()) {
+  const estado = estadoChats(db, ahora)
   const filtros = []
   const args = []
   if (cuenta) { filtros.push('cuenta = ?'); args.push(String(cuenta).toLowerCase()) }
@@ -241,7 +245,11 @@ export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false } 
   const donde = filtros.length ? `WHERE ${filtros.join(' AND ')}` : ''
   let chats = db.prepare(`SELECT cuenta, conv_id, MAX(ts) AS ultimo, COUNT(*) AS n, MAX(compra) AS compra,
       SUM(CASE WHEN direccion = 'in' THEN 1 ELSE 0 END) AS entrantes FROM bots_mensajes ${donde}
-      GROUP BY cuenta, conv_id ORDER BY ultimo DESC LIMIT 300`).all(...args)
+      GROUP BY cuenta, conv_id ORDER BY ultimo DESC`).all(...args)
+  const de = (c) => estado.get(`${c.cuenta}\0${c.conv_id}`)
+  const FILTRO = { espera: (x) => x?.espera, seguimiento: (x) => x?.seguimiento, interesados: (x) => x?.interesado, vendidos: (x) => x?.vendido }[ver]
+  if (FILTRO) chats = chats.filter((c) => FILTRO(de(c)))
+  if (ver === 'espera') chats.reverse() // primero quien lleva más tiempo esperando
   if (soloCompras) chats = chats.filter((c) => c.compra)
   const ultimo = db.prepare('SELECT texto, autor, direccion FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? ORDER BY ts DESC, id DESC LIMIT 1')
   const autor = db.prepare("SELECT autor FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? AND direccion = 'in' AND autor <> '' ORDER BY ts DESC LIMIT 1")
@@ -251,7 +259,8 @@ export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false } 
     lectura: lecturaBots(db, conChats),
     chats: chats.slice(0, 200).map((c) => {
       const u = ultimo.get(c.cuenta, c.conv_id)
-      return { ...c, compra: !!c.compra, autor: autor.get(c.cuenta, c.conv_id)?.autor || u?.autor || '', ultimo_texto: u?.texto || '', ultimo_es_nuestro: u?.direccion === 'out' }
+      const x = de(c)
+      return { ...c, compra: !!c.compra, espera: !!x?.espera, seguimiento: !!x?.seguimiento, interesado: !!x?.interesado, vendido: !!x?.vendido, autor: autor.get(c.cuenta, c.conv_id)?.autor || u?.autor || '', ultimo_texto: u?.texto || '', ultimo_es_nuestro: u?.direccion === 'out' }
     }),
   }
 }
@@ -261,7 +270,8 @@ export function chatBots(db, cuenta, conv) {
   const mensajes = db.prepare('SELECT id, autor, texto, direccion, compra, categoria, ts FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? ORDER BY ts, id LIMIT 500').all(cuenta, conv)
   const salida = db.prepare(`SELECT s.id, s.texto, s.estado, s.error, s.creado, u.nombre AS quien FROM bots_salida s LEFT JOIN usuarios u ON u.id = s.usuario_id
     WHERE s.cuenta = ? AND s.conv_id = ? AND s.estado <> 'enviado' ORDER BY s.id DESC LIMIT 20`).all(cuenta, conv)
-  return { cuenta, conv_id: conv, mensajes, salida, solo_lista: soloVistaPrevia(conv) }
+  const x = estadoChats(db, Date.now(), [cuenta, conv]).get(`${cuenta}\0${conv}`)
+  return { cuenta, conv_id: conv, mensajes, salida, solo_lista: soloVistaPrevia(conv), espera: !!x?.espera, seguimiento: !!x?.seguimiento, vendido: x?.vendido || null, vendido_por: x?.vendido_por || '' }
 }
 
 // Chats de la lista de Marketplace (modo «lista»): el bot no los abrió, así que no hay número de chat a donde escribir.
@@ -291,12 +301,13 @@ export function cancelarSalidaBots(db, usuario, id) {
 // ---------- mejora ----------
 // Junta el rendimiento de todas las PCs (cada una tiene su base).
 export function rendimientoBots(db) {
-  const r = { cuentas: {}, angulos: {}, publicaciones: [], ranking: [], pesos: {}, manual: null, actualizado: null, dias: 14 }
+  const r = { cuentas: {}, angulos: {}, publicaciones: [], ranking: [], pesos: {}, manual: null, actualizado: null, dias: 14, exacto: false }
   const puntos = new Map()
   for (const m of db.prepare("SELECT pc, rendimiento, actualizado FROM bots_mejora WHERE rendimiento <> '' AND pc <> '*'").all()) {
     const x = leer(m.rendimiento, null)
     if (!x) continue
     r.dias = x.dias || r.dias
+    r.exacto ||= !!x.exacto
     if (!r.actualizado || m.actualizado > r.actualizado) r.actualizado = m.actualizado
     for (const [c, v] of Object.entries(x.cuentas || {})) r.cuentas[c] = { ...v, pc: m.pc }
     for (const [a, v] of Object.entries(x.angulos || {})) {
@@ -312,6 +323,13 @@ export function rendimientoBots(db) {
   r.publicaciones = r.publicaciones.slice(0, 200)
   r.ranking = [...puntos].sort((a, b) => b[1] - a[1]).slice(0, 15)
   for (const v of Object.values(r.cuentas)) v.por_publicacion = v.publicaciones ? Math.round((v.chats_de_publicaciones / v.publicaciones) * 10) / 10 : 0
+  // De los mensajes que ya están aquí: personas (no mensajes), a cuántas se contestó y ventas marcadas.
+  const embudos = embudoPorCuenta(db, r.dias)
+  for (const [c, v] of Object.entries(r.cuentas)) {
+    const x = embudos[c] || { personas: 0, legibles: 0, contestadas: 0, interesadas: 0, vendidas: 0 }
+    delete v.compras
+    Object.assign(v, x, { contestadas_pct: pct(x.contestadas, x.legibles) })
+  }
   for (const v of Object.values(r.angulos)) v.por_publicacion = v.publicaciones ? Math.round((v.chats / v.publicaciones) * 10) / 10 : 0
   return r
 }
@@ -321,6 +339,7 @@ export function motivosBots(rend, { pausadas = [], estados = {} } = {}) {
   const motivos = []
   const cuentas = Object.entries(rend.cuentas || {}).filter(([c]) => !pausadas.includes(c))
   const conPubs = cuentas.filter(([, v]) => v.publicaciones >= 3)
+  const hayVentas = cuentas.some(([, v]) => v.vendidas > 0) // sin ventas marcadas en ningún perfil no se puede comparar
   const promedio = conPubs.length ? conPubs.reduce((s, [, v]) => s + v.por_publicacion, 0) / conPubs.length : 0
   for (const [c, v] of cuentas) {
     if (['sesion', 'verificacion', 'error'].includes(estados[c])) {
@@ -329,22 +348,25 @@ export function motivosBots(rend, { pausadas = [], estados = {} } = {}) {
       motivos.push({ cuenta: c, tipo: 'mal', motivo: `No ha publicado en ${rend.dias} días.`, sugerencia: 'Revisa si Marketplace está en pausa por verificación o si su horario es muy corto.' })
     }
     if (v.publicaciones >= 3 && promedio > 0 && v.por_publicacion < promedio * 0.5) {
-      motivos.push({ cuenta: c, tipo: 'atras', motivo: `Sus publicaciones traen menos chats que las demás (${v.por_publicacion} por publicación; el promedio es ${Math.round(promedio * 10) / 10}).`, sugerencia: 'Enciende «Copiar lo que funciona» o prueba otra ciudad u horario para esta cuenta.' })
+      motivos.push({ cuenta: c, tipo: 'atras', motivo: `Sus publicaciones traen menos personas que las demás (${v.por_publicacion} por publicación; el promedio es ${Math.round(promedio * 10) / 10}).`, sugerencia: 'Enciende «Copiar lo que funciona» o prueba otra ciudad u horario para esta cuenta.' })
     }
-    if (v.chats >= 15 && !v.compras) {
-      motivos.push({ cuenta: c, tipo: 'atras', motivo: `Tiene ${v.chats} chats y ninguno marcado como compra.`, sugerencia: 'Revisa cómo contesta (Editar mensajes) o escribe indicaciones en «Cómo contestar mensajes».' })
+    if (v.legibles >= 10 && v.contestadas_pct < 60) {
+      motivos.push({ cuenta: c, tipo: 'atras', motivo: `Solo se contestó a ${v.contestadas} de ${v.legibles} personas (${v.contestadas_pct}%).`, sugerencia: 'En «Mensajes» elige «Esperan respuesta» para ver a quién falta contestarle.' })
+    }
+    if (hayVentas && v.interesadas >= 15 && !v.vendidas) {
+      motivos.push({ cuenta: c, tipo: 'atras', motivo: `${v.interesadas} personas preguntaron y no hay ninguna venta marcada.`, sugerencia: 'Si sí vendió, marca «Vendido» en esos chats; si no, revisa cómo contesta en «Cómo contestar mensajes».' })
     }
   }
   const angulos = Object.entries(rend.angulos || {}).filter(([, v]) => v.publicaciones >= 3)
   const mejor = angulos.sort((a, b) => b[1].por_publicacion - a[1].por_publicacion)[0]
-  if (mejor && mejor[1].por_publicacion > 0) motivos.push({ cuenta: '', tipo: 'bien', motivo: `La promoción «${mejor[0]}» es la que más chats trae (${mejor[1].por_publicacion} por publicación).`, sugerencia: 'Con el modo «Aprovechar» las cuentas la usan más seguido.' })
-  for (const [a, v] of angulos) if (v.publicaciones >= 4 && v.chats === 0) motivos.push({ cuenta: '', tipo: 'atras', motivo: `La promoción «${a}» no ha traído chats (${v.publicaciones} publicaciones).`, sugerencia: 'Quítala o cámbiala en «Promociones y mensajes».' })
+  if (mejor && mejor[1].por_publicacion > 0) motivos.push({ cuenta: '', tipo: 'bien', motivo: `La promoción «${mejor[0]}» es la que más personas trae (${mejor[1].por_publicacion} por publicación).`, sugerencia: 'Con el modo «Aprovechar» las cuentas la usan más seguido.' })
+  for (const [a, v] of angulos) if (v.publicaciones >= 4 && v.chats === 0) motivos.push({ cuenta: '', tipo: 'atras', motivo: `La promoción «${a}» no ha traído a nadie (${v.publicaciones} publicaciones).`, sugerencia: 'Quítala o cámbiala en «Promociones y mensajes».' })
   return motivos
 }
 
 export const SYSTEM_MEJORA_BOTS =
   'Eres el analista de los bots de Facebook de LabCel (venden celulares a crédito por Marketplace y contestan Messenger). Con los DATOS (rendimiento de las últimas 2 semanas por cuenta y por promoción, títulos que más clientes traen, consejos del manual, motivos detectados y AJUSTES actuales) propones cómo mejorar. ' +
-  'Sé concreto y no inventes números. Los ajustes posibles: enfoque (en qué se enfocan las publicaciones, una frase), enfoque_mensajes (cómo contestar mejor, una frase), evitar (frases o ideas a no usar), modo_mejora (normal | explorar = probar promociones nuevas | aprovechar = usar más lo que funciona), copiar_exitosas (true/false: copiar entre cuentas los títulos ganadores), titulo_max (12-60 caracteres), titulo_palabras_max (2-10), descripcion_max (80-1000) y promociones_nuevas (ideas de promociones para probar). ' +
+  'En los datos: «personas» son personas distintas que escribieron, «contestadas» a cuántas se les contestó, «interesadas» preguntaron precio, lugar, requisitos o modelo (no son ventas) y «vendidas» son las ventas que marcó el equipo (pueden faltar). Sé concreto y no inventes números. Los ajustes posibles: enfoque (en qué se enfocan las publicaciones, una frase), enfoque_mensajes (cómo contestar mejor, una frase), evitar (frases o ideas a no usar), modo_mejora (normal | explorar = probar promociones nuevas | aprovechar = usar más lo que funciona), copiar_exitosas (true/false: copiar entre cuentas los títulos ganadores), titulo_max (12-60 caracteres), titulo_palabras_max (2-10), descripcion_max (80-1000) y promociones_nuevas (ideas de promociones para probar). ' +
   'Pon solo los ajustes que convenga cambiar. Devuelve SOLO JSON: {"resumen":"2 a 4 frases","ajustes":{...},"promociones_nuevas":["..."],"motivos":[{"cuenta":"nombre o vacío","motivo":"...","sugerencia":"..."}]}'
 
 export async function sugerirMejoraBots(db, { obrero, usuario, precios = {}, datos }) {

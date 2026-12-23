@@ -360,6 +360,8 @@ export function proveedorFalso(nombre, guion) {
 
 // Precio en USD por millón de tokens. Revisa los de DeepSeek/OpenRouter en su página: cambian seguido.
 export const PRECIOS = {
+  'claude-opus-5-6': { entrada: 4, salida: 20, cache_lectura: 0.2, cache_escritura: 5 },
+  'claude-sonnet-5-6': { entrada: 2, salida: 10, cache_lectura: 0.1, cache_escritura: 2.5 },
   'claude-opus-5-5': { entrada: 4, salida: 20, cache_lectura: 0.2, cache_escritura: 5 },
   'claude-sonnet-5-5': { entrada: 2, salida: 10, cache_lectura: 0.1, cache_escritura: 2.5 },
   'claude-haiku-5-5': { entrada: 0.1, salida: 0.5, cache_lectura: 0.01, cache_escritura: 0.125 },
@@ -367,12 +369,24 @@ export const PRECIOS = {
   // OpenRouter normalmente manda el costo real (usage.cost); esto es solo respaldo (precios de dic 2026).
   'deepseek/deepseek-chat': { entrada: 0.32, salida: 0.89, cache_lectura: 0.32, cache_escritura: 0 },
   'deepseek/': { entrada: 0.09, salida: 0.18, cache_lectura: 0.018, cache_escritura: 0 },
+  'openai/gpt-4o-mini': { entrada: 0.15, salida: 0.6, cache_lectura: 0.075, cache_escritura: 0 }, // el de los bots de Facebook
   prueba: { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 },
 }
 
+// OpenRouter nombra «anthropic/claude-sonnet-5.5» a lo que en la tabla es «claude-sonnet-5-5».
+function precioDe(modelo, precios) {
+  const m = String(modelo || '')
+  const corto = m.replace(/^anthropic\//, '').replace(/(\d)\.(\d)/g, '$1-$2')
+  for (const tabla of [precios || {}, PRECIOS]) {
+    const clave = Object.keys(tabla).find((k) => m.startsWith(k) || corto.startsWith(k))
+    if (clave) return tabla[clave]
+  }
+  return null
+}
+export const tienePrecio = (modelo, precios) => !!precioDe(modelo, precios)
+
 export function costoUsd(modelo, uso, precios = PRECIOS) {
-  const clave = Object.keys(precios).find((k) => String(modelo).startsWith(k))
-  const p = clave ? precios[clave] : { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
+  const p = precioDe(modelo, precios) || { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
   return (
     (uso.entrada * p.entrada + uso.salida * p.salida + uso.cache_lectura * p.cache_lectura + uso.cache_escritura * p.cache_escritura) / 1e6
   )

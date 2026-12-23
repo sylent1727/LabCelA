@@ -1,7 +1,7 @@
 // Pestaña Bots, segunda parte (1.34, src/bots-mejora.js): banco de fotos, mensajes de los perfiles y mejora entre
 // cuentas. Lo de «Perfiles» sigue en app.js.
-export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
-  const e = { seccion: 'perfiles', chat: null, filtroFotos: 'activas', mejora: null }
+export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
+  const e = { seccion: 'resumen', chat: null, filtroFotos: 'activas', mejora: null }
   const horaLocal = (t) => {
     const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(String(t)) ? t : `${String(t).replace(' ', 'T')}Z`)
     return isNaN(d) ? String(t || '') : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -10,10 +10,78 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
   function mostrar(seccion) {
     e.seccion = seccion
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
-    for (const s of ['perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    for (const s of ['resumen', 'perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    if (seccion === 'resumen') pintarResumen()
     if (seccion === 'fotos') pintarFotos()
     if (seccion === 'mensajes') { pintarChats(); pintarGeneralLectura().catch(() => {}) }
     if (seccion === 'mejora') pintarMejora()
+  }
+
+  // ---------- resumen (1.36, src/bots-resumen.js): cómo va todo, en una frase, y qué hacer ----------
+  const personas = (n) => `${n} ${n === 1 ? 'persona' : 'personas'}`
+  const dinero = (n) => (n > 0 && n < 0.01 ? 'menos de $0.01' : `$${Number(n || 0).toFixed(2)}`)
+  const hace = (t) => {
+    const m = Math.max(1, Math.round((Date.now() - Date.parse(`${String(t).replace(' ', 'T')}Z`)) / 60000))
+    return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} días`
+  }
+  function fraseResumen(r) {
+    if (!r.pcs) return ['Todavía no hay bots conectados', 'Conecta la PC donde trabajan y aquí vas a ver cómo van.']
+    const { total, bien, pausados } = r.perfiles
+    const mal = r.problemas.length
+    const titulo = !total ? 'Esperando el primer reporte' : !bien && mal ? 'Tus bots están detenidos' : mal ? 'Tus bots trabajan, pero algo necesita atención' : !bien ? 'Tus bots están en pausa' : 'Tus bots van bien'
+    return [titulo, [total && `${bien} de ${total} ${total === 1 ? 'perfil' : 'perfiles'} trabajando`, pausados && `${pausados} en pausa`, mal ? `${mal} ${mal === 1 ? 'cosa necesita' : 'cosas necesitan'} que hagas algo` : ''].filter(Boolean).join('. ') + (total || mal ? '.' : '')]
+  }
+  function filasAtencion(r) {
+    const filas = r.problemas.map((p) => `<li><div><strong>${esc(p.titulo)}</strong><span class="tenue">${esc(p.detalle)}</span></div><button type="button" data-ir-bots="${p.tipo === 'lectura' ? 'lectura' : 'perfiles'}">Ver</button></li>`)
+    const primeras = r.esperan.slice(0, 5)
+    filas.push(...primeras.map((x) => `<li><div><strong>${esc(x.nombre)}: ${personas(x.n)} ${x.n === 1 ? 'espera' : 'esperan'} respuesta</strong><span class="tenue">${x.n === 1 ? 'Desde' : 'La primera, desde'} hace ${hace(x.desde)}.${x.contestables ? '' : ' Se contesta desde su Facebook: aquí solo se ve el último mensaje.'}</span></div><button type="button" data-ir-chats="espera" data-cuenta="${esc(x.cuenta)}">${x.contestables ? 'Contestar' : 'Ver'}</button></li>`))
+    if (r.esperan.length > primeras.length) filas.push(`<li><div><strong>Y ${r.esperan.length - primeras.length} perfiles más con personas esperando</strong></div><button type="button" data-ir-chats="espera">Ver todas</button></li>`)
+    if (r.seguimiento) filas.push(`<li><div><strong>${personas(r.seguimiento)} para dar seguimiento</strong><span class="tenue">Preguntaron por un equipo, se les contestó y ya no volvieron. La IA te ayuda a escribirles; tú lo mandas.</span></div><button type="button" data-ir-chats="seguimiento">Ver</button></li>`)
+    return filas
+  }
+  async function pintarResumen() {
+    const caja = $('#bots-resumen')
+    const abierto = caja.querySelector('details')?.open
+    let r
+    try {
+      r = await api('GET', '/api/bots/resumen')
+    } catch (err) {
+      caja.innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+      return
+    }
+    e.resumenVisto = Date.now()
+    const [titulo, nota] = fraseResumen(r)
+    const p = r.personas
+    const cambio = p.cambio === null ? '' : p.cambio === 0 ? 'Igual que la semana pasada' : `${Math.abs(p.cambio)}% ${p.cambio > 0 ? 'más' : 'menos'} que la semana pasada`
+    const filas = filasAtencion(r)
+    const maxUso = Math.max(...r.gasto.usos.map((u) => u.usd), 0)
+    caja.innerHTML = `<div class="hoja"><h2 class="titular">${titulo}</h2><p class="tenue titular-nota">${nota}</p>
+      ${r.pcs ? `<p class="tenue mosaicos-titulo">Últimos ${r.dias} días</p>
+      <div class="mosaicos">
+        <div class="mosaico"><span class="tenue">Personas que escribieron</span><strong>${p.personas}</strong><small class="tenue">${cambio}</small></div>
+        <div class="mosaico"><span class="tenue">Se les contestó</span><strong>${p.contestadas_pct === null ? '—' : `${p.contestadas_pct}%`}</strong><small class="tenue">${p.legibles ? `${p.contestadas} de ${personas(p.legibles)}` : ''}${p.sin_ver ? `${p.legibles ? '. ' : ''}De ${p.legibles ? 'otras ' : ''}${p.sin_ver} no se sabe: su perfil solo muestra el último mensaje` : ''}</small></div>
+        <div class="mosaico"><span class="tenue">Compraron</span><strong>${r.hay_ventas && p.personas ? `${p.vendidas_pct}%` : '—'}</strong><small class="tenue">${r.hay_ventas ? `${p.vendidas} de ${personas(p.personas)}` : 'Marca «Vendido» en los chats y aquí sale el porcentaje'}</small></div>
+      </div>
+      <div class="tarjeta"><strong>Necesitan atención</strong>${filas.length ? `<ul class="atencion">${filas.join('')}</ul>` : '<p class="tenue">Nada por ahora. Aquí sale quién espera respuesta y si un perfil se cae.</p>'}</div>
+      <div class="tarjeta"><div class="fila"><strong>Gasto de IA de los bots, 7 días</strong><strong class="a-la-derecha">${r.gasto.reporta ? dinero(r.gasto.semana) : '—'}</strong></div>
+        ${r.gasto.reporta ? r.gasto.usos.map((u) => `<div class="g-fila"><span>${esc(u.uso)}</span><span class="g-riel"><span style="width:${maxUso ? Math.max(1, (u.usd / maxUso) * 100) : 0}%"></span></span><strong>${dinero(u.usd)}</strong></div>`).join('') : '<p class="tenue">Empieza a llegar cuando las PCs de los bots se actualicen solas.</p>'}
+        ${r.gasto.sin_precio ? `<p class="tenue">De ${r.gasto.sin_precio} ${r.gasto.sin_precio === 1 ? 'uso' : 'usos'} no se sabe el costo: el gasto real es mayor.</p>` : ''}
+        <button type="button" class="enlace" data-ir-gastos>Ver todos los gastos</button></div>
+      ${r.cuentas.length ? `<details class="tarjeta"${abierto ? ' open' : ''}><summary>Ver detalle por perfil</summary><div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Perfil</th><th>Escribieron</th><th>Se les contestó</th><th>Preguntaron por un equipo</th><th>Compraron</th><th>Esperan</th></tr></thead><tbody>
+        ${r.cuentas.map((c) => `<tr><td>${esc(c.nombre)}</td><td>${c.personas}</td><td>${c.contestadas_pct === null ? 'no se sabe' : `${c.contestadas_pct}%`}</td><td>${c.interesadas}</td><td>${c.vendidas}</td><td>${c.esperan}</td></tr>`).join('')}</tbody></table></div>
+        <p class="tenue">Se cuentan personas distintas, no mensajes, sin contar spam. «Preguntaron por un equipo» es que pidieron precio, ubicación, requisitos o modelo; no es una venta.</p></details>` : ''}
+      ${globalThis.Notification?.permission === 'default' ? '<p class="tenue"><button type="button" class="enlace" id="bots-notificar">Avisarme en esta computadora</button> cuando un perfil se caiga, aunque esté en otra ventana.</p>' : ''}`
+      : '<button type="button" class="primario" data-ir-bots="perfiles">Conectar una PC</button>'}</div>`
+  }
+  function irAChats(ver, cuenta = '') {
+    const sel = $('#bots-msg-cuenta')
+    if (cuenta && ![...sel.options].some((o) => o.value === cuenta)) sel.add(new Option(cuenta, cuenta))
+    sel.value = cuenta
+    $('#bots-msg-ver').value = ver
+    $('#bots-msg-buscar').value = ''
+    e.chat = null
+    $('#bots-chat').innerHTML = '<p class="tenue">Elige un chat para ver la conversación y contestar desde el perfil.</p>'
+    mostrar('mensajes')
   }
 
   // ---------- banco de fotos ----------
@@ -93,7 +161,8 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     const q = new URLSearchParams()
     if ($('#bots-msg-cuenta').value) q.set('cuenta', $('#bots-msg-cuenta').value)
     if ($('#bots-msg-buscar').value.trim()) q.set('q', $('#bots-msg-buscar').value.trim())
-    if ($('#bots-msg-compras').checked) q.set('compras', '1')
+    const ver = $('#bots-msg-ver').value
+    if (ver) q.set('ver', ver)
     try {
       const d = await api('GET', `/api/bots/mensajes?${q}`)
       pintarLectura(d.lectura || [])
@@ -103,7 +172,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
       sel.value = elegida
       $('#bots-chats').innerHTML = d.chats.length
         ? d.chats.map((c) => `<button type="button" class="bot-chat${e.chat && e.chat.cuenta === c.cuenta && e.chat.conv === c.conv_id ? ' activo' : ''}" data-bot-chat="${esc(c.cuenta)}" data-conv="${esc(c.conv_id)}">
-            <span class="fila"><strong>${esc(c.autor || 'Cliente')}</strong>${c.compra ? '<span class="etiqueta ok">compra</span>' : ''}<span class="tenue bot-chat-hora">${esc(horaLocal(c.ultimo))}</span></span>
+            <span class="fila"><strong>${esc(c.autor || 'Cliente')}</strong>${c.vendido ? '<span class="bot-chip ok">Vendido</span>' : c.espera ? '<span class="bot-chip espera">Espera</span>' : c.interesado ? '<span class="bot-chip">Preguntó</span>' : ''}<span class="tenue bot-chat-hora">${esc(horaLocal(c.ultimo))}</span></span>
             <span class="tenue">${esc(c.cuenta)} · ${c.n} ${c.n === 1 ? 'mensaje' : 'mensajes'}</span>
             <span class="bot-chat-ultimo">${c.ultimo_es_nuestro ? 'Tú: ' : ''}${esc(c.ultimo_texto.slice(0, 120))}</span></button>`).join('')
         : `<p class="tenue">${esc(sinChats(d, elegida))}</p>`
@@ -114,7 +183,9 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
 
   // Lista vacía: el motivo de esa cuenta, no un «sin mensajes» a secas.
   function sinChats(d, cuenta) {
-    if ($('#bots-msg-buscar').value.trim() || $('#bots-msg-compras').checked) return 'Ningún chat coincide con lo que buscas.'
+    if ($('#bots-msg-buscar').value.trim()) return 'Ningún chat coincide con lo que buscas.'
+    const VACIO = { espera: 'Nadie espera respuesta.', seguimiento: 'No hay nadie a quien darle seguimiento por ahora.', interesados: 'Nadie ha preguntado por un equipo.', vendidos: 'Todavía no hay ventas marcadas. Abre el chat de quien compró y pulsa «Marcar como vendido».' }[$('#bots-msg-ver').value]
+    if (VACIO) return VACIO
     const l = cuenta && (d.lectura || []).find((c) => c.cuenta === cuenta)
     if (l) return `Sin chats de ${l.nombre_fb || cuenta}. ${l.motivo}`
     return 'Sin mensajes todavía. Llegan cuando las PCs de los bots reportan (el último mes y lo que llegue después).'
@@ -127,19 +198,54 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     try {
       const d = await api('GET', `/api/bots/mensajes/${encodeURIComponent(cuenta)}/${encodeURIComponent(conv)}`)
       if (!e.chat || e.chat.cuenta !== cuenta || e.chat.conv !== conv) return
+      const escrito = caja.querySelector('#bots-responder textarea')
+      const borrador = e.pintado === `${cuenta}\n${conv}` && escrito ? { texto: escrito.value, foco: document.activeElement === escrito, cursor: escrito.selectionStart } : null // el refresco de cada 20 s no borra lo que se está escribiendo
+      e.pintado = `${cuenta}\n${conv}`
       const ESTADO = { en_cola: 'En cola: sale en la siguiente vuelta de mensajes de la cuenta', error: 'No se pudo mandar', vencida: 'No salió en 2 días', cancelado: 'Cancelado' }
-      caja.innerHTML = `<div class="fila bot-chat-cabeza"><strong>${esc(d.mensajes.find((m) => m.direccion === 'in')?.autor || 'Cliente')}</strong><span class="tenue">perfil ${esc(cuenta)}</span></div>
+      caja.innerHTML = `<div class="fila bot-chat-cabeza"><strong>${esc(d.mensajes.find((m) => m.direccion === 'in')?.autor || 'Cliente')}</strong><span class="tenue">perfil ${esc(cuenta)}</span>
+          <span class="bot-marcas">${d.espera ? '<button type="button" data-bot-marca="atendido" title="Deja de contar como «espera respuesta» hasta que vuelva a escribir">Ya está atendido</button>' : ''}
+          ${d.vendido ? `<span class="bot-chip ok" title="${esc(`Lo marcó ${d.vendido_por} el ${horaLocal(d.vendido)}`)}">Vendido</span><button type="button" data-bot-marca="no-vendido">Quitar</button>` : '<button type="button" data-bot-marca="vendido">Marcar como vendido</button>'}</span></div>
         <div class="bot-burbujas">${d.mensajes.map((m) => `<div class="bot-burbuja ${m.direccion === 'out' ? 'nuestra' : ''}"><div>${esc(m.texto)}</div>
-          <span class="tenue">${esc(horaLocal(m.ts))}${m.categoria === 'labcel' ? ` · ${esc(m.autor)}` : m.categoria === 'auto' ? ' · bot' : ''}${m.compra ? ' · compra' : ''}</span></div>`).join('')}</div>
+          <span class="tenue">${esc(horaLocal(m.ts))}${m.categoria === 'labcel' ? ` · ${esc(m.autor)}` : m.categoria === 'auto' ? ' · bot' : ''}</span></div>`).join('')}</div>
         ${d.salida.length ? `<div class="bot-salida">${d.salida.map((s) => `<div class="bot-salida-item ${s.estado}"><span>${esc(s.texto)}</span><span class="tenue">${esc(ESTADO[s.estado] || s.estado)}${s.error ? `: ${esc(s.error)}` : ''} · ${esc(s.quien || '')}</span>
           ${s.estado === 'en_cola' ? `<button type="button" data-bot-cancelar="${s.id}">Cancelar</button>` : ''}</div>`).join('')}</div>` : ''}
         ${d.solo_lista ? '<p class="tenue">De este chat solo se ve el último mensaje, porque el perfil está en «Solo ver el último mensaje» (así en Facebook sigue sin leer). Para ver la conversación y contestar desde aquí, cambia el perfil a «Leer completos, sin contestar».</p>' : `<form id="bots-responder" class="bot-responder"><textarea name="texto" rows="3" maxlength="2000" placeholder="Escribe la respuesta: sale desde el perfil de Facebook de ${esc(cuenta)}"></textarea>
-          <button class="primario">Mandar desde el perfil</button></form>
+          <span class="bot-responder-botones"><button type="button" id="bots-borrador" title="La IA lee la conversación y te propone un mensaje; tú lo revisas y lo mandas">${d.seguimiento ? 'Proponer seguimiento' : 'Escribir con IA'}</button><button class="primario">Mandar desde el perfil</button></span></form>
         <p class="tenue">Se escribe en el chat en la siguiente vuelta de mensajes de esa cuenta (puede tardar unos minutos). Si la cuenta está pausada o fuera de horario, espera.</p>`}`
       const burbujas = caja.querySelector('.bot-burbujas')
       burbujas.scrollTop = burbujas.scrollHeight
+      const nuevo = caja.querySelector('#bots-responder textarea')
+      if (borrador && nuevo) {
+        nuevo.value = borrador.texto
+        if (borrador.foco) { nuevo.focus(); nuevo.setSelectionRange(borrador.cursor, borrador.cursor) }
+      }
     } catch (err) {
       caja.innerHTML = `<p class="tenue">${esc(err.message)}</p>`
+    }
+  }
+
+  const rutaChat = () => `/api/bots/mensajes/${encodeURIComponent(e.chat.cuenta)}/${encodeURIComponent(e.chat.conv)}`
+  async function marcar(que) {
+    await api('PUT', rutaChat(), que === 'atendido' ? { atendido: true } : { vendido: que === 'vendido' })
+    pintarChats()
+    abrirChat(e.chat.cuenta, e.chat.conv)
+  }
+  async function pedirBorrador(b) {
+    const caja = $('#bots-responder textarea')
+    if (caja.value.trim() && !confirm('¿Cambiar lo que ya escribiste por la propuesta de la IA?')) return
+    const { cuenta, conv } = e.chat
+    const antes = b.textContent
+    b.disabled = true
+    b.textContent = 'Escribiendo…'
+    try {
+      const { texto } = await api('POST', `${rutaChat()}/borrador`)
+      if (e.chat?.cuenta !== cuenta || e.chat?.conv !== conv) return // ya abrió otro chat
+      const ahora = $('#bots-responder textarea')
+      ahora.value = texto
+      ahora.focus()
+    } finally {
+      const x = $('#bots-borrador')
+      if (x) { x.disabled = false; x.textContent = antes }
     }
   }
 
@@ -189,16 +295,17 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
         <p class="tenue">Además, cada día los bots aprenden entre ellos solos: los títulos y ganchos que más chats traen se usan de ejemplo en todas las cuentas.</p></div>
 
       <div class="tarjeta"><strong>Rendimiento por cuenta (últimos ${rend.dias} días)</strong>
-        ${cuentas.length ? `<table class="bot-tabla"><thead><tr><th>Cuenta</th><th>Publicaciones</th><th>Chats que trajeron</th><th>Por publicación</th><th>Chats en total</th><th>Compras</th></tr></thead><tbody>
-          ${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td>${v.publicaciones}</td><td>${v.chats_de_publicaciones}</td><td><strong>${v.por_publicacion}</strong></td><td>${v.chats}</td><td>${v.compras}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
+        <p class="tenue">${rend.exacto ? 'Cada persona cuenta para el anuncio por el que preguntó.' : 'Las personas que trajo cada anuncio son un cálculo aproximado: las que escribieron en las 24 horas siguientes.'}</p>
+        ${cuentas.length ? `<table class="bot-tabla"><thead><tr><th>Cuenta</th><th>Publicaciones</th><th>Personas que trajeron</th><th>Por publicación</th><th>Personas en total</th><th>Se les contestó</th><th>Compraron</th></tr></thead><tbody>
+          ${cuentas.map(([c, v]) => `<tr><td>${esc(c)}</td><td>${v.publicaciones}</td><td>${v.chats_de_publicaciones}</td><td><strong>${v.por_publicacion}</strong></td><td>${v.personas}</td><td>${v.contestadas_pct === null ? 'no se sabe' : `${v.contestadas_pct}%`}</td><td>${v.vendidas}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
 
       <div class="tarjeta"><strong>Promociones</strong>
-        ${angulos.length ? `<table class="bot-tabla"><thead><tr><th>Promoción</th><th>Publicaciones</th><th>Chats</th><th>Por publicación</th></tr></thead><tbody>
+        ${angulos.length ? `<table class="bot-tabla"><thead><tr><th>Promoción</th><th>Publicaciones</th><th>Personas</th><th>Por publicación</th></tr></thead><tbody>
           ${angulos.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v.publicaciones}</td><td>${v.chats}</td><td><strong>${v.por_publicacion}</strong></td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Sin datos todavía.</p>'}</div>
 
       <div class="tarjeta"><strong>Títulos que más clientes traen (todas las cuentas)</strong>
         ${rend.ranking.length ? `<ol class="bot-ranking">${rend.ranking.map(([t, n]) => `<li>${esc(t)} <span class="tenue">${n} puntos</span></li>`).join('')}</ol>` : '<p class="tenue">Todavía no hay suficientes datos (se arma con los clics y chats del historial de Marketplace).</p>'}
-        ${rend.publicaciones.length ? `<details><summary>Últimas publicaciones y cuántos chats trajeron</summary><table class="bot-tabla"><thead><tr><th>Cuándo</th><th>Cuenta</th><th>Título</th><th>Chats</th></tr></thead><tbody>
+        ${rend.publicaciones.length ? `<details><summary>Últimas publicaciones y a cuántas personas trajeron</summary><table class="bot-tabla"><thead><tr><th>Cuándo</th><th>Cuenta</th><th>Título</th><th>Personas</th></tr></thead><tbody>
           ${rend.publicaciones.slice(0, 60).map((p) => `<tr><td>${esc(horaLocal(p.ts))}</td><td>${esc(p.cuenta)}</td><td title="${esc(p.angulo)}">${esc(p.titulo)}</td><td>${p.chats}</td></tr>`).join('')}</tbody></table></details>` : ''}</div>
 
       ${rend.manual?.resumen ? `<div class="tarjeta"><strong>Lo que aprendieron los bots</strong><p>${esc(rend.manual.resumen)}</p>
@@ -258,6 +365,16 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     if (!b) return
     try {
       if (b.dataset.botsSeccion) return mostrar(b.dataset.botsSeccion)
+      if (b.dataset.irBots) {
+        mostrar(b.dataset.irBots === 'lectura' ? 'mensajes' : b.dataset.irBots)
+        if (b.dataset.irBots === 'lectura') { $('#bots-lectura').open = true; $('#bots-lectura').scrollIntoView({ block: 'nearest' }) }
+        return
+      }
+      if (b.dataset.irChats) return irAChats(b.dataset.irChats, b.dataset.cuenta)
+      if ('irGastos' in b.dataset) return irA('gastos')
+      if (b.id === 'bots-notificar') { await Notification.requestPermission(); return pintarResumen() }
+      if (b.dataset.botMarca) return await marcar(b.dataset.botMarca)
+      if (b.id === 'bots-borrador') return await pedirBorrador(b)
       if (b.dataset.botsFiltro) {
         e.filtroFotos = b.dataset.botsFiltro
         document.querySelectorAll('[data-bots-filtro]').forEach((x) => x.classList.toggle('activa', x === b))
@@ -335,6 +452,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
       if (!confirm(`¿Mandar este mensaje desde el perfil «${e.chat.cuenta}» de Facebook?\n\n${texto}`)) return
       try {
         await api('POST', `/api/bots/mensajes/${encodeURIComponent(e.chat.cuenta)}/${encodeURIComponent(e.chat.conv)}`, { texto })
+        ev.target.texto.value = ''
         abrirChat(e.chat.cuenta, e.chat.conv)
       } catch (err) {
         alert(err.message)
@@ -357,13 +475,14 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
   let buscando = null
   $('#bots-msg-buscar').addEventListener('input', () => { clearTimeout(buscando); buscando = setTimeout(pintarChats, 350) })
   $('#bots-msg-cuenta').addEventListener('change', pintarChats)
-  $('#bots-msg-compras').addEventListener('change', pintarChats)
+  $('#bots-msg-ver').addEventListener('change', pintarChats)
 
   // Lo abierto se refresca mientras se ve (el chat abierto también).
   setInterval(() => {
     if ($('#p-bots').hidden) return
+    if (e.seccion === 'resumen' && Date.now() - (e.resumenVisto || 0) > 55000) pintarResumen()
     if (e.seccion === 'mensajes') { pintarChats(); if (e.chat) abrirChat(e.chat.cuenta, e.chat.conv) }
   }, 20000)
 
-  return { mostrar, seccion: () => e.seccion }
+  return { mostrar, abrir: () => mostrar(e.seccion), seccion: () => e.seccion }
 }

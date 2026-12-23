@@ -38,6 +38,22 @@
   <div id="vista-app" class="app" hidden>
     <aside class="lateral">
       <div class="marca">LabCel IA</div>
+      <nav class="pestanas" aria-label="Secciones">
+        <button data-pestana="chat" class="activa">Chat</button>
+        <button data-pestana="bots" id="pestana-bots" hidden>Bots</button>
+        <button data-pestana="llamadas">Llamadas</button>
+        <button data-pestana="whatsapp" id="pestana-wa" hidden>WhatsApp</button>
+        <button data-pestana="gastos" id="pestana-gastos" hidden>Gastos</button>
+        <details id="nav-mas" class="nav-mas"><summary>Más</summary>
+          <div class="nav-mas-lista">
+            <button data-pestana="navegador">Navegador</button>
+            <button data-pestana="pc">Mi PC</button>
+            <button data-pestana="ventanas" id="pestana-ventanas" hidden>Ventanas</button>
+            <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
+            <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
+          </div>
+        </details>
+      </nav>
       <button id="nueva" class="primario ancho">+ Nueva conversación</button>
       <div id="asistentes-lateral" class="asistentes-lateral" hidden></div>
       <details id="ventanas-lateral" class="asistentes-lateral ventanas-lateral" hidden open>
@@ -54,7 +70,7 @@
           <div class="act-barra"><span></span></div>
         </div>
         <div id="quien" class="tenue"></div>
-        <div id="gasto" class="tenue"></div>
+        <div id="gasto" class="tenue gasto-hoy"></div>
         <small class="tenue">El administrador puede revisar las conversaciones.</small>
         <button id="salir" class="enlace">Salir</button>
       </div>
@@ -62,18 +78,8 @@
 
     <main class="principal">
       <div id="aviso-version" class="aviso-version" hidden role="status" aria-live="polite"></div>
-      <nav class="pestanas">
-        <button data-pestana="chat" class="activa">Chat</button>
-        <button data-pestana="whatsapp" id="pestana-wa" hidden>WhatsApp</button>
-        <button data-pestana="navegador">Navegador</button>
-        <button data-pestana="pc">Mi PC</button>
-        <button data-pestana="ventanas" id="pestana-ventanas" hidden>Ventanas</button>
-        <button data-pestana="bots" id="pestana-bots" hidden>Bots</button>
-        <button data-pestana="llamadas">Llamadas</button>
-        <button data-pestana="admin" id="pestana-admin" hidden>Administración</button>
-        <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
-        <span id="aviso-cabeza" class="tenue aviso-cabeza"></span>
-      </nav>
+      <div id="avisos" class="aviso-version avisos" hidden role="status" aria-live="polite"></div>
+      <div id="aviso-cabeza" class="tenue aviso-cabeza"></div>
 
       <section id="p-chat" class="panel">
         <div class="chat-col">
@@ -260,12 +266,13 @@
 
       <section id="p-bots" class="panel" hidden>
         <div class="bots">
-          <div class="fila bots-titulo"><strong>Bots de Facebook</strong><span id="bots-info" class="tenue"></span>
+          <div class="bots-secciones"><button type="button" data-bots-seccion="resumen" class="activa">Resumen</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="perfiles">Perfiles</button><button type="button" data-bots-seccion="fotos">Fotos</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
+          <div id="bots-resumen"><p class="tenue">Cargando…</p></div>
+          <div id="bots-perfiles" hidden>
+            <div class="fila bots-titulo"><span id="bots-info" class="tenue"></span>
             <span class="bots-acciones"><button type="button" id="bots-cambio" hidden title="Abre en el Chat la ventana de Claude que trabaja en el código de los bots">Pedir un cambio al código</button>
             <button type="button" id="bots-general">Promociones y mensajes</button>
             <button type="button" id="bots-conectar">Conectar una PC</button></span></div>
-          <div class="bots-secciones"><button type="button" data-bots-seccion="perfiles" class="activa">Perfiles</button><button type="button" data-bots-seccion="fotos">Banco de fotos</button><button type="button" data-bots-seccion="mensajes">Mensajes</button><button type="button" data-bots-seccion="mejora">Mejora</button></div>
-          <div id="bots-perfiles">
             <div id="bots-pcs" class="bots-pcs"></div>
             <div id="bots-cuentas" class="bots-cuentas"><p class="tenue">Cargando…</p></div>
             <details class="tarjeta bots-historial"><summary>Historial de avisos</summary><div id="bots-eventos"></div></details>
@@ -290,7 +297,7 @@
               <div class="bots-msg-lista">
                 <div class="bots-msg-filtros"><select id="bots-msg-cuenta"><option value="">Todas las cuentas</option></select>
                   <input id="bots-msg-buscar" placeholder="Buscar en los mensajes" autocomplete="off">
-                  <label class="bot-casilla"><input type="checkbox" id="bots-msg-compras"> Solo los de compra</label></div>
+                  <select id="bots-msg-ver" aria-label="Qué chats ver"><option value="">Todos los chats</option><option value="espera">Esperan respuesta</option><option value="seguimiento">Para dar seguimiento</option><option value="interesados">Preguntaron por un equipo</option><option value="vendidos">Vendidos</option></select></div>
                 <div id="bots-chats" class="bot-chats"></div>
               </div>
               <div id="bots-chat" class="bots-msg-chat"><p class="tenue">Elige un chat para ver la conversación y contestar desde el perfil.</p></div>
@@ -300,6 +307,8 @@
           <p class="tenue">Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
         </div>
       </section>
+
+      <section id="p-gastos" class="panel" hidden></section>
 
       <section id="p-llamadas" class="panel" hidden>
         <div id="ll-inicio" class="llamadas">
@@ -365,7 +374,6 @@
           <button data-sub="respuestas" hidden>Respuestas guardadas</button>
           <button data-sub="asistentes">Asistentes</button>
           <button data-sub="conversaciones">Conversaciones</button>
-          <button data-sub="consumo">Consumo</button>
           <button data-sub="reglas">Reglas</button>
         </div>
         <div id="admin-contenido"></div>
