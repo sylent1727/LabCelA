@@ -17,9 +17,9 @@ test('herramientas nuevas (sin Node 20)', () => {
 test('un solo Release, después de los dos sistemas y con todos sus archivos', () => {
   assert.ok(construir.length > 0 && publicar.length > 0)
   assert.doesNotMatch(construir, /action-gh-release/, 'cada sistema ya no publica por su cuenta')
-  assert.match(publicar, /needs: construir/)
+  assert.match(publicar, /bash despliegue\/esperar-instaladores\.sh/, 'espera Windows y una Mac (1.35.1)')
   assert.match(publicar, /if: startsWith\(github\.ref, 'refs\/tags\/'\)/)
-  assert.match(publicar, /merge-multiple: true/)
+  assert.match(publicar, /name: LabCel-IA-windows-latest[\s\S]*steps\.esperar\.outputs\.mac/)
   for (const f of ["'dist/*.exe'", "'dist/*.dmg'", 'dist/latest.yml', 'dist/latest-mac.yml']) assert.ok(publicar.includes(f), f)
   assert.match(publicar, /fail_on_unmatched_files: true/)
   assert.match(construir, /name: Huella de la app/, 'la huella sigue antes de los instaladores')

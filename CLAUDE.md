@@ -77,4 +77,4 @@ App multiusuario de IA para el equipo de LabCel. Quien pide cambios suele no ser
 - Textos de la interfaz y comentarios en español.
 - Commits en español, **sin firmas de IA** (sin `Co-Authored-By` ni «Generated with»). Push directo a `main`.
 - Nunca subir `datos/`, `config.json`, `dist/` ni llaves. Nunca `git push --force` a `main`.
-- Versión nueva: subir `version` en `package.json`, commit, `git tag v<versión>` y push de la etiqueta (GitHub Actions construye y publica el Release).
+- Versión nueva: subir `version` en `package.json`, commit, `git tag v<versión>` y push de la etiqueta (GitHub Actions construye y publica el Release). Se piden dos tipos de Mac y se publica con la primera que termine (`despliegue/esperar-instaladores.sh`); la 1.35.0 nunca salió porque GitHub no tuvo Mac Intel libre.

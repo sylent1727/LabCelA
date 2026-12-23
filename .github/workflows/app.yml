@@ -10,16 +10,19 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+  actions: read
 jobs:
   construir:
     strategy:
       # Si falla un sistema, el otro sigue (antes una falla en Mac cancelaba también el de Windows).
       fail-fast: false
       matrix:
-        # Mac en Intel: los Mac M de GitHub se quedaban sin lugar («not acquired by Runner») y desde Intel salen
-        # igual los dos instaladores (arm64 y x64; no hay módulos nativos en Mac).
-        os: [windows-latest, macos-15-intel]
+        # Dos tipos de Mac (M e Intel): GitHub a veces no tiene libre uno («not acquired by Runner») y de cualquiera
+        # salen los dos instaladores (arm64 y x64; no hay módulos nativos en Mac). Se publica con el primero que acabe.
+        os: [windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # Que falte una de las dos Mac no marca la corrida como fallida; «publicar» exige que haya al menos una.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -50,25 +53,36 @@ jobs:
         run: npx electron-builder --mac --publish never
       - uses: actions/upload-artifact@v7
         with:
-          name: LabCel-IA-${{ runner.os }}
+          name: LabCel-IA-${{ matrix.os }}
           path: |
             dist/*.exe
             dist/*.dmg
             dist/*.blockmap
             dist/latest*.yml
           if-no-files-found: error
-  # El Release lo publica UNA sola tarea y solo si Windows y Mac compilaron bien. Antes cada sistema publicaba el suyo:
+  # El Release lo publica UNA sola tarea y solo si Windows y una Mac compilaron bien (sin `needs`: así no espera a la
+  # Mac que siga en la fila; lo revisa despliegue/esperar-instaladores.sh). Antes cada sistema publicaba el suyo:
   # en 1.32.18 y 1.32.19 falló la Mac y salió un Release solo con Windows (el servidor se actualizó y las Mac no
   # encontraban latest-mac.yml). Si algo falla, no hay Release: se arregla y se sube otra etiqueta.
   publicar:
-    needs: construir
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - name: Esperar los instaladores
+        id: esperar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CORRIDA: ${{ github.run_id }}
+        run: bash despliegue/esperar-instaladores.sh
       - uses: actions/download-artifact@v8
         with:
-          pattern: LabCel-IA-*
-          merge-multiple: true
+          name: LabCel-IA-windows-latest
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.esperar.outputs.mac }}
           path: dist
       - name: Revisar que estén los dos sistemas
         run: |
