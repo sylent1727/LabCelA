@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { tienePrecio } from './llm.js'
 
-export const LLAVES = ['anthropic', 'openai', 'openrouter', 'deepseek', 'github']
+export const LLAVES = ['anthropic', 'openai', 'gestor', 'openrouter', 'deepseek', 'github']
 
 // Obrero de fábrica (1.26): DeepSeek V4 Flash por OpenRouter (dic 2026: 0.09/0.18 USD por MTok y caché a 0.018).
 // El viejo «deepseek/deepseek-chat» quedó en 0.32/0.89 sin caché: quien lo tenga guardado pasa solo al nuevo.
@@ -38,11 +38,12 @@ export const AJUSTES_INICIALES = {
   // tope_dia = preguntas por persona al día mientras el obrero sea Codex por un agente (0 = sin tope; dev no tiene tope).
   codex: { comando: 'codex', modo: 'exec', via: 'servidor', agente: '', tope_dia: 40 },
   // Crédito mensual de API incluido en los planes (creditos.js, 1.40). uso: no | primero (antes que lo demás) | respaldo
-  // (solo si lo demás no puede). dia = cuándo se renueva. modelo_auto = para lo que LabCel lee solo (más barato).
+  // (solo si lo demás no puede). dia = cuándo se renueva (0 = automático). modelo_auto = para lo que LabCel lee solo (más barato).
   creditos: {
     uso: 'no',
-    claude: { usd: 200, dia: 1, modelo: 'claude-sonnet-5-6', modelo_auto: 'claude-haiku-5-5' },
-    openai: { usd: 70, dia: 1, modelo: 'gpt-6.2-sol', modelo_auto: 'gpt-6-luna' },
+    gestor: true, // usar el gestor de IAs del VPS si está (gestor.js); trae sus propias llaves y topes
+    claude: { usd: 200, dia: 0, modelo: 'claude-sonnet-5-6', modelo_auto: 'claude-haiku-5-5' },
+    openai: { usd: 70, dia: 0, modelo: 'gpt-6.2-sol', modelo_auto: 'gpt-6-luna' },
   },
   // Respuestas guardadas (Administración): apagadas por defecto; se prenden en Modo dev.
   respuestas_guardadas: false,
@@ -111,14 +112,14 @@ export function crearAjustes(db, carpetaDatos) {
       nuevo.codex = { ...AJUSTES_INICIALES.codex, ...nuevo.codex }
       if (cambios.creditos) {
         const c = cambios.creditos
-        nuevo.creditos = { uso: c.uso ?? actual.creditos.uso }
+        nuevo.creditos = { uso: c.uso ?? actual.creditos.uso, gestor: (c.gestor ?? actual.creditos.gestor) !== false }
         if (!['no', 'primero', 'respaldo'].includes(nuevo.creditos.uso)) throw new Error('Cuándo usar el crédito mensual: no, primero o respaldo')
         for (const [q, prefijo] of [['claude', 'claude-'], ['openai', 'gpt-']]) {
           const x = { ...actual.creditos[q], ...c[q] }
           x.usd = Number(x.usd)
           x.dia = Math.round(Number(x.dia))
           if (!Number.isFinite(x.usd) || x.usd < 0 || x.usd > 1000) throw new Error('El crédito mensual va de 0 a 1000 dólares')
-          if (!(x.dia >= 1 && x.dia <= 28)) throw new Error('El día en que se renueva el crédito va del 1 al 28')
+          if (!(x.dia >= 0 && x.dia <= 28)) throw new Error('El día en que se renueva el crédito va del 1 al 28 (o vacío: automático)')
           for (const k of ['modelo', 'modelo_auto']) {
             x[k] = String(x[k] || '').trim()
             // Sin precio conocido no se podría contar el gasto y el tope no serviría.
@@ -164,7 +165,7 @@ export function crearAjustes(db, carpetaDatos) {
     llave(nombre) {
       const v = leer(`llave_${nombre}`)
       if (v) return descifrar(v)
-      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY', github: 'LABCEL_GITHUB_TOKEN' }[nombre]] || null
+      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', gestor: 'GESTOR_LLAVE', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY', github: 'LABCEL_GITHUB_TOKEN' }[nombre]] || null
     },
     guardarLlave(nombre, valor) {
       if (!LLAVES.includes(nombre)) throw new Error('llave desconocida')

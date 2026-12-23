@@ -25,6 +25,7 @@ import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
 import { crearRecordatorios } from './recordatorios.js'
 import { crearMapa } from './mapa.js'
+import { crearGestor } from './gestor.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -32,7 +33,11 @@ export function armar(config, sobrescribir = {}) {
   // Ventanas compartidas (agentes de tmux): el servidor las sirve, el orquestador les pregunta (asistentes) y Codex puede
   // correr con la cuenta de su dueño (1.26).
   const ventanas = sobrescribir.ventanas || crearVentanas({ db })
-  const proveedores = crearProveedores({ ajustes, db, ventanas })
+  // El gestor de IAs del VPS (1.40.1) solo existe en el servidor (Linux) y escucha en la misma máquina.
+  const urlGestor = sobrescribir.db || sobrescribir.obrero ? null : config.gestor ?? process.env.LABCEL_GESTOR ?? (process.platform === 'linux' ? 'http://127.0.0.1:8777' : null)
+  const gestor = sobrescribir.gestor || crearGestor({ url: urlGestor, llave: () => ajustes.llave('gestor') })
+  gestor.iniciar()
+  const proveedores = crearProveedores({ ajustes, db, ventanas, gestor })
   const cabeza = sobrescribir.cabeza || proveedores.cabeza
   const obrero = sobrescribir.obrero || proveedores.obrero
   // Las skills viven con los datos del servidor (se suben desde la app); config puede agregar más carpetas.

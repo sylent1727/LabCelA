@@ -60,7 +60,7 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
   return { ...p, nombre: 'codex', modelo: 'codex-plan' }
 }
 
-export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null }) {
+export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null, gestor = null }) {
   let cache = null
   const planes = new Map() // agente → su plan de Codex (recuerda si llegó al límite)
   const planDe = (agente) => {
@@ -73,7 +73,7 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     planes.clear()
     creditos.limpiar()
   })
-  const creditos = crearCreditos({ ajustes, db, construir })
+  const creditos = crearCreditos({ ajustes, db, construir, gestor })
 
   function construir(p, papel) {
     const g = ajustes.general()
@@ -85,10 +85,10 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
       return conLimite(proveedorCodex({ comando: c.comando || 'codex', modo: c.modo || 'exec' }))
     }
     if (p.proveedor === 'claude') {
-      const directo = proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
+      const directo = proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: p.llave || ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
       return papel === 'credito' ? directo : creditos.anotando('claude', directo) // la cabeza y el lector gastan de la misma llave
     }
-    if (p.proveedor === 'openai') return proveedorOpenAI({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('openai') })
+    if (p.proveedor === 'openai') return proveedorOpenAI({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: p.llave || ajustes.llave('openai') })
     if (p.proveedor === 'openrouter') {
       return proveedorCompatibleOpenAI({ nombre: 'openrouter', base: 'https://openrouter.ai/api/v1', modelo: p.modelo, apiKey: ajustes.llave('openrouter') })
     }

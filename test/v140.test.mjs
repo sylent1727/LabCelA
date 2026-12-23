@@ -3,10 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { crearAjustes } from '../src/ajustes.js'
 import { abrirBase } from '../src/db.js'
-import { periodo } from '../src/creditos.js'
+import { crearCreditos, periodo } from '../src/creditos.js'
 import { conLimite, textoVuelve, vuelveCuando } from '../src/limite-plan.js'
 import { proveedorClaude, proveedorOpenAI } from '../src/llm.js'
 import { crearProveedores } from '../src/proveedores.js'
+import { fechaSql } from '../src/zona.js'
 import { limpiarPropuestas } from '../src/bots-platica.js'
 import { campoCiudades, leerCiudades, lineaCiudad } from '../public/bots-perfiles.js'
 
@@ -161,4 +162,44 @@ test('ciudades: la elegida para esta semana se convierte en con cuál empezó la
   assert.throws(() => leerCiudades(f([], 'Tepic'), c, {}), /por lo menos una/)
   assert.match(campoCiudades(c, {}, String), /data-ciudad value="Tepic" checked/)
   assert.match(campoCiudades({}, { ciudad_marketplace: 'Tepic' }, String), /name="ciudad_marketplace" value="Tepic"/)
+})
+
+test('1.40.1: pegar la llave basta; se prueba antes de guardarla y se enciende sola', async () => {
+  const db = abrirBase(':memory:')
+  const ajustes = crearAjustes(db)
+  let falla = null
+  const usadas = []
+  const fabrica = (p) => ({ nombre: p.proveedor, modelo: p.modelo, chat: async () => { usadas.push(p.llave); if (falla) throw new Error(falla); return { texto: 'OK', llamadas: [], uso, modelo: p.modelo } } })
+  const { creditos, obrero } = crearProveedores({ ajustes, db, fabrica })
+  const claude = 'sk-ant-api03-deprueba00000000'
+  falla = '401 invalid x-api-key'
+  await assert.rejects(creditos.activar(claude), /no reconoce esa llave/)
+  assert.equal(ajustes.llave('anthropic') || '', '')
+  assert.equal(ajustes.general().creditos.uso, 'no')
+  falla = null
+  assert.deepEqual(await creditos.activar(`  ${claude}\n`), { quien: 'claude', nombre: 'Claude', conCredito: true })
+  assert.equal(usadas.at(-1), claude)
+  assert.equal(ajustes.llave('anthropic'), claude)
+  assert.equal(ajustes.general().creditos.uso, 'primero')
+  assert.equal(obrero.nombre, 'claude')
+  // La llave sirve pero todavía no hay crédito: se guarda y espera.
+  falla = 'OpenAI respondió 429: credit_balance_exhausted'
+  assert.equal((await creditos.activar('sk-proj-deprueba0000000000')).conCredito, false)
+  assert.deepEqual(creditos.estado().map((x) => [x.quien, x.sirve, x.sin_saldo, x.renueva]), [['claude', true, false, null], ['openai', false, true, null]])
+  for (const mala of ['hola', 'sk-or-v1-deprueba000000000', 'sk-ant-admin01-deprueba000', 'sk-admin-deprueba000000000']) await assert.rejects(creditos.activar(mala), /llave/)
+})
+
+test('1.40.1: en automático nunca pasa de un mes de crédito en 31 días', () => {
+  let t = Date.parse('2026-12-23T18:00:00Z')
+  const db = abrirBase(':memory:')
+  const ajustes = crearAjustes(db)
+  ajustes.guardarLlave('anthropic', 'sk-ant-api03-deprueba00000000')
+  ajustes.guardarGeneral({ creditos: { uso: 'primero', claude: { usd: 10 } } })
+  const c = crearCreditos({ ajustes, db, construir: () => ({}), ahora: () => t })
+  db.prepare("INSERT INTO creditos_uso (quien, usd, creado) VALUES ('claude', 10, ?)").run(fechaSql(t))
+  assert.equal(c.sirve('claude'), false)
+  t += 15 * 86400e3
+  assert.equal(c.sirve('claude'), false)
+  t += 17 * 86400e3
+  assert.equal(c.sirve('claude'), true)
 })

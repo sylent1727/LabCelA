@@ -453,6 +453,9 @@ a { color: var(--acento); }
 .rec-acciones { flex-wrap: wrap; align-items: center; gap: .5rem; }
 .rec-acciones input { flex: 1; min-width: 12rem; }
 a.boton { display: inline-block; padding: .4rem .9rem; border-radius: 6px; text-decoration: none; }
+#d-credito a.boton { border: 1px solid var(--borde); color: inherit; }
+.cr-fila { padding: .6rem 0; border-top: 1px solid var(--borde); }
+.cr-fila .fila { margin-top: .4rem; }
 a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .rec-texto { white-space: pre-wrap; font: inherit; margin: .3rem 0 0; }
 /* Mapa de ventanas (1.25) */

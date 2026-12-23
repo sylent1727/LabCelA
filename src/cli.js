@@ -15,6 +15,8 @@
 //   node src/cli.js turn --urls "turn:dominio:3478?transport=udp,turn:dominio:3478?transport=tcp" --secreto-de /etc/turnserver.conf|-
 //        guarda (cifrado) el relevo de las llamadas; el secreto se lee de static-auth-secret y nunca se imprime.
 //        node src/cli.js turn --quitar   lo borra.   (Lo hace solo despliegue/instalar-turn.sh.)
+//   node src/cli.js gestor --llave-de <archivo>|-   guarda (cifrada) la llave que el gestor de IAs del VPS le dio a LabCel; nunca se
+//        imprime. node src/cli.js gestor --quitar   la borra.
 //   node src/cli.js ventanas-acceso abrir|cerrar <persona> <agente> <sesión>  |  ventanas-acceso listar [persona]
 //        abre o cierra a una persona una sesión compartida (fuera de admin/dev nadie ve ninguna hasta abrírsela)
 import crypto from 'node:crypto'
@@ -114,6 +116,14 @@ try {
       }
       ajustes.guardarTurn({ urls, secreto })
       console.log(`Relevo de llamadas guardado: ${urls.join(', ')}. Las llamadas nuevas ya lo usan.`)
+      break
+    }
+    case 'gestor': {
+      const ajustes = crearAjustes(db, config.datos)
+      const archivo = valor('--llave-de')
+      if (!archivo && !bandera('--quitar')) throw new Error('Falta --llave-de <archivo> (o - para la entrada estándar), o --quitar')
+      ajustes.guardarLlave('gestor', bandera('--quitar') ? '' : fs.readFileSync(archivo === '-' ? 0 : archivo, 'utf8'))
+      console.log(bandera('--quitar') ? 'Llave del gestor quitada.' : 'Llave del gestor guardada. LabCel la usa sola en menos de 10 minutos.')
       break
     }
     case 'respaldar': {

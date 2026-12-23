@@ -20,7 +20,7 @@ export function iniciarGastos({ api, $, esc }) {
   // El crédito mensual que ya viene en los planes de Claude y ChatGPT: lo que no se use se pierde.
   const creditos = (lista) => (lista?.length ? `<div class="tarjeta"><strong>Crédito mensual de los planes</strong><p class="tenue">Ya viene pagado en los planes de Claude y ChatGPT, y lo que no se usa se pierde cuando se renueva.</p>
     ${lista.map((x) => `<div class="g-fila"><span>${esc(x.nombre)}</span><span class="g-riel"><span style="width:${x.usd ? Math.min(100, (x.gastado / x.usd) * 100) : 0}%"></span></span><strong>${dinero(x.gastado)} de ${dinero(x.usd)}</strong></div>
-      <p class="tenue">${x.error ? `Ahora no contesta: ${esc(x.error)}` : `Se renueva el ${dia(x.renueva)}.`}</p>`).join('')}</div>` : '')
+      <p class="tenue">${x.sin_saldo ? 'La cuenta dice que no tiene crédito ahora. LabCel vuelve a intentar solo cada 6 horas.' : x.error ? `Ahora no contesta: ${esc(x.error)}` : x.renueva ? `Se renueva el ${dia(x.renueva)}.` : 'Cuenta los últimos 31 días. Se renueva solo.'}</p>`).join('')}</div>` : '')
   // El plan de Codex no se cobra por pregunta, pero tiene un límite: en qué se va.
   const plan = (lista) => (lista?.length ? `<table class="bot-tabla g-tabla"><thead><tr><th>Preguntas al plan de Codex</th><th>Hoy</th><th>7 días</th></tr></thead><tbody>${lista.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${x.hoy}</td><td>${x.semana}</td></tr>`).join('')}</tbody></table>` : '')
 

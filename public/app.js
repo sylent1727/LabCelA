@@ -3166,22 +3166,38 @@ async function abrirDev() {
         ${llave('deepseek', 'DeepSeek directo (opcional, en lugar de OpenRouter)', 'sk-…')}
         <p class="tenue">No hace falta cuenta de API de Anthropic: con la llave de OpenRouter la cabeza puede ser Claude (se paga por uso desde el mismo saldo de OpenRouter). El plan Pro/Max es personal y no puede mover una app para varias personas. Sin llave, todo lo decide el obrero (DeepSeek, o Codex con el plan del dueño de un servidor de ventanas).</p>
       </div>
-      <div class="tarjeta"><h3>Crédito mensual de los planes</h3>
-        <p class="tenue">Los planes Max, Ultra y Team de Claude y los Pro y Business de ChatGPT incluyen crédito de API cada mes, y lo que no se usa se pierde. Lo reclama el dueño del plan: en claude.ai → Configuración → Facturación → «API credits», y en ChatGPT → Configuración → Facturación. Después se crea una llave en esa misma organización y se pega aquí. Deja apagada la recarga automática de esas cuentas: LabCel lleva su propia cuenta, pero no ve lo que gasten otros programas con el mismo crédito.</p>
-        <label class="campo">Cuándo usarlo <select id="d-cr-uso">${[['no', 'No usarlo'], ['primero', 'Primero el crédito, y al acabarse lo de siempre (Codex)'], ['respaldo', 'Solo cuando lo de siempre no pueda contestar']].map(([v, t]) => `<option value="${v}"${a.creditos.uso === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-        <div class="rejilla">${[['claude', 'Claude', 'anthropic', 'sk-ant-…', ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']], ['openai', 'OpenAI', 'openai', 'sk-…', ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']]].map(([q, nombre, n, ayuda, modelos]) => {
-          const x = a.creditos[q]
+      <div class="tarjeta" id="d-credito"><h3>Crédito mensual de los planes</h3>
+        <p class="tenue">Los planes de Claude y ChatGPT incluyen crédito cada mes, y lo que no se usa se pierde. LabCel lo gasta primero y sigue con Codex cuando se acaba.</p>
+        <div class="cr-fila"><label class="fila"><input type="checkbox" id="d-cr-gestor"${a.creditos.gestor ? ' checked' : ''}> <strong>Usar el gestor de IAs del VPS</strong> <span class="etiqueta">${!a.gestor.hay ? 'No está en esta máquina' : a.gestor.error === 'llave' ? 'Pide una llave' : a.gestor.error === 'sin crédito' ? 'Conectado, sin Claude ni OpenAI' : a.gestor.error ? 'Con falla' : a.creditos.gestor ? 'Conectado' : 'Apagado'}</span></label>
+          <p class="tenue">${a.gestor.error === 'llave' ? 'El gestor está, pero todavía no conoce a LabCel. Quien lo administra le da de alta un proyecto «labcel-ia» y guarda su llave en el servidor con: <code>node src/cli.js gestor --llave-de archivo</code>' : 'Es el mismo que usan los otros proyectos del VPS: ya tiene las llaves guardadas, así que no hay que pegar nada.'}</p>
+          ${a.creditos_estado.filter((y) => y.gestor).map((e) => `<p><strong>${esc(e.nombre)}</strong> <span class="etiqueta">${!e.encendido ? 'Apagado' : e.sin_saldo ? 'Sin crédito por ahora' : e.sirve ? 'Funcionando' : e.error ? 'Con falla' : 'Se usó completo'}</span> <span class="tenue">LabCel lleva ${e.gastado.toFixed(2)} de ${e.usd} dólares.${e.sin_saldo ? ' Vuelve a intentar solo cada 6 horas.' : e.error ? ` ${esc(e.error)}` : ''}</span></p>`).join('')}</div>
+        <details${a.creditos_estado.some((y) => y.gestor && y.encendido) ? '' : ' open'}><summary>Otra forma: pegar una llave</summary>
+        <p class="tenue">El dueño del plan lo hace una sola vez.</p>
+        ${[['claude', 'Claude', 'https://claude.ai/settings/billing', 'https://platform.claude.com/settings/keys'], ['openai', 'OpenAI (ChatGPT)', 'https://chatgpt.com/settings/billing', 'https://platform.openai.com/api-keys']].map(([q, nombre, reclamar, crear]) => {
           const e = a.creditos_estado.find((y) => y.quien === q)
-          const elegir = (k) => `<select data-cr="${q}.${k}">${[...new Set([...modelos, x[k]])].map((m) => `<option${x[k] === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`
-          return `<div class="columna">${llave(n, `${nombre}: llave de API`, ayuda)}
-            <label class="campo">Crédito al mes (dólares) <input type="number" min="0" max="1000" step="1" data-cr="${q}.usd" value="${x.usd}"></label>
-            <label class="campo">Día en que se renueva (1 a 28) <input type="number" min="1" max="28" step="1" data-cr="${q}.dia" value="${x.dia}"></label>
-            <label class="campo">Modelo para contestar ${elegir('modelo')}</label>
-            <label class="campo">Modelo para lo que LabCel lee solo ${elegir('modelo_auto')}</label>
-            <p class="tenue">${e ? `Usado en LabCel: ${e.gastado} de ${e.usd} dólares. Se renueva el ${esc(e.renueva)}.${e.error ? ` Última falla: ${esc(e.error)}` : ''}` : 'Sin llave todavía.'}</p>
-            <button type="button" data-cr-probar="${q}"${e ? '' : ' disabled'}>Probar ${nombre}</button></div>`
-        }).join('')}</div>
-        <div class="fila"><button id="d-cr-guardar" class="primario">Guardar</button><span id="d-cr-res" class="tenue"></span></div>
+          const estado = !e || a.creditos.uso === 'no' ? 'Sin activar' : e.sin_saldo ? 'Sin crédito por ahora' : e.sirve ? 'Funcionando' : e.error ? 'Con falla' : 'Se usó completo'
+          const detalle = !e ? '' : `Van ${e.gastado.toFixed(2)} de ${e.usd} dólares.${e.sin_saldo ? ' LabCel vuelve a intentar solo cada 6 horas; si es la primera vez, revisa que ya se haya reclamado.' : e.error ? ` ${esc(e.error)}` : e.renueva ? ` Se renueva el ${esc(e.renueva)}.` : ''}`
+          return `<div class="cr-fila"><strong>${nombre}</strong> <span class="etiqueta">${estado}</span> <span class="tenue">${detalle}</span>
+            ${e && !e.sin_saldo ? '' : `<div class="fila"><a class="boton" href="${reclamar}" target="_blank" rel="noopener">1. Reclamar el crédito</a><a class="boton" href="${crear}" target="_blank" rel="noopener">2. Crear la llave</a></div>`}</div>`
+        }).join('')}
+        <label class="campo">3. Pega aquí la llave, de Claude o de OpenAI <input type="password" id="d-cr-llave" autocomplete="off" spellcheck="false" placeholder="sk-…"></label>
+        <div class="fila"><button type="button" id="d-cr-activar" class="primario">Activar</button><span id="d-cr-res" class="tenue" role="status">Al pegarla, LabCel reconoce de quién es, la prueba y la activa.</span></div>
+        </details>
+        <details id="d-cr-opciones"><summary>Opciones</summary>
+          <p class="tenue">No hace falta cambiar nada. Si esa cuenta tiene además crédito comprado o recarga automática, escribe aquí la cantidad exacta que incluye el plan: LabCel se detiene ahí, pero no ve lo que gasten otros programas.</p>
+          <label class="campo">Cuándo usarlo <select id="d-cr-uso">${[['no', 'No usarlo'], ['primero', 'Primero el crédito, y al acabarse lo de siempre (Codex)'], ['respaldo', 'Solo cuando lo de siempre no pueda contestar']].map(([v, t]) => `<option value="${v}"${a.creditos.uso === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+          <div class="rejilla">${[['claude', 'Claude', ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']], ['openai', 'OpenAI', ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']]].map(([q, nombre, modelos]) => {
+            const x = a.creditos[q]
+            const elegir = (k) => `<select data-cr="${q}.${k}">${[...new Set([...modelos, x[k]])].map((m) => `<option${x[k] === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`
+            return `<div class="columna"><strong>${nombre}</strong>
+              <label class="campo">Crédito al mes (dólares) <input type="number" min="0" max="1000" step="1" data-cr="${q}.usd" value="${x.usd}"></label>
+              <label class="campo">Día en que se renueva (vacío = automático) <input type="number" min="1" max="28" step="1" data-cr="${q}.dia" value="${x.dia || ''}"></label>
+              <label class="campo">Modelo para contestar ${elegir('modelo')}</label>
+              <label class="campo">Modelo para lo que LabCel lee solo ${elegir('modelo_auto')}</label>
+              ${a.creditos_estado.some((y) => y.quien === q) ? `<button type="button" class="chico" data-cr-quitar="${q === 'claude' ? 'anthropic' : 'openai'}">Quitar la llave de ${nombre}</button>` : ''}</div>`
+          }).join('')}</div>
+          <button type="button" id="d-cr-guardar">Guardar opciones</button>
+        </details>
       </div>
       <div class="tarjeta"><h3>Modelos</h3>
         <div class="rejilla">
@@ -3238,7 +3254,7 @@ async function abrirDev() {
     const guardar = async () => {
       const llaves = {}
       $$('[data-llave]', c).forEach((i) => i.value.trim() && (llaves[i.dataset.llave] = i.value.trim()))
-      const creditos = { uso: $('#d-cr-uso', c).value, claude: {}, openai: {} }
+      const creditos = { uso: $('#d-cr-uso', c).value, gestor: $('#d-cr-gestor', c).checked, claude: {}, openai: {} }
       $$('[data-cr]', c).forEach((i) => { const [q, k] = i.dataset.cr.split('.'); creditos[q][k] = i.type === 'number' ? Number(i.value) : i.value })
       await api('PUT', '/api/dev/ajustes', {
         llaves,
@@ -3290,10 +3306,35 @@ async function abrirDev() {
     }
     $('#d-guardar', c).addEventListener('click', guardarYVer)
     $('#d-cr-guardar', c).addEventListener('click', guardarYVer)
-    $$('[data-cr-probar]', c).forEach((b) => b.addEventListener('click', async () => {
-      $('#d-cr-res', c).textContent = 'Probando…'
-      const r = await api('POST', '/api/dev/probar', { credito: b.dataset.crProbar }).catch((e) => ({ ok: false, error: e.message }))
-      $('#d-cr-res', c).textContent = r.ok ? `${r.modelo} respondió en ${r.ms} ms` : `Error: ${r.error}`
+    $('#d-cr-gestor', c).addEventListener('change', guardarYVer)
+    const llaveCredito = $('#d-cr-llave', c)
+    const activarCredito = async () => {
+      const boton = $('#d-cr-activar', c)
+      const res = $('#d-cr-res', c)
+      const valor = llaveCredito.value.trim()
+      if (!valor || boton.disabled) return llaveCredito.focus()
+      boton.disabled = true
+      res.textContent = 'Probando la llave…'
+      try {
+        const r = await api('POST', '/api/dev/creditos/activar', { llave: valor })
+        await refrescarYo()
+        await abrirDev()
+        $('#d-cr-res').textContent = r.conCredito ? `Listo: la llave de ${r.nombre} funciona y LabCel ya la está usando.` : `La llave de ${r.nombre} sirve y quedó guardada, pero esa cuenta todavía no tiene crédito. Falta reclamarlo; LabCel empieza a usarlo solo cuando llegue.`
+        $('#d-cr-res').closest('details').open = true
+        $('#d-credito').scrollIntoView({ block: 'nearest' })
+      } catch (e) {
+        res.textContent = e.message
+        boton.disabled = false
+      }
+    }
+    $('#d-cr-activar', c).addEventListener('click', activarCredito)
+    llaveCredito.addEventListener('paste', () => setTimeout(activarCredito))
+    llaveCredito.addEventListener('keydown', (e) => e.key === 'Enter' && activarCredito())
+    $$('[data-cr-quitar]', c).forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('¿Quitar esta llave? LabCel deja de usar ese crédito.')) return
+      await api('PUT', '/api/dev/ajustes', { llaves: { [b.dataset.crQuitar]: '' } }).catch((e) => alert(e.message))
+      await refrescarYo()
+      abrirDev()
     }))
     $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-ahorro', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
