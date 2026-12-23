@@ -211,6 +211,28 @@ export function bancoFotos(db) {
 }
 
 // ---------- mensajes ----------
+// Todas las cuentas que reportan, con o sin chats (1.35): qué pasó en su última lectura y cómo se leen.
+function lecturaBots(db, conChats) {
+  const cambios = new Map(db.prepare('SELECT cuenta, ajustes FROM bots_control').all().map((f) => [f.cuenta, leer(f.ajustes, {})]))
+  const cuentas = new Map()
+  for (const pc of db.prepare('SELECT nombre, visto, reporte FROM bots_pcs ORDER BY visto').all()) {
+    for (const c of leer(pc.reporte, {}).cuentas || []) {
+      const cambio = cambios.get(c.nombre) || {}
+      const a = { ...(c.ajustes || {}), ...cambio }
+      cuentas.set(c.nombre, {
+        cuenta: c.nombre, nombre_fb: c.nombre_fb || '', pc: pc.nombre, chats: conChats.get(c.nombre) || 0,
+        modo: a.modo_mensajes || (a.mensajes_bot === false ? 'lista' : 'contesta'), tope: a.max_auto_resp_dia ?? null,
+        releyendo: !!cambio.releer && cambio.releer !== (c.ajustes?.releer || 0),
+        version_vieja: !c.lectura, ...(c.lectura || { estado: 'sin_datos', motivo: 'La PC de esta cuenta todavía no usa la versión nueva de los bots.', ts: 0, filas: 0, abiertos: 0, nuevos: 0 }),
+        modo_real: c.lectura?.modo || '',
+      })
+    }
+  }
+  for (const c of cuentas.values()) { c.modo = valorModo(cambios.get(c.cuenta)) || c.modo_real || c.modo }
+  return [...cuentas.values()].sort((a, b) => a.cuenta.localeCompare(b.cuenta))
+}
+const valorModo = (c) => c?.modo_mensajes || (c?.mensajes_bot === false ? 'lista' : c?.mensajes_bot === true ? 'contesta' : '')
+
 export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false } = {}) {
   const filtros = []
   const args = []
@@ -223,9 +245,10 @@ export function chatsBots(db, { cuenta = '', buscar = '', soloCompras = false } 
   if (soloCompras) chats = chats.filter((c) => c.compra)
   const ultimo = db.prepare('SELECT texto, autor, direccion FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? ORDER BY ts DESC, id DESC LIMIT 1')
   const autor = db.prepare("SELECT autor FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? AND direccion = 'in' AND autor <> '' ORDER BY ts DESC LIMIT 1")
-  const cuentas = db.prepare('SELECT cuenta, COUNT(DISTINCT conv_id) AS chats FROM bots_mensajes GROUP BY cuenta ORDER BY cuenta').all()
+  const conChats = new Map(db.prepare('SELECT cuenta, COUNT(DISTINCT conv_id) AS chats FROM bots_mensajes GROUP BY cuenta').all().map((c) => [c.cuenta, c.chats]))
   return {
-    cuentas,
+    cuentas: [...conChats].map(([c, n]) => ({ cuenta: c, chats: n })).sort((a, b) => a.cuenta.localeCompare(b.cuenta)),
+    lectura: lecturaBots(db, conChats),
     chats: chats.slice(0, 200).map((c) => {
       const u = ultimo.get(c.cuenta, c.conv_id)
       return { ...c, compra: !!c.compra, autor: autor.get(c.cuenta, c.conv_id)?.autor || u?.autor || '', ultimo_texto: u?.texto || '', ultimo_es_nuestro: u?.direccion === 'out' }
@@ -238,8 +261,11 @@ export function chatBots(db, cuenta, conv) {
   const mensajes = db.prepare('SELECT id, autor, texto, direccion, compra, categoria, ts FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? ORDER BY ts, id LIMIT 500').all(cuenta, conv)
   const salida = db.prepare(`SELECT s.id, s.texto, s.estado, s.error, s.creado, u.nombre AS quien FROM bots_salida s LEFT JOIN usuarios u ON u.id = s.usuario_id
     WHERE s.cuenta = ? AND s.conv_id = ? AND s.estado <> 'enviado' ORDER BY s.id DESC LIMIT 20`).all(cuenta, conv)
-  return { cuenta, conv_id: conv, mensajes, salida }
+  return { cuenta, conv_id: conv, mensajes, salida, solo_lista: soloVistaPrevia(conv) }
 }
+
+// Chats de la lista de Marketplace (modo «lista»): el bot no los abrió, así que no hay número de chat a donde escribir.
+export const soloVistaPrevia = (conv) => /^lista-/.test(String(conv))
 
 // Escribir desde LabCel: lo manda la PC de los bots en la siguiente vuelta de mensajes de esa cuenta.
 export function responderChatBots(db, usuario, cuenta, conv, texto) {
@@ -247,6 +273,7 @@ export function responderChatBots(db, usuario, cuenta, conv, texto) {
   texto = String(texto || '').trim()
   if (!RX_CUENTA.test(cuenta)) throw error(400, 'Cuenta no válida')
   if (!texto) throw error(400, 'Escribe el mensaje')
+  if (soloVistaPrevia(conv)) throw error(409, 'De este chat solo se ve el último mensaje: para contestar desde aquí, cambia la cuenta a «Leer completos» o contesta en Facebook')
   if (texto.length > 2000) throw error(400, 'El mensaje es demasiado largo (máximo 2,000 caracteres)')
   if (!db.prepare('SELECT 1 FROM bots_mensajes WHERE cuenta = ? AND conv_id = ? LIMIT 1').get(cuenta, conv)) throw error(404, 'Ese chat no existe')
   const id = Number(db.prepare('INSERT INTO bots_salida (cuenta, conv_id, texto, usuario_id) VALUES (?, ?, ?, ?)').run(cuenta, conv, texto, usuario.id).lastInsertRowid)

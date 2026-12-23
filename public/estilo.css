@@ -583,3 +583,16 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .ll-dispositivos select { padding: .4rem .5rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); min-width: 0; }
 .ll-dispositivos p { grid-column: 1 / -1; margin: 0; }
 #ll-dispositivos-boton.activo { border-color: var(--acento); color: var(--acento); }
+
+/* Bots → Mensajes: cómo se lee cada perfil (1.35) */
+.bots-lectura { margin-bottom: .8rem; }
+.bots-lectura summary { cursor: pointer; }
+.bots-lectura-lista { display: grid; margin: .5rem 0; }
+.bot-lectura { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: .8rem; align-items: start; padding: .6rem 0; border-top: 1px solid var(--borde); }
+.bot-lectura label { display: flex; flex-direction: column; gap: .2rem; }
+.bot-lectura strong { text-transform: capitalize; }
+#bots-lectura-general { flex-wrap: wrap; gap: .8rem; border-top: 1px solid var(--borde); padding-top: .7rem; }
+#bots-lectura-general input { width: 5rem; }
+.bot-lectura select, #bots-lectura-general input { padding: .4rem .5rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); }
+.bots-dialogo select { padding: .45rem .55rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); }
+@container (max-width: 760px) { .bot-lectura { grid-template-columns: 1fr; } }

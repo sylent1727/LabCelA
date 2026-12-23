@@ -55,7 +55,7 @@ function huellaApp() {
 }
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null, llamadas = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null, llamadas = null, vozLocal = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -1283,6 +1283,20 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
   const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
 
+  // ---------- transcripción en cada computadora (1.35, src/voz-local.js) ----------
+  ruta('GET', '/api/voz-local', async (req, res) => {
+    if (!vozLocal) throw error(503, 'La transcripción en la computadora no está disponible en este servidor')
+    json(res, 200, vozLocal.estado())
+  })
+  const archivoVoz = async (req, res, { p }) => {
+    const a = vozLocal?.archivo([p.carpeta, p.sub, p.archivo].filter(Boolean).join('/'))
+    if (!a) throw error(404, 'No existe')
+    res.writeHead(200, { 'content-type': a.tipo, 'content-length': a.bytes, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' })
+    fs.createReadStream(a.ruta).pipe(res)
+  }
+  ruta('GET', '/api/voz-local/:carpeta/:archivo', archivoVoz)
+  ruta('GET', '/api/voz-local/:carpeta/:sub/:archivo', archivoVoz)
+
   // ---------- llamadas del equipo (1.34, src/llamadas.js) ----------
   const conLlamadas = () => { if (!llamadas) throw error(503, 'Las llamadas no están disponibles'); return llamadas }
   ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
@@ -1307,7 +1321,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { max: 16 * 1024 * 1024 })
   ruta('POST', '/api/llamadas/:id/ia', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().ia(u, p.id, cuerpo.activo === true)))
   ruta('POST', '/api/llamadas/:id/ia/contestar', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().contestar(u, p.id, cuerpo.pregunta)))
-  ruta('POST', '/api/llamadas/:id/texto', async (req, res, { u, p, cuerpo }) => json(res, 200, { linea: conLlamadas().texto(u, p.id, cuerpo.texto) }))
+  ruta('POST', '/api/llamadas/:id/texto', async (req, res, { u, p, cuerpo }) => json(res, 200, { linea: cuerpo.voz === true ? conLlamadas().dicho(u, p.id, cuerpo.texto) : conLlamadas().texto(u, p.id, cuerpo.texto) }))
   ruta('POST', '/api/llamadas/:id/guia', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().guia(u, p.id, cuerpo)))
   ruta('POST', '/api/llamadas/:id/preguntar', async (req, res, { u, p, cuerpo }) => json(res, 200, await conLlamadas().preguntar(u, p.id, cuerpo.pregunta)))
   ruta('POST', '/api/llamadas/:id/resumen', async (req, res, { u, p }) => json(res, 200, await conLlamadas().resumen(u, p.id)))
@@ -1449,7 +1463,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     res.writeHead(200, {
       'content-type': TIPOS[path.extname(archivo)] || 'application/octet-stream',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
+      // Solo el hilo que transcribe puede usar WebAssembly (1.35); la página sigue igual de cerrada.
+      'content-security-policy': archivo === path.join(publicoDir, 'voz-local-obrero.js')
+        ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
+        : "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
     })
     fs.createReadStream(archivo).pipe(res)
   }

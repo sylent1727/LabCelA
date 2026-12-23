@@ -12,7 +12,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
     for (const s of ['perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
     if (seccion === 'fotos') pintarFotos()
-    if (seccion === 'mensajes') pintarChats()
+    if (seccion === 'mensajes') { pintarChats(); pintarGeneralLectura().catch(() => {}) }
     if (seccion === 'mejora') pintarMejora()
   }
 
@@ -54,6 +54,40 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     pintarFotos()
   }
 
+  // ---------- cómo se leen los mensajes (1.35) ----------
+  const MODOS_LECTURA = {
+    contesta: ['La IA lee y contesta', 'Abre los chats nuevos (quedan como leídos), la IA contesta y los manda al CRM.'],
+    leer: ['Leer completos, sin contestar', 'Abre los chats para traer la conversación: en Facebook quedan como leídos. Nadie contesta por ella.'],
+    lista: ['Solo ver el último mensaje', 'No abre nada: en Facebook siguen sin leer. Aquí se ve solo el último mensaje de cada chat.'],
+    apagado: ['No leer', 'No entra a sus mensajes.'],
+  }
+  const CLASE_LECTURA = { bien: 'ok', mal: 'mal' }
+  const TEXTO_LECTURA = { bien: 'Bien', aviso: 'Revisar', mal: 'Con problema', sin_datos: 'Sin datos', apagado: 'Apagado' }
+
+  function pintarLectura(lista) {
+    e.lectura = lista
+    const n = (x) => lista.filter((c) => c.estado === x).length
+    $('#bots-lectura-resumen').textContent = lista.length ? `${n('bien')} bien${n('aviso') ? ` · ${n('aviso')} por revisar` : ''}${n('mal') ? ` · ${n('mal')} con problema` : ''}${n('sin_datos') ? ` · ${n('sin_datos')} sin datos` : ''}` : 'todavía no reporta ninguna PC'
+    const caja = $('#bots-lectura-lista')
+    if (caja.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return // no cerrar la lista mientras se elige
+    const orden = { mal: 0, aviso: 1, sin_datos: 2, bien: 3, apagado: 4 }
+    caja.innerHTML = [...lista].sort((a, b) => orden[a.estado] - orden[b.estado]).map((c) => `<div class="bot-lectura">
+        <div><strong>${esc(c.nombre_fb || c.cuenta)}</strong> <span class="bot-chip ${CLASE_LECTURA[c.estado] || ''}">${esc(TEXTO_LECTURA[c.estado] || c.estado)}</span>
+          <span class="tenue">${c.chats} ${c.chats === 1 ? 'chat' : 'chats'} aquí${c.ts ? ` · leído ${esc(horaLocal(new Date(c.ts * 1000).toISOString()))}` : ''}</span>
+          <div class="${c.estado === 'mal' ? 'bot-detalle' : 'tenue'}">${esc(c.motivo)}</div></div>
+        <label><select data-lectura-modo="${esc(c.cuenta)}" title="${esc(MODOS_LECTURA[c.modo]?.[1] || '')}">${Object.entries(MODOS_LECTURA).map(([k, [t]]) => `<option value="${k}"${k === c.modo ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          <small class="tenue">${esc(MODOS_LECTURA[c.modo]?.[1] || '')}</small></label>
+        <button type="button" data-lectura-releer="${esc(c.cuenta)}" ${c.releyendo || c.modo === 'apagado' ? 'disabled' : ''} title="Vuelve a revisar sus chats y trae otra vez el último mes">${c.releyendo ? 'Pedido…' : 'Volver a leer'}</button></div>`).join('') || '<p class="tenue">Cuando una PC de los bots reporte, aquí salen sus perfiles.</p>'
+  }
+
+  async function pintarGeneralLectura() {
+    const { general } = await api('GET', '/api/bots')
+    const a = { ...(general.actual || {}), ...(general.cambiado || {}) }
+    const f = $('#bots-lectura-general')
+    f.chats_por_vuelta.value = a.chats_por_vuelta ?? 30
+    f.dias_chat_viejo.value = a.dias_chat_viejo ?? 3
+  }
+
   // ---------- mensajes ----------
   async function pintarChats() {
     const q = new URLSearchParams()
@@ -62,19 +96,28 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
     if ($('#bots-msg-compras').checked) q.set('compras', '1')
     try {
       const d = await api('GET', `/api/bots/mensajes?${q}`)
+      pintarLectura(d.lectura || [])
       const sel = $('#bots-msg-cuenta')
       const elegida = sel.value
-      sel.innerHTML = `<option value="">Todas las cuentas</option>${d.cuentas.map((c) => `<option value="${esc(c.cuenta)}">${esc(c.cuenta)} (${c.chats})</option>`).join('')}`
+      sel.innerHTML = `<option value="">Todas las cuentas</option>${[...new Map([...(d.lectura || []), ...d.cuentas].map((c) => [c.cuenta, c.chats])).entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([c, n]) => `<option value="${esc(c)}">${esc(c)} (${n})</option>`).join('')}`
       sel.value = elegida
       $('#bots-chats').innerHTML = d.chats.length
         ? d.chats.map((c) => `<button type="button" class="bot-chat${e.chat && e.chat.cuenta === c.cuenta && e.chat.conv === c.conv_id ? ' activo' : ''}" data-bot-chat="${esc(c.cuenta)}" data-conv="${esc(c.conv_id)}">
             <span class="fila"><strong>${esc(c.autor || 'Cliente')}</strong>${c.compra ? '<span class="etiqueta ok">compra</span>' : ''}<span class="tenue bot-chat-hora">${esc(horaLocal(c.ultimo))}</span></span>
-            <span class="tenue">${esc(c.cuenta)} · ${c.n} mensajes</span>
+            <span class="tenue">${esc(c.cuenta)} · ${c.n} ${c.n === 1 ? 'mensaje' : 'mensajes'}</span>
             <span class="bot-chat-ultimo">${c.ultimo_es_nuestro ? 'Tú: ' : ''}${esc(c.ultimo_texto.slice(0, 120))}</span></button>`).join('')
-        : '<p class="tenue">Sin mensajes todavía. Llegan cuando las PCs reportan con la versión nueva (los últimos 2 días y lo que llegue después).</p>'
+        : `<p class="tenue">${esc(sinChats(d, elegida))}</p>`
     } catch (err) {
       $('#bots-chats').innerHTML = `<p class="tenue">${esc(err.message)}</p>`
     }
+  }
+
+  // Lista vacía: el motivo de esa cuenta, no un «sin mensajes» a secas.
+  function sinChats(d, cuenta) {
+    if ($('#bots-msg-buscar').value.trim() || $('#bots-msg-compras').checked) return 'Ningún chat coincide con lo que buscas.'
+    const l = cuenta && (d.lectura || []).find((c) => c.cuenta === cuenta)
+    if (l) return `Sin chats de ${l.nombre_fb || cuenta}. ${l.motivo}`
+    return 'Sin mensajes todavía. Llegan cuando las PCs de los bots reportan (el último mes y lo que llegue después).'
   }
 
   async function abrirChat(cuenta, conv) {
@@ -90,9 +133,9 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
           <span class="tenue">${esc(horaLocal(m.ts))}${m.categoria === 'labcel' ? ` · ${esc(m.autor)}` : m.categoria === 'auto' ? ' · bot' : ''}${m.compra ? ' · compra' : ''}</span></div>`).join('')}</div>
         ${d.salida.length ? `<div class="bot-salida">${d.salida.map((s) => `<div class="bot-salida-item ${s.estado}"><span>${esc(s.texto)}</span><span class="tenue">${esc(ESTADO[s.estado] || s.estado)}${s.error ? `: ${esc(s.error)}` : ''} · ${esc(s.quien || '')}</span>
           ${s.estado === 'en_cola' ? `<button type="button" data-bot-cancelar="${s.id}">Cancelar</button>` : ''}</div>`).join('')}</div>` : ''}
-        <form id="bots-responder" class="bot-responder"><textarea name="texto" rows="3" maxlength="2000" placeholder="Escribe la respuesta: sale desde el perfil de Facebook de ${esc(cuenta)}"></textarea>
+        ${d.solo_lista ? '<p class="tenue">De este chat solo se ve el último mensaje, porque el perfil está en «Solo ver el último mensaje» (así en Facebook sigue sin leer). Para ver la conversación y contestar desde aquí, cambia el perfil a «Leer completos, sin contestar».</p>' : `<form id="bots-responder" class="bot-responder"><textarea name="texto" rows="3" maxlength="2000" placeholder="Escribe la respuesta: sale desde el perfil de Facebook de ${esc(cuenta)}"></textarea>
           <button class="primario">Mandar desde el perfil</button></form>
-        <p class="tenue">Se escribe en el chat en la siguiente vuelta de mensajes de esa cuenta (puede tardar unos minutos). Si la cuenta está pausada o fuera de horario, espera.</p>`
+        <p class="tenue">Se escribe en el chat en la siguiente vuelta de mensajes de esa cuenta (puede tardar unos minutos). Si la cuenta está pausada o fuera de horario, espera.</p>`}`
       const burbujas = caja.querySelector('.bot-burbujas')
       burbujas.scrollTop = burbujas.scrollHeight
     } catch (err) {
@@ -228,6 +271,10 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
         await api('PUT', `/api/bots/banco/${b.dataset.botFoto}`, { quitada: quitar })
         return pintarFotos()
       }
+      if (b.dataset.lecturaReleer) {
+        await api('PUT', `/api/bots/cuentas/${encodeURIComponent(b.dataset.lecturaReleer)}`, { ajustes: { releer: Math.floor(Date.now() / 1000) } })
+        return pintarChats()
+      }
       if (b.dataset.botChat) return abrirChat(b.dataset.botChat, b.dataset.conv)
       if (b.dataset.botCancelar) {
         await api('DELETE', `/api/bots/salida/${b.dataset.botCancelar}`)
@@ -251,7 +298,36 @@ export function iniciarBotsExtra({ api, $, esc, aBase64 }) {
       alert(err.message)
     }
   })
+  $('#bots-lectura-lista').addEventListener('change', async (ev) => {
+    const cuenta = ev.target.dataset.lecturaModo
+    if (!cuenta) return
+    const modo = ev.target.value
+    const antes = e.lectura.find((c) => c.cuenta === cuenta)?.modo
+    const AVISO = {
+      leer: `Los chats de «${cuenta}» se van a abrir y en Facebook van a quedar como leídos: ella ya no los verá en negritas. ¿Cambiar?`,
+      contesta: `La IA va a contestar los mensajes de los clientes desde el perfil «${cuenta}» y a mandarlos al CRM. ¿Cambiar?`,
+    }
+    ev.target.blur()
+    if (AVISO[modo] && !confirm(AVISO[modo])) { ev.target.value = antes; return }
+    try {
+      await api('PUT', `/api/bots/cuentas/${encodeURIComponent(cuenta)}`, { ajustes: { modo_mensajes: modo } })
+      $('#bots-lectura-aviso').textContent = `Guardado: «${cuenta}» cambia en su siguiente vuelta de mensajes.`
+    } catch (err) {
+      alert(err.message)
+    }
+    pintarChats()
+  })
   $('#p-bots').addEventListener('submit', async (ev) => {
+    if (ev.target.id === 'bots-lectura-general') {
+      ev.preventDefault()
+      const f = ev.target
+      try {
+        await api('PUT', '/api/bots/general', { ajustes: { chats_por_vuelta: Number(f.chats_por_vuelta.value), dias_chat_viejo: Number(f.dias_chat_viejo.value) } })
+        $('#bots-lectura-aviso').textContent = 'Guardado: aplica desde la siguiente vuelta.'
+      } catch (err) {
+        alert(err.message)
+      }
+    }
     if (ev.target.id === 'bots-responder') {
       ev.preventDefault()
       const texto = ev.target.texto.value.trim()

@@ -2,6 +2,8 @@
 // quien), compartir pantalla, transcripción de lo que dice cada uno, guía de la llamada y resumen con la IA.
 // Quien entra después manda la oferta a los que ya estaban; las cámaras se cambian con replaceTrack (sin renegociar).
 import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
+import { crearTranscriptor, puedeAqui, MAX_SEGUNDOS } from './voz-local.js'
+import { abrirCamaraConReintento, motivoCamara } from './camara.js'
 
 export const INTERVALO_ENTRANTES_MS = 10000
 export const GUIA_SOLA_MS = 5 * 60 * 1000
@@ -141,10 +143,11 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     // Cámara y micrófono: si no hay cámara, solo micrófono; si tampoco, entra a escuchar.
     try {
       s.local = await navigator.mediaDevices.getUserMedia({ audio: audioCon(ll.disp.micro, 'ideal'), video: videoCon(ll.disp.camara, 'ideal') })
-    } catch {
+    } catch (e) {
       try {
         s.local = await navigator.mediaDevices.getUserMedia({ audio: audioCon(ll.disp.micro, 'ideal') })
-        aviso('No se encontró la cámara (o no se dio permiso): entras solo con micrófono.')
+        aviso(`Entras solo con micrófono. ${motivoCamara(e)}`)
+        if (/^(NotReadable|Abort)Error$/.test(e?.name)) recuperarCamara(s)
       } catch {
         s.local = new MediaStream()
         aviso('Sin micrófono ni cámara (o sin permiso): entras solo a ver y escuchar.')
@@ -265,16 +268,38 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     if (s.transcribir && s.oyendo) { dejarDeEscuchar(s); escucharMiVoz(s) }
   }
 
+  // La cámara estaba ocupada al entrar: se intenta otra vez sola, sin detener la entrada a la llamada.
+  async function recuperarCamara(s) {
+    try {
+      const nueva = await abrirCamaraConReintento((v) => navigator.mediaDevices.getUserMedia({ video: v }), videoCon(ll.disp.camara, 'ideal'), { esperas: [2000, 4000, 8000] })
+      if (ll.sala !== s || s.cam) return nueva.stop()
+      s.local.addTrack(nueva)
+      s.cam = nueva
+      s.estado.camara = true
+      cambiarPistas(s)
+      aviso('')
+    } catch {}
+  }
+
+  async function encenderCamara() {
+    try {
+      await cambiarCamara($('#ll-sel-camara').value || ll.disp.camara || '')
+      aviso('')
+    } catch (e) {
+      aviso(motivoCamara(e))
+    }
+  }
+
   async function cambiarCamara(id) {
     ll.disp.camara = id
     guardarDisp()
     const s = ll.sala
-    if (!s || !id) return
+    if (!s) return
     // La cámara anterior se suelta primero (algunas computadoras no abren dos a la vez).
     const habia = !!s.cam
     if (s.cam) { s.local.removeTrack(s.cam); s.cam.stop(); s.cam = null }
     try {
-      const nueva = (await navigator.mediaDevices.getUserMedia({ video: videoCon(id) })).getVideoTracks()[0]
+      const nueva = await abrirCamaraConReintento((v) => navigator.mediaDevices.getUserMedia({ video: v }), videoCon(id))
       if (ll.sala !== s) return nueva.stop()
       s.local.addTrack(nueva)
       s.cam = nueva
@@ -570,7 +595,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       el.disabled = !hay
     }
     b('#ll-micro', s.estado.micro, 'mic', 'mic-no', 'Silenciar micrófono', 'Activar micrófono', !!s.mic)
-    b('#ll-camara', s.estado.camara, 'video', 'video-no', 'Apagar cámara', 'Encender cámara', !!s.cam)
+    b('#ll-camara', s.estado.camara, 'video', 'video-no', 'Apagar cámara', 'Encender cámara')
     $('#ll-pantalla').innerHTML = icono('pantalla')
     $('#ll-pantalla').classList.toggle('activo', s.estado.pantalla)
     $('#ll-pantalla').title = s.estado.pantalla ? 'Dejar de compartir la pantalla' : 'Compartir mi pantalla'
@@ -593,6 +618,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     const antes = s.transcribir
     s.transcribir = !!activo
     pintarControles()
+    if (antes !== s.transcribir) s.sinLocal = false
     if (por && antes !== s.transcribir) agregarNota(`${por} ${s.transcribir ? 'encendió' : 'apagó'} la transcripción.`)
     if (s.transcribir) escucharMiVoz(s)
     else dejarDeEscuchar(s)
@@ -610,10 +636,28 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       return agregarNota('No pude usar tu micrófono para transcribir.')
     }
     s.micTranscribir = mic
+    // 1.35: primero en esta computadora (gratis). Si no puede, el servidor si tiene llave; si no, el navegador.
+    const conServidor = (motivo) => {
+      s.transcriptor?.cerrar()
+      s.transcriptor = null
+      s.sinLocal = true
+      console.warn('transcripción en esta computadora', motivo)
+      if (ll.sala === s && s.transcribir) agregarNota(`Tu voz no se está transcribiendo en esta computadora: ${motivo}.`)
+    }
+    if (!s.sinLocal && puedeAqui()) {
+      s.transcriptor = crearTranscriptor({
+        estado: () => api('GET', '/api/voz-local'),
+        alTexto: (texto) => { if (ll.sala === s) api('POST', `/api/llamadas/${s.id}/texto`, { texto, voz: true }).catch((e) => console.warn('transcripción', e.message)) },
+        alAviso: agregarNota,
+        alFallar: conServidor,
+      })
+      s.transcriptor.preparar()
+    }
     while (ll.sala === s && s.transcribir && !control.signal.aborted) {
       if (!s.estado.micro) { await new Promise((r) => setTimeout(r, 500)); continue }
-      const wav = await escucharTurno(mic, { signal: control.signal, pausa: 0.8, maximo: 25 })
+      const wav = await escucharTurno(mic, { signal: control.signal, pausa: 0.8, maximo: s.transcriptor ? MAX_SEGUNDOS : 25 })
       if (!wav || !s.estado.micro || control.signal.aborted || s.iaHablando || Date.now() - s.iaTermino < 1500) continue
+      if (s.transcriptor) { s.transcriptor.oir(wav); continue }
       // No se espera la respuesta para seguir escuchando.
       aBase64(new Blob([wav], { type: 'audio/wav' }))
         .then((datos) => api('POST', `/api/llamadas/${s.id}/audio`, { datos, formato: 'wav' }))
@@ -632,13 +676,15 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     s.oyendo = null
     s.micTranscribir?.cerrar()
     s.micTranscribir = null
+    s.transcriptor?.cerrar()
+    s.transcriptor = null
     s.reconocedor?.stop()
     s.reconocedor = null
   }
 
   function reconocerConNavegador(s) {
     const R = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!R || window.labcel) return agregarNota('Para transcribir en la app hace falta la llave de OpenRouter en el servidor (Modo dev → Llaves). Mientras, pueden escribir notas abajo.')
+    if (!R || window.labcel) return agregarNota('Esta computadora no pudo transcribir tu voz y el servidor no tiene llave para hacerlo. Mientras, puedes escribir notas abajo; apaga y enciende la transcripción para intentarlo otra vez.')
     const r = new R()
     r.lang = 'es-MX'
     r.continuous = true
@@ -817,7 +863,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       switch (b.id) {
         case 'll-nueva': return nueva()
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
-        case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } return
+        case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } else if (s) encenderCamara(); return
         case 'll-pantalla': return alternarPantalla()
         case 'll-dispositivos-boton': {
           const panel = $('#ll-dispositivos')
@@ -886,7 +932,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   window.addEventListener('beforeunload', () => { if (ll.sala) ll.sala.eventos?.close() })
 
   const alCambiarDisp = (fn) => async (ev) => {
-    try { await fn(ev.target.value) } catch (e) { aviso(`No se pudo cambiar: ${e.message}`); pintarDispositivos() }
+    try { await fn(ev.target.value) } catch (e) { aviso(fn === cambiarCamara ? motivoCamara(e) : `No se pudo cambiar: ${e.message}`); pintarDispositivos() }
   }
   $('#ll-sel-micro').addEventListener('change', alCambiarDisp(cambiarMicro))
   $('#ll-sel-camara').addEventListener('change', alCambiarDisp(cambiarCamara))

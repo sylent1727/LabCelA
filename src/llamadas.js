@@ -424,16 +424,21 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       return { linea }
     },
 
+    // Lo que transcribió Whisper (en el servidor o en la computadora de la persona, 1.35).
+    // Inventa frases en silencio o ruido («Gracias por ver», «Subtítulos…»): se descartan.
+    dicho(u, id, texto) {
+      const limpio = String(texto || '').trim()
+      if (!limpio || /^(\[.*\]|\(.*\)|gracias( por ver(lo)?)?\.?|subt[ií]tulos.*|¡?suscr[ií]bete.*|\.+)$/i.test(limpio)) return null
+      return api.texto(u, id, limpio)
+    },
+
     // Un pedazo de audio del micrófono de esta persona → texto (oyente del servidor; cuenta en su consumo).
     async audio(u, id, buf, formato = 'wav') {
       const l = exigir(u, id, { entrar: true })
       if (!l.transcribir) throw error(409, 'La transcripción está apagada en esta llamada')
       if (!voz) throw error(503, 'La transcripción no está disponible en este servidor')
       const r = await voz.transcribir(u, buf, formato)
-      const limpio = String(r.texto || '').trim()
-      // Whisper inventa frases en silencio o ruido («Gracias por ver», «Subtítulos…»): se descartan.
-      if (!limpio || /^(\[.*\]|\(.*\)|gracias( por ver(lo)?)?\.?|subt[ií]tulos.*|¡?suscr[ií]bete.*|\.+)$/i.test(limpio)) return { linea: null }
-      return { linea: api.texto(u, id, limpio) }
+      return { linea: api.dicho(u, id, r.texto) }
     },
 
     async guia(u, id, { objetivo } = {}) {

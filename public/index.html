@@ -279,6 +279,13 @@
             <div id="bots-fotos-lista" class="bot-fotos"></div>
           </div>
           <div id="bots-mensajes" hidden>
+            <details id="bots-lectura" class="tarjeta bots-lectura"><summary><strong>Cómo se leen los mensajes de cada perfil</strong> <span id="bots-lectura-resumen" class="tenue"></span></summary>
+              <p class="tenue">Aquí ves por qué llegan o no los chats de cada perfil y cómo quieres que se lean. Entran todos sus chats: los de sus publicaciones y los de las que hace el bot.</p>
+              <div id="bots-lectura-lista" class="bots-lectura-lista"></div>
+              <form id="bots-lectura-general" class="fila"><label>Chats que abre por vuelta <input type="number" name="chats_por_vuelta" min="5" max="40"></label>
+                <label>No abrir chats sin movimiento de hace más de (días) <input type="number" name="dias_chat_viejo" min="1" max="30"></label>
+                <button>Guardar</button><span id="bots-lectura-aviso" class="tenue"></span></form>
+            </details>
             <div class="bots-msg">
               <div class="bots-msg-lista">
                 <div class="bots-msg-filtros"><select id="bots-msg-cuenta"><option value="">Todas las cuentas</option></select>

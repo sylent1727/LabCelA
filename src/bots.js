@@ -13,13 +13,16 @@ export const PC_CAIDA_MS = 5 * 60 * 1000 // sin reporte en 5 min = la PC o el pr
 export const DIAS_EVENTOS = 30
 export const MALOS = ['sesion', 'verificacion', 'error']
 // Lo mismo que CAMPOS_CUENTA / CAMPOS_GENERAL de app/control_labcel.py.
-export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensajes_bot: 'si_no', hora_inicio: 'hora', hora_fin: 'hora', ciudad_marketplace: 'texto' }
+export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensajes_bot: 'si_no', hora_inicio: 'hora', hora_fin: 'hora', ciudad_marketplace: 'texto',
+  // Lectura de mensajes (1.35): contesta (la IA) | leer (abre los chats, no contesta) | lista (solo el último mensaje, no marca leído) | apagado
+  modo_mensajes: 'opcion:contesta|leer|lista|apagado', max_auto_resp_dia: 'num:0:100', releer: 'num:0:4102444800' }
 export const CAMPOS_GENERAL = {
   angulos: 'lista', bienvenida: 'lista', bienvenida_mp: 'lista',
   // Mejora (1.34, pestaña Bots → Mejora; el bot los aplica en app/mejora.py)
   enfoque: 'texto', enfoque_mensajes: 'texto', evitar: 'lista',
   titulo_max: 'num:12:60', titulo_palabras_max: 'num:2:10', descripcion_max: 'num:80:1000',
   modo_mejora: 'opcion:normal|explorar|aprovechar', copiar_exitosas: 'si_no',
+  chats_por_vuelta: 'num:5:40', dias_chat_viejo: 'num:1:30',
 }
 const MAX_TEXTO = 4000
 const MAX_LISTA = 30
@@ -111,7 +114,19 @@ function limpiarCuenta(c) {
     lineas: (Array.isArray(c.lineas) ? c.lineas : []).slice(-12).map((l) => corto(l, 400)),
     hoy,
     ajustes: limpiarAjustes(CAMPOS_CUENTA, c.ajustes || {}),
+    lectura: limpiarLectura(c.lectura),
     error_cuenta: c.error_cuenta ? corto(c.error_cuenta, 200) : undefined,
+  }
+}
+
+// Cómo le fue a la cuenta la última vez que se leyeron sus mensajes (app/lectura.py del bot).
+function limpiarLectura(l) {
+  if (!l || typeof l !== 'object') return null
+  const n = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0)
+  return {
+    modo: valor(CAMPOS_CUENTA.modo_mensajes, l.modo) || '',
+    estado: ['bien', 'aviso', 'mal', 'sin_datos', 'apagado'].includes(l.estado) ? l.estado : 'sin_datos',
+    motivo: corto(l.motivo, 300), ts: n(l.ts), filas: n(l.filas), abiertos: n(l.abiertos), nuevos: n(l.nuevos),
   }
 }
 

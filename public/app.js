@@ -4031,7 +4031,7 @@ function pintarBots() {
       ${c.error_cuenta ? `<p class="bot-detalle">${esc(c.error_cuenta)}</p>` : ''}
       ${c.pausa_mp ? `<p class="bot-detalle">Marketplace en pausa (${esc(c.pausa_mp.motivo)}) hasta ${esc(new Date(c.pausa_mp.hasta).toLocaleString())}</p>` : ''}
       <p class="tenue">Hoy: ${esc(hoy)}</p>
-      <p class="tenue">${c.ultima ? `Última actividad: ${esc(c.ultima.slice(5, 16))}` : 'Sin actividad en la bitácora'} · ${a.mensajes_bot === false ? 'sus mensajes los contesta ella' : 'la IA contesta sus mensajes'}${a.hora_inicio !== undefined ? ` · de ${a.hora_inicio} a ${a.hora_fin} h` : ''}</p>
+      <p class="tenue">${c.ultima ? `Última actividad: ${esc(c.ultima.slice(5, 16))}` : 'Sin actividad en la bitácora'} · ${({ contesta: 'la IA contesta sus mensajes', leer: 'sus mensajes se leen completos; contesta ella', lista: 'sus mensajes los contesta ella', apagado: 'sus mensajes no se leen' })[modoMensajes(c, a)]}${a.hora_inicio !== undefined ? ` · de ${a.hora_inicio} a ${a.hora_fin} h` : ''}</p>
       ${Object.keys(c.cambiado || {}).length ? '<span class="etiqueta">Con cambios desde LabCel</span>' : ''}
       <div class="fila"><button type="button" data-bot-pausa="${esc(c.nombre)}" data-pausar="${c.pausada ? '0' : '1'}">${c.pausada ? 'Reanudar' : 'Pausar'}</button>
         <button type="button" data-bot-editar="${esc(c.nombre)}">Editar mensajes y horario</button></div>
@@ -4043,6 +4043,8 @@ function pintarBots() {
     ? `<ul class="bots-eventos">${d.eventos.map((e) => `<li><span class="tenue">${esc(haceSql(e.creado))}</span> <strong>${esc(e.cuenta)}</strong> ${esc(NOMBRES[e.estado] || e.estado)}${MALOS_BOT.includes(e.estado) && e.detalle ? `<br><small class="tenue">${esc(e.detalle)}</small>` : ''}</li>`).join('')}</ul>`
     : '<p class="tenue">Sin avisos en los últimos 30 días.</p>'
 }
+// Igual que el bot: lo elegido en LabCel manda; si no, lo que reporta la PC; si no, la palomita de antes.
+const modoMensajes = (c, a) => c.cambiado?.modo_mensajes || (c.cambiado?.mensajes_bot === undefined ? a.modo_mensajes : '') || (a.mensajes_bot === false ? 'lista' : 'contesta')
 const MALOS_BOT = ['sesion', 'verificacion', 'error']
 
 const lineasDe = (t) => String(t || '').split('\n').map((x) => x.trim()).filter(Boolean)
@@ -4073,8 +4075,10 @@ function editarCuentaBot(nombre) {
   if (!c) return
   const a = { ...(c.ajustes || {}), ...(c.cambiado || {}) }
   const cambiado = Object.keys(c.cambiado || {}).length
+  const modo = modoMensajes(c, a)
   dialogoBots(`<div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="tenue">${esc(c.nombre)}</span></div>
-    <label class="bots-check"><input type="checkbox" name="mensajes_bot" ${a.mensajes_bot !== false ? 'checked' : ''}> La IA contesta sus mensajes de Messenger (sin palomita, los contesta ella a mano)</label>
+    <label>Sus mensajes de Messenger<select name="modo_mensajes">${[['contesta', 'La IA lee y contesta (y los manda al CRM)'], ['leer', 'Leer completos sin contestar (en Facebook quedan como leídos)'], ['lista', 'Solo ver el último mensaje (en Facebook siguen sin leer)'], ['apagado', 'No leer sus mensajes']].map(([k, t]) => `<option value="${k}"${k === modo ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>Máximo de respuestas de la IA al día<input type="number" name="max_auto_resp_dia" min="0" max="100" value="${esc(a.max_auto_resp_dia ?? '')}"></label>
     <div class="fila"><label>Empieza a las <input type="number" name="hora_inicio" min="0" max="24" value="${esc(a.hora_inicio ?? '')}"></label>
       <label>Termina a las <input type="number" name="hora_fin" min="0" max="24" value="${esc(a.hora_fin ?? '')}"></label></div>
     <label>Ciudad de Marketplace<input name="ciudad_marketplace" value="${esc(a.ciudad_marketplace || '')}"></label>
@@ -4089,7 +4093,7 @@ function editarCuentaBot(nombre) {
       return
     }
     const nuevo = {
-      mensajes_bot: f.mensajes_bot.checked,
+      max_auto_resp_dia: f.max_auto_resp_dia.value === '' ? null : Number(f.max_auto_resp_dia.value),
       hora_inicio: f.hora_inicio.value === '' ? null : Number(f.hora_inicio.value),
       hora_fin: f.hora_fin.value === '' ? null : Number(f.hora_fin.value),
       ciudad_marketplace: f.ciudad_marketplace.value.trim() || null,
@@ -4101,6 +4105,7 @@ function editarCuentaBot(nombre) {
       const antes = k === 'respaldo_auto' && !a[k]?.length ? null : a[k] ?? null
       if (!igualJson(v, antes)) ajustes[k] = v
     }
+    if (f.modo_mensajes.value !== modo) ajustes.modo_mensajes = f.modo_mensajes.value
     if (Object.keys(ajustes).length) await api('PUT', `/api/bots/cuentas/${encodeURIComponent(nombre)}`, { ajustes })
   })
 }
