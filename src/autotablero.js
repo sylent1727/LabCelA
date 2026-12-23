@@ -6,6 +6,7 @@
 import { costoUsd } from './llm.js'
 import { registrar } from './db.js'
 import { fechaHora, leerJson } from './orquestador.js'
+import { inicioHoySql } from './zona.js'
 
 // Fijo (sin fechas ni nombres) para que la caché funcione.
 export const SYSTEM_AUTOTABLERO = `Llevas al día el tablero de pendientes y la ficha de una ventana de trabajo de un equipo. Lees la conversación reciente de su proyecto con Claude Code (y sus notas) y devuelves SOLO un objeto JSON con "ficha", "agregar" y "estados":
@@ -82,7 +83,12 @@ export function limpiarFicha(f) {
 }
 
 export const ESPERA_AUTO = 10 * 60000 // mínimo entre dos revisiones de la misma carpeta
-export const ESPERA_AUTO_PLAN = 20 * 60000 // con el plan de Codex (tiene límite de uso): más espaciado
+// Con el plan de Codex, que tiene límite de uso y es el mismo de las preguntas de la gente (1.39.1: antes 20 min y sin tope).
+export const ESPERA_AUTO_PLAN = 60 * 60000
+export const AUTO_PLAN_DIA = 60
+const CHARLA_PLAN = 20000
+const CORTE = '\n\nCONVERSACIÓN RECIENTE:\n'
+const recortar = (t) => { const i = t.indexOf(CORTE) + 1 && t.indexOf(CORTE) + CORTE.length; return t.slice(0, i) + t.slice(i).slice(-CHARLA_PLAN) }
 const VIEJA = 7 * 86400000 // conversaciones sin movimiento en 7 días no se revisan
 const MAX_NUEVOS = 6
 const ORDEN = { pendiente: 0, en_curso: 1, hecho: 2 }
@@ -112,6 +118,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
     db.prepare(`UPDATE tableros_auto SET ${ks.map((k) => `${k} = ?`).join(', ')} WHERE agente = ? AND carpeta = ?`).run(...ks.map((k) => campos[k]), agente, carpeta)
   }
   let corriendo = null
+  const planHoy = () => db.prepare("SELECT COUNT(*) AS n FROM consumo WHERE papel = 'pendientes' AND modelo LIKE 'codex%' AND creado >= ?").get(inicioHoySql(ahora())).n
 
   // Revisa una ventana: pide su contexto, se lo da al obrero y aplica lo que devuelva. Devuelve cuántos cambios hizo.
   async function revisarVentana(e, v) {
@@ -128,11 +135,12 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
         mensajes: [
           {
             rol: 'user',
-            texto: `EQUIPO: ${equipo.join(', ') || '(nadie más)'}\n\nTABLERO ACTUAL:\n${JSON.stringify(tablero)}\n\n${fechaHora()}\n\n${ctx.texto || '(sin conversación)'}`,
+            texto: `EQUIPO: ${equipo.join(', ') || '(nadie más)'}\n\nTABLERO ACTUAL:\n${JSON.stringify(tablero)}\n\n${fechaHora()}\n\n${(obrero.nombre === 'codex' ? recortar(ctx.texto || '') : ctx.texto) || '(sin conversación)'}`,
           },
         ],
         maxTokens: 1500,
         esquemaJson: ESQUEMA,
+        auto: true, // nadie espera la respuesta: con el crédito mensual va al modelo más barato
       })
       const duenio = db.prepare('SELECT usuario_id FROM agentes_ventanas WHERE id = ?').get(e.id)?.usuario_id
       if (duenio && r.uso) {
@@ -183,6 +191,9 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
   // Las carpetas cuya conversación avanzó desde la última revisión (una ventana por carpeta).
   function porRevisar() {
     const r = []
+    const conPlan = obrero.nombre === 'codex'
+    // Sin plan (llegó al límite) o con lo de hoy ya usado: lo que queda es para quien pregunta.
+    if (conPlan && (obrero.limite?.() || planHoy() >= AUTO_PLAN_DIA)) return r
     const vistas = new Set()
     const orden = [...ventanas.vivas()].sort((x, y) => (y.v.actividad || 0) - (x.v.actividad || 0))
     for (const { e, v } of orden) {
@@ -194,7 +205,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
       // Conversación distinta a la que se leyó (otra sesión de Claude en esa carpeta): toca releer aunque sea más vieja.
       const otra = f && v.conversacion && f.conversacion !== v.conversacion
       if (f && v.actividad <= f.visto && !otra) continue
-      if (f && ahora() - f.ultimo < (obrero.nombre === 'codex' ? Math.max(espera, ESPERA_AUTO_PLAN) : espera)) continue
+      if (f && ahora() - f.ultimo < (conPlan ? Math.max(espera, ESPERA_AUTO_PLAN) : espera)) continue
       r.push({ e, v })
     }
     return r
@@ -209,6 +220,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
       corriendo = (async () => {
         let n = 0
         for (const { e, v } of porRevisar()) {
+          if (obrero.nombre === 'codex' && (obrero.limite?.() || planHoy() >= AUTO_PLAN_DIA)) break
           try {
             n += await revisarVentana(e, v)
           } catch {}

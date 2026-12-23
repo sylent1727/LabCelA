@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { abrirBase } from '../src/db.js'
 import { crearAjustes } from '../src/ajustes.js'
 import { crearProveedores } from '../src/proveedores.js'
-import { crearAutoTablero, ESPERA_AUTO_PLAN } from '../src/autotablero.js'
+import { crearAutoTablero, AUTO_PLAN_DIA, ESPERA_AUTO_PLAN } from '../src/autotablero.js'
+import { crearUsuario } from '../src/auth.js'
+import { fechaSql } from '../src/zona.js'
 
 function armar({ conCodex = ['mesa@vps'], llave = false } = {}) {
   const db = abrirBase(':memory:')
@@ -61,7 +63,7 @@ test('con llave, o sin ningún Codex conectado, se queda como estaba', async () 
   assert.equal(dos.pedidos[0].agente, 'mesa@vps')
 })
 
-test('pendientes automáticos con el plan: espera 20 min entre revisiones de la misma carpeta', () => {
+test('pendientes automáticos con el plan: espera una hora entre revisiones de la misma carpeta', () => {
   const db = abrirBase(':memory:')
   let t = 1_000_000_000
   const v = { carpeta: '/p', actividad: t, sesion: 's' }
@@ -74,4 +76,11 @@ test('pendientes automáticos con el plan: espera 20 min entre revisiones de la 
   assert.equal(crearAutoTablero({ db, ventanas, obrero: { nombre: 'openrouter' }, ahora: () => t }).porRevisar().length, 1, 'con llave: cada 10 min')
   t += ESPERA_AUTO_PLAN
   assert.equal(conPlan.porRevisar().length, 1)
+  // 1.40: ni con el plan en su límite, ni después de las vueltas de hoy.
+  const enLimite = crearAutoTablero({ db, ventanas, obrero: { nombre: 'codex', limite: () => t + 1 }, ahora: () => t })
+  assert.equal(enLimite.porRevisar().length, 0)
+  crearUsuario(db, { usuario: 'ana', nombre: 'Ana', clave: 'x'.repeat(12) })
+  const anotar = db.prepare("INSERT INTO consumo (usuario_id, papel, modelo, usd, creado) VALUES (1, 'pendientes', 'codex-cli-exec', 0, ?)")
+  for (let i = 0; i < AUTO_PLAN_DIA; i++) anotar.run(fechaSql(t))
+  assert.equal(conPlan.porRevisar().length, 0)
 })

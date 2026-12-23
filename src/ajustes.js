@@ -5,8 +5,9 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { tienePrecio } from './llm.js'
 
-export const LLAVES = ['anthropic', 'openrouter', 'deepseek', 'github']
+export const LLAVES = ['anthropic', 'openai', 'openrouter', 'deepseek', 'github']
 
 // Obrero de fábrica (1.26): DeepSeek V4 Flash por OpenRouter (dic 2026: 0.09/0.18 USD por MTok y caché a 0.018).
 // El viejo «deepseek/deepseek-chat» quedó en 0.32/0.89 sin caché: quien lo tenga guardado pasa solo al nuevo.
@@ -36,6 +37,13 @@ export const AJUSTES_INICIALES = {
   // Codex: en este servidor (via «servidor») o con la cuenta del dueño de un agente de ventanas (via «ventanas», 1.26).
   // tope_dia = preguntas por persona al día mientras el obrero sea Codex por un agente (0 = sin tope; dev no tiene tope).
   codex: { comando: 'codex', modo: 'exec', via: 'servidor', agente: '', tope_dia: 40 },
+  // Crédito mensual de API incluido en los planes (creditos.js, 1.40). uso: no | primero (antes que lo demás) | respaldo
+  // (solo si lo demás no puede). dia = cuándo se renueva. modelo_auto = para lo que LabCel lee solo (más barato).
+  creditos: {
+    uso: 'no',
+    claude: { usd: 200, dia: 1, modelo: 'claude-sonnet-5-6', modelo_auto: 'claude-haiku-5-5' },
+    openai: { usd: 70, dia: 1, modelo: 'gpt-6.2-sol', modelo_auto: 'gpt-6-luna' },
+  },
   // Respuestas guardadas (Administración): apagadas por defecto; se prenden en Modo dev.
   respuestas_guardadas: false,
   carpeta_respaldo: '', // carpeta extra para copiar cada respaldo (p. ej. una de OneDrive / Google Drive / disco externo)
@@ -86,6 +94,9 @@ export function crearAjustes(db, carpetaDatos) {
       const guardado = leer('general')
       if (guardado) Object.assign(g, JSON.parse(guardado))
       g.codex = { ...AJUSTES_INICIALES.codex, ...(g.codex || {}) } // ajustes viejos sin los campos nuevos
+      const c = g.creditos || {}
+      const inicial = AJUSTES_INICIALES.creditos
+      g.creditos = { ...inicial, ...c, claude: { ...inicial.claude, ...c.claude }, openai: { ...inicial.openai, ...c.openai } }
       if (g.obrero?.proveedor === 'openrouter' && MODELOS_OBRERO_VIEJOS.includes(g.obrero.modelo)) g.obrero = { ...g.obrero, modelo: MODELO_OBRERO }
       return g
     },
@@ -98,6 +109,24 @@ export function crearAjustes(db, carpetaDatos) {
       if (cambios.voz) nuevo.voz = { ...actual.voz, ...cambios.voz }
       if (cambios.codex) nuevo.codex = { ...actual.codex, ...cambios.codex }
       nuevo.codex = { ...AJUSTES_INICIALES.codex, ...nuevo.codex }
+      if (cambios.creditos) {
+        const c = cambios.creditos
+        nuevo.creditos = { uso: c.uso ?? actual.creditos.uso }
+        if (!['no', 'primero', 'respaldo'].includes(nuevo.creditos.uso)) throw new Error('Cuándo usar el crédito mensual: no, primero o respaldo')
+        for (const [q, prefijo] of [['claude', 'claude-'], ['openai', 'gpt-']]) {
+          const x = { ...actual.creditos[q], ...c[q] }
+          x.usd = Number(x.usd)
+          x.dia = Math.round(Number(x.dia))
+          if (!Number.isFinite(x.usd) || x.usd < 0 || x.usd > 1000) throw new Error('El crédito mensual va de 0 a 1000 dólares')
+          if (!(x.dia >= 1 && x.dia <= 28)) throw new Error('El día en que se renueva el crédito va del 1 al 28')
+          for (const k of ['modelo', 'modelo_auto']) {
+            x[k] = String(x[k] || '').trim()
+            // Sin precio conocido no se podría contar el gasto y el tope no serviría.
+            if (!x[k].startsWith(prefijo) || !tienePrecio(x[k])) throw new Error(`LabCel no conoce el precio de «${x[k]}»: elige uno de la lista`)
+          }
+          nuevo.creditos[q] = { usd: x.usd, dia: x.dia, modelo: x.modelo, modelo_auto: x.modelo_auto }
+        }
+      }
       nuevo.voz.idioma = String(nuevo.voz.idioma || '').trim().toLowerCase()
       if (nuevo.voz.idioma && !/^[a-z]{2}$/.test(nuevo.voz.idioma)) throw new Error('El idioma de la voz va en 2 letras (es, en…) o vacío para detectarlo')
       if (nuevo.voz.proveedor !== 'openrouter') throw new Error('La voz se transcribe por OpenRouter')
@@ -135,7 +164,7 @@ export function crearAjustes(db, carpetaDatos) {
     llave(nombre) {
       const v = leer(`llave_${nombre}`)
       if (v) return descifrar(v)
-      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY', github: 'LABCEL_GITHUB_TOKEN' }[nombre]] || null
+      return process.env[{ anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', deepseek: 'DEEPSEEK_API_KEY', github: 'LABCEL_GITHUB_TOKEN' }[nombre]] || null
     },
     guardarLlave(nombre, valor) {
       if (!LLAVES.includes(nombre)) throw new Error('llave desconocida')

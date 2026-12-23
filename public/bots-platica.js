@@ -3,7 +3,7 @@ import { DONDE, casillasGrupos, gruposMarcados, textosDe } from './bots-grupos.j
 
 const NOMBRES = {
   publicar_en: 'Dónde publica', grupos_elegidos: 'Grupos', textos_grupos: 'Textos para los grupos', grupos_max_dia: 'Publicaciones en grupos al día', modo_mensajes: 'Sus mensajes',
-  max_auto_resp_dia: 'Máximo de respuestas de la IA al día', hora_inicio: 'Empieza a las', hora_fin: 'Termina a las', ciudad_marketplace: 'Ciudad de Marketplace', respaldo_auto: 'Mensajes de bienvenida',
+  max_auto_resp_dia: 'Máximo de respuestas de la IA al día', hora_inicio: 'Empieza a las', hora_fin: 'Termina a las', ciudad_marketplace: 'Ciudad de Marketplace', ciudades_marketplace: 'Ciudades de Marketplace (cambia cada lunes)', respaldo_auto: 'Mensajes de bienvenida',
   enfoque: 'En qué se enfocan las publicaciones', enfoque_mensajes: 'Cómo contestar los mensajes', evitar: 'Frases que no se usan', titulo_max: 'Largo máximo del título', titulo_palabras_max: 'Palabras máximas del título',
   descripcion_max: 'Largo máximo de la descripción', modo_mejora: 'Cómo elegir la promoción', copiar_exitosas: 'Copiar los títulos que mejor funcionan', chats_por_vuelta: 'Chats que abre por vuelta', dias_chat_viejo: 'No abrir chats sin movimiento de hace más de (días)',
   agregar_promociones: 'Promociones que se agregan',
@@ -25,6 +25,7 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
     if (k === 'grupos_elegidos') return casillasGrupos(Object.entries(p.grupos || {}).map(([url, nombre]) => ({ url, nombre })), v, esc)
     if (LISTAS.includes(k)) return `<textarea data-ajuste="${k}" rows="${Math.min(12, v.join('\n\n').split('\n').length + 1)}">${esc(v.join('\n\n'))}</textarea>${v.length > 1 ? '<small class="tenue">Un renglón vacío separa uno de otro.</small>' : ''}`
     if (LARGOS.includes(k)) return `<textarea data-ajuste="${k}" rows="2">${esc(v)}</textarea>`
+    if (Array.isArray(v)) return `<strong>${esc(v.join(', '))}</strong>`
     return `<strong>${esc(VALORES[k]?.[v] || (v === true ? 'Sí' : v === false ? 'No' : v))}</strong>`
   }
   function pedido(p) {

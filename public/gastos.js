@@ -17,6 +17,13 @@ export function iniciarGastos({ api, $, esc }) {
     return [`Este mes van ${dinero(g.mes)} de IA`, g.aviso_mes ? `Es el ${g.parte_mes}% de los ${dinero(g.aviso_mes)} que pusiste como aviso.` : 'Puedes poner un aviso para que LabCel te diga cuando se acerque a una cantidad.']
   }
 
+  // El crédito mensual que ya viene en los planes de Claude y ChatGPT: lo que no se use se pierde.
+  const creditos = (lista) => (lista?.length ? `<div class="tarjeta"><strong>Crédito mensual de los planes</strong><p class="tenue">Ya viene pagado en los planes de Claude y ChatGPT, y lo que no se usa se pierde cuando se renueva.</p>
+    ${lista.map((x) => `<div class="g-fila"><span>${esc(x.nombre)}</span><span class="g-riel"><span style="width:${x.usd ? Math.min(100, (x.gastado / x.usd) * 100) : 0}%"></span></span><strong>${dinero(x.gastado)} de ${dinero(x.usd)}</strong></div>
+      <p class="tenue">${x.error ? `Ahora no contesta: ${esc(x.error)}` : `Se renueva el ${dia(x.renueva)}.`}</p>`).join('')}</div>` : '')
+  // El plan de Codex no se cobra por pregunta, pero tiene un límite: en qué se va.
+  const plan = (lista) => (lista?.length ? `<table class="bot-tabla g-tabla"><thead><tr><th>Preguntas al plan de Codex</th><th>Hoy</th><th>7 días</th></tr></thead><tbody>${lista.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${x.hoy}</td><td>${x.semana}</td></tr>`).join('')}</tbody></table>` : '')
+
   async function abrir() {
     const caja = $('#p-gastos')
     let g
@@ -42,6 +49,7 @@ export function iniciarGastos({ api, $, esc }) {
         ${g.topes.map((t) => `<li><div><strong>${esc(t.nombre)} ${t.hoy >= t.tope ? 'llegó a su tope de hoy' : 'está por llegar a su tope de hoy'}</strong><span class="tenue">${dinero(t.hoy)} de ${dinero(t.tope)}. Se reinicia a medianoche; el tope se cambia en Administración → Usuarios.</span></div></li>`).join('')}
         ${g.sin_precio.map((s) => `<li><div><strong>No se sabe cuánto cuesta «${esc(s.modelo || 'un modelo')}»</strong><span class="tenue">Se usó ${cuantas(s.llamadas)} y aquí cuenta como $0: el gasto real es mayor.</span></div></li>`).join('')}
         ${g.bots_reportan ? '' : '<li><div><strong>Todavía no se ve el gasto de los bots</strong><span class="tenue">Empieza a llegar cuando sus PCs se actualicen solas; lo de antes no se guardó.</span></div></li>'}</ul></div>` : ''}
+      ${creditos(g.creditos)}
       <div class="tarjeta"><div class="fila"><strong>Gasto por día, últimos 30 días</strong><span id="g-dia" class="tenue g-dia">Hoy: ${dinero(hoy.usd)}</span></div>
         ${max ? `<div class="barras g-dias">${g.dias.map((d, i) => `<button type="button" class="barra" data-g-dia="${i}" aria-label="${esc(linea(d))}"><span style="height:${d.usd ? Math.max(2, (d.usd / max) * 100) : 0}%"></span></button>`).join('')}</div>
         <div class="g-eje tenue"><span>${dia(g.dias[0].dia)}</span><span>El día más alto: ${dinero(max)}</span><span>hoy</span></div>` : '<p class="tenue">Sin gasto en estos días.</p>'}</div>
@@ -52,7 +60,7 @@ export function iniciarGastos({ api, $, esc }) {
       <form id="g-aviso" class="tarjeta fila"><label class="fila">Avisarme cuando el mes se acerque a <input type="number" name="usd" min="0" max="100000" step="0.5" value="${g.aviso_mes || ''}" placeholder="sin aviso"> dólares</label><button>Guardar</button>
         <span class="tenue">Solo avisa, no detiene nada. Vacío o 0 lo quita.</span></form>
       <details class="tarjeta"><summary>Ver detalle</summary>
-        ${tabla('Uso', g.usos)}${tabla('Bots de Facebook', g.bots)}${tabla('Persona', g.personas)}
+        ${tabla('Uso', g.usos)}${tabla('Bots de Facebook', g.bots)}${tabla('Persona', g.personas)}${plan(g.plan)}
         <table class="bot-tabla g-tabla"><thead><tr><th>Día</th><th>Equipo</th><th>Bots</th><th>Total</th></tr></thead><tbody>${[...g.dias].reverse().filter((d) => d.usd).map((d) => `<tr><td>${dia(d.dia)}</td><td>${dinero(d.labcel)}</td><td>${dinero(d.bots)}</td><td>${dinero(d.usd)}</td></tr>`).join('')}</tbody></table>
         ${g.ventanas.semana ? `<p class="tenue">Aparte, las ventanas de Claude equivalen a ${dinero(g.ventanas.hoy)} hoy y ${dinero(g.ventanas.semana)} en 7 días. Eso va en el plan: no se cobra y no está sumado arriba.</p>` : ''}
         <p class="tenue">Cantidades en dólares. El día cuenta de medianoche a medianoche, hora del centro de México.</p></details>

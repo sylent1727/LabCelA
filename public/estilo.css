@@ -530,7 +530,10 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bot-tarjeta { background: var(--panel); border: 1px solid var(--borde); border-left: 3px solid var(--borde); border-radius: var(--radio); padding: .7rem .9rem; display: flex; flex-direction: column; gap: .3rem; }
 .bot-tarjeta p { margin: 0; }
 .bot-tarjeta > .fila:has(button) { flex-wrap: wrap; margin-top: auto; gap: .35rem; }
-.bot-tarjeta > .fila button { padding: .35rem .55rem; font-size: .88rem; }
+.bot-tarjeta > .fila button { padding: .35rem .3rem; font-size: .86rem; flex: 1 1 auto; }
+.bots-ciudades { border: 1px solid var(--borde); border-radius: 8px; display: flex; flex-direction: column; gap: .5rem; padding: .6rem .8rem; margin: 0; }
+.bots-ciudades p { margin: 0; }
+.bots-dialogo .bots-ciudades .bot-casilla { flex: none; flex-direction: row; }
 .bot-tarjeta.mal { border-left-color: var(--mal); }
 .bot-tarjeta.ok { border-left-color: var(--ok); }
 .bot-tarjeta.trabajando { border-left-color: #2b6cb0; }

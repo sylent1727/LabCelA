@@ -24,9 +24,9 @@ export function proveedorCodex({ comando = 'codex', modo = 'exec', timeoutMs = 1
   return {
     nombre: 'codex',
     modelo: 'codex-cli-' + modo,
-    async chat({ system, mensajes, herramientas = [], maxTokens = 3000, esquemaJson }) {
+    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 3000, esquemaJson }) {
       // Las herramientas llegan ya filtradas por permisos; las que piden aprobación la piden igual al ejecutarse.
-      const permitidas = herramientas
+      const permitidas = sinHerramientas ? [] : herramientas
       const linea = (m) =>
         m.rol === 'tool'
           ? `resultado de ${m.nombre || 'herramienta'}: ${m.texto}`
@@ -83,14 +83,15 @@ export function proveedorCodex({ comando = 'codex', modo = 'exec', timeoutMs = 1
 }
 
 // ---------- Claude ----------
-export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', apiKey, fallbacks = true } = {}) {
+export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', apiKey, fallbacks: conFallbacks = true } = {}) {
   const cliente = new Anthropic(apiKey ? { apiKey } : {})
 
   function aAnthropic(mensajes) {
     const salida = []
-    for (const m of mensajes) {
+    let sufijo = '' // llamadas que hizo otro modelo: sus ids se pueden repetir entre vueltas
+    for (const [i, m] of mensajes.entries()) {
       if (m.rol === 'tool') {
-        const bloque = { type: 'tool_result', tool_use_id: m.id, content: m.texto, ...(m.error ? { is_error: true } : {}) }
+        const bloque = { type: 'tool_result', tool_use_id: m.id + sufijo, content: m.texto, ...(m.error ? { is_error: true } : {}) }
         const ultimo = salida[salida.length - 1]
         // Todos los resultados de una ronda van en UN solo mensaje de usuario.
         if (ultimo && ultimo.role === 'user' && Array.isArray(ultimo.content) && ultimo.content[0]?.type === 'tool_result') {
@@ -98,8 +99,12 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
         } else {
           salida.push({ role: 'user', content: [bloque] })
         }
-      } else if (m.rol === 'assistant' && m.bloques) {
+      } else if (m.rol === 'assistant' && Array.isArray(m.bloques)) {
+        sufijo = ''
         salida.push({ role: 'assistant', content: m.bloques }) // contenido original (incluye thinking) sin tocar
+      } else if (m.rol === 'assistant' && m.llamadas?.length) {
+        sufijo = `-${i}`
+        salida.push({ role: 'assistant', content: [...(m.texto ? [{ type: 'text', text: m.texto }] : []), ...m.llamadas.map((c) => ({ type: 'tool_use', id: c.id + sufijo, name: c.nombre, input: c.args ?? {} }))] })
       } else if (m.partes?.length) {
         const bloques = m.partes.map((pa) =>
           pa.tipo === 'pdf'
@@ -117,18 +122,20 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
   return {
     nombre: 'claude',
     modelo,
-    async chat({ system, mensajes, herramientas = [], maxTokens = 16000, esquemaJson, alTexto }) {
+    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 16000, esquemaJson, alTexto }) {
       const peticion = {
         model: modelo,
-        max_tokens: maxTokens,
+        max_tokens: Math.max(maxTokens, 8000), // incluye lo que piensa: con un tope chico la respuesta salía cortada
         // El system es fijo por despliegue: se cachea y las siguientes preguntas lo leen a ~5% del precio.
         system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
         messages: aAnthropic(mensajes),
-        output_config: { effort: esfuerzo, ...(esquemaJson ? { format: { type: 'json_schema', schema: esquemaJson } } : {}) },
+        output_config: { effort: esfuerzo, ...(esquemaJson && typeof esquemaJson === 'object' ? { format: { type: 'json_schema', schema: esquemaJson } } : {}) },
       }
       if (herramientas.length) {
         peticion.tools = herramientas.map((h) => ({ name: h.nombre, description: h.descripcion, input_schema: h.parametros }))
+        if (sinHerramientas) peticion.tool_choice = { type: 'none' } // la lista no se quita: Claude revisa que la plática no cambie
       }
+      const fallbacks = conFallbacks && !/haiku/.test(modelo)
       let r
       try {
         if (alTexto) {
@@ -153,6 +160,7 @@ export function proveedorClaude({ modelo = 'claude-opus-5-5', esfuerzo = 'low', 
       if (r.stop_reason === 'refusal') {
         return { texto: 'El modelo no quiso responder esta petición.', llamadas: [], uso: usoAnthropic(r.usage), modelo: r.model, fin: 'refusal' }
       }
+      if (r.stop_reason === 'schema_enforcement_failed') throw new Error('Claude no pudo dar la respuesta en el formato pedido; intenta otra vez.')
       const texto = r.content.filter((b) => b.type === 'text').map((b) => b.text).join('')
       const llamadas = r.content
         .filter((b) => b.type === 'tool_use')
@@ -201,13 +209,14 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
   return {
     nombre,
     modelo,
-    async chat({ system, mensajes, herramientas = [], maxTokens = 4000, esquemaJson, alTexto }) {
+    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 4000, esquemaJson, alTexto }) {
       if (!apiKey) throw new Error(`Falta la llave de ${nombre} (Modo dev → Llaves).`)
       // Si piden un esquema (p. ej. cuando DeepSeek hace de cabeza), se describe en el system: el modo JSON no valida esquemas.
       const sys = esquemaJson && typeof esquemaJson === 'object' ? `${system}\n\nResponde SOLO con un objeto JSON válido que cumpla este esquema:\n${JSON.stringify(esquemaJson)}` : system
       const cuerpo = { model: modelo, max_tokens: maxTokens, messages: aOpenAI(sys, mensajes) }
       if (herramientas.length) {
         cuerpo.tools = herramientas.map((h) => ({ type: 'function', function: { name: h.nombre, description: h.descripcion, parameters: h.parametros } }))
+        if (sinHerramientas) cuerpo.tool_choice = 'none'
       }
       if (esquemaJson) cuerpo.response_format = { type: 'json_object' }
       if (nombre === 'openrouter') cuerpo.usage = { include: true } // OpenRouter devuelve el costo real de la llamada
@@ -239,6 +248,60 @@ export function proveedorCompatibleOpenAI({ base = 'https://api.deepseek.com', m
         usd: typeof u.cost === 'number' ? u.cost : undefined,
         modelo: j.model || modelo,
         fin: j.choices?.[0]?.finish_reason || 'stop',
+      }
+    },
+  }
+}
+
+// ---------- OpenAI directo (API Responses, 1.40) ----------
+// Sin vivo: la respuesta sale completa al final. `bloques` = lo que devolvió OpenAI (incluye su razonamiento cifrado), que
+// hay que regresarle tal cual cuando usa herramientas.
+export function proveedorOpenAI({ modelo = 'gpt-6.2-sol', esfuerzo = 'low', apiKey, timeoutMs = 180000, fetch: f = fetch } = {}) {
+  const entrada = (mensajes) => mensajes.flatMap((m) => {
+    if (m.rol === 'tool') return [{ type: 'function_call_output', call_id: m.id, output: String(m.texto ?? '') }]
+    if (m.rol === 'assistant' && m.bloques?.de === 'openai') return m.bloques.items
+    if (m.rol === 'assistant') {
+      return [...(m.texto ? [{ role: 'assistant', content: m.texto }] : []), ...(m.llamadas || []).map((c) => ({ type: 'function_call', call_id: c.id, name: c.nombre, arguments: JSON.stringify(c.args ?? {}) }))]
+    }
+    if (!m.partes?.length) return [{ role: 'user', content: m.texto }]
+    return [{ role: 'user', content: [{ type: 'input_text', text: m.texto }, ...m.partes.map((pa) => (pa.tipo === 'pdf'
+      ? { type: 'input_file', filename: pa.nombre || 'documento.pdf', file_data: `data:application/pdf;base64,${pa.datos}` }
+      : { type: 'input_image', image_url: `data:${pa.media};base64,${pa.datos}` }))] }]
+  })
+  return {
+    nombre: 'openai',
+    modelo,
+    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 4000, esquemaJson, alTexto }) {
+      if (!apiKey) throw new Error('Falta la llave de OpenAI (Modo dev → Crédito mensual).')
+      const cuerpo = {
+        model: modelo, instructions: system, input: entrada(mensajes), store: false, include: ['reasoning.encrypted_content'],
+        reasoning: { effort: esfuerzo }, max_output_tokens: Math.max(maxTokens, 8000),
+      }
+      if (herramientas.length) {
+        cuerpo.tools = herramientas.map((h) => ({ type: 'function', name: h.nombre, description: h.descripcion, parameters: h.parametros, strict: false }))
+        if (sinHerramientas) cuerpo.tool_choice = 'none'
+      }
+      if (esquemaJson && typeof esquemaJson === 'object') cuerpo.text = { format: { type: 'json_schema', name: 'respuesta', schema: esquemaJson, strict: true } }
+      const res = await f('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(cuerpo),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!res.ok) throw new Error(`OpenAI respondió ${res.status}: ${(await res.text()).slice(0, 300)}`)
+      const j = await res.json()
+      if (j.status === 'failed') throw new Error(`OpenAI falló: ${String(j.error?.message || 'sin detalle').slice(0, 300)}`)
+      const items = j.output || []
+      const partes = items.filter((x) => x.type === 'message').flatMap((x) => x.content || [])
+      const texto = partes.map((x) => x.text || x.refusal || '').join('')
+      const llamadas = items.filter((x) => x.type === 'function_call').map((x) => ({ id: x.call_id, nombre: x.name, args: parsearArgs(x.arguments) }))
+      if (alTexto && texto) alTexto(texto)
+      const u = j.usage || {}
+      const hit = u.input_tokens_details?.cached_tokens || 0
+      return {
+        texto, llamadas, bloques: { de: 'openai', items },
+        uso: { entrada: Math.max(0, (u.input_tokens || 0) - hit), salida: u.output_tokens || 0, cache_lectura: hit, cache_escritura: 0 },
+        modelo: j.model || modelo, fin: j.status === 'incomplete' ? 'max_tokens' : llamadas.length ? 'tool_use' : 'stop',
       }
     },
   }
@@ -365,6 +428,10 @@ export const PRECIOS = {
   'claude-opus-5-5': { entrada: 4, salida: 20, cache_lectura: 0.2, cache_escritura: 5 },
   'claude-sonnet-5-5': { entrada: 2, salida: 10, cache_lectura: 0.1, cache_escritura: 2.5 },
   'claude-haiku-5-5': { entrada: 0.1, salida: 0.5, cache_lectura: 0.01, cache_escritura: 0.125 },
+  // OpenAI directo (dic 2026). La entrada va al precio de escribir en caché, el más alto, para no pasarse del crédito.
+  'gpt-6.2-sol': { entrada: 2.5, salida: 10, cache_lectura: 0.1, cache_escritura: 0 },
+  'gpt-6.1-terra': { entrada: 1.25, salida: 5, cache_lectura: 0.05, cache_escritura: 0 },
+  'gpt-6-luna': { entrada: 0.125, salida: 0.5, cache_lectura: 0.01, cache_escritura: 0 },
   'deepseek-chat': { entrada: 0.28, salida: 0.42, cache_lectura: 0.028, cache_escritura: 0 },
   // OpenRouter normalmente manda el costo real (usage.cost); esto es solo respaldo (precios de dic 2026).
   'deepseek/deepseek-chat': { entrada: 0.32, salida: 0.89, cache_lectura: 0.32, cache_escritura: 0 },

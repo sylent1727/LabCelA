@@ -3,7 +3,9 @@
 // «Nunca se queda sin contestar»: la cabeza es Claude solo si hay llave y no se pasó el tope mensual.
 // Si no hay llave, se llegó al tope, o Claude falla (crédito, saturación, caída), decide DeepSeek (el obrero).
 import { taparSecretos } from './conocimiento.js'
-import { proveedorClaude, proveedorCompatibleOpenAI, proveedorCodex, transcriptorOpenRouter } from './llm.js'
+import { crearCreditos } from './creditos.js'
+import { conLimite } from './limite-plan.js'
+import { proveedorClaude, proveedorCompatibleOpenAI, proveedorCodex, proveedorOpenAI, transcriptorOpenRouter } from './llm.js'
 
 export function proveedorPrueba(papel) {
   return {
@@ -60,11 +62,18 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
 
 export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null }) {
   let cache = null
+  const planes = new Map() // agente → su plan de Codex (recuerda si llegó al límite)
+  const planDe = (agente) => {
+    if (!planes.has(agente)) planes.set(agente, conLimite(proveedorCodexVentanas({ ventanas, agente })))
+    return planes.get(agente)
+  }
 
   ajustes.alCambiar(() => {
     cache = null
-    codexPlan = null
+    planes.clear()
+    creditos.limpiar()
   })
+  const creditos = crearCreditos({ ajustes, db, construir })
 
   function construir(p, papel) {
     const g = ajustes.general()
@@ -72,12 +81,14 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     if (fabrica) return fabrica(p, papel)
     if (p.proveedor === 'codex') {
       const c = ajustes.general().codex || {}
-      if (c.via === 'ventanas') return proveedorCodexVentanas({ ventanas, agente: c.agente })
-      return proveedorCodex({ comando: c.comando || 'codex', modo: c.modo || 'exec' })
+      if (c.via === 'ventanas') return planDe(c.agente)
+      return conLimite(proveedorCodex({ comando: c.comando || 'codex', modo: c.modo || 'exec' }))
     }
     if (p.proveedor === 'claude') {
-      return proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
+      const directo = proveedorClaude({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('anthropic') || undefined, fallbacks: p.fallbacks !== false })
+      return papel === 'credito' ? directo : creditos.anotando('claude', directo) // la cabeza y el lector gastan de la misma llave
     }
+    if (p.proveedor === 'openai') return proveedorOpenAI({ modelo: p.modelo, esfuerzo: p.esfuerzo || 'low', apiKey: ajustes.llave('openai') })
     if (p.proveedor === 'openrouter') {
       return proveedorCompatibleOpenAI({ nombre: 'openrouter', base: 'https://openrouter.ai/api/v1', modelo: p.modelo, apiKey: ajustes.llave('openrouter') })
     }
@@ -98,30 +109,59 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
   // Sin llave para el obrero elegido, pero con un servidor de ventanas que tiene Codex encendido: todo (chat, pendientes
   // automáticos, mapa, asistentes) va con el plan de Codex de ese servidor, sin configurar nada (1.28).
   const LLAVE_DE = { openrouter: 'openrouter', deepseek: 'deepseek', claude: 'anthropic' }
-  let codexPlan = null // { agente, p }
   function agenteCodex() {
     const vivos = ventanas?.agentesConCodex?.() || []
     if (!vivos.length) return null
     const elegido = ajustes.general().codex?.agente
     return vivos.includes(elegido) ? elegido : vivos[0]
   }
-  function obreroActual() {
+  function sinCredito() {
     const { g } = armar()
     if (g.modo_prueba || fabrica || g.obrero.proveedor === 'codex' || ajustes.llave(LLAVE_DE[g.obrero.proveedor])) return armar().obrero
     const agente = agenteCodex()
     if (!agente) return armar().obrero // sin Codex a la mano: el error de siempre («Falta la llave…»)
-    if (codexPlan?.agente !== agente) codexPlan = { agente, p: proveedorCodexVentanas({ ventanas, agente }) }
-    return codexPlan.p
+    return planDe(agente)
+  }
+  const tieneSinCredito = () => {
+    const { g } = armar()
+    return !!(g.modo_prueba || g.obrero.proveedor === 'codex' || ajustes.llave(LLAVE_DE[g.obrero.proveedor]) || agenteCodex())
+  }
+  // En qué orden se intenta: el crédito mensual (1.40) va antes o después de lo demás según el ajuste. Si el plan de Codex
+  // llegó a su límite, el crédito va primero de todos modos.
+  function fila(auto) {
+    const otro = sinCredito()
+    const con = armar().g.modo_prueba ? [] : creditos.disponibles(auto)
+    if (!con.length) return [otro]
+    if (!tieneSinCredito()) return con
+    return creditos.uso() === 'primero' || otro.limite?.() ? [...con, otro] : [otro, ...con]
+  }
+  const obreroActual = () => fila()[0]
+  async function preguntar(p) {
+    const lista = fila(p.auto)
+    // A media tarea con herramientas sigue el mismo modelo: solo él entiende lo que ya razonó.
+    const previo = p.mensajes.findLast((m) => m.bloques)?.bloques
+    const mismo = previo && (Array.isArray(previo) ? 'claude' : previo.de)
+    if (mismo) lista.sort((a, b) => (b.nombre === mismo) - (a.nombre === mismo))
+    let falla
+    for (const [i, uno] of lista.entries()) {
+      try {
+        return await uno.chat(p)
+      } catch (e) {
+        if (!falla || e.limite) falla = e
+        if (i < lista.length - 1) p.alTexto?.(null)
+      }
+    }
+    throw falla
   }
   // Igual para el lector (fotos y capturas de pantalla): sin llave, el plan de Codex las ve (PDF no).
   const LLAVE_LECTOR = (g) => (g.lector.proveedor === 'claude' ? 'anthropic' : 'openrouter')
   function lectorConPlan() {
     const { g } = armar()
     if (g.modo_prueba || fabrica || ajustes.llave(LLAVE_LECTOR(g))) return null
+    if (creditos.sirve('claude')) return creditos.uno('claude', true) // ve fotos y también PDF
     const agente = agenteCodex()
     if (!agente) return null
-    if (codexPlan?.agente !== agente) codexPlan = { agente, p: proveedorCodexVentanas({ ventanas, agente }) }
-    return codexPlan.p
+    return planDe(agente)
   }
 
   const gastoClaudeMes = () =>
@@ -145,7 +185,8 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     get modelo() {
       return obreroActual().modelo
     },
-    chat: (p) => obreroActual().chat(p),
+    chat: preguntar,
+    limite: () => obreroActual().limite?.() || 0, // hasta cuándo no hay plan (ms); 0 = sí hay
   }
 
   const cabeza = {
@@ -207,5 +248,5 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     },
   }
 
-  return { obrero, cabeza, lector, oyente, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
+  return { obrero, cabeza, lector, oyente, creditos, gastoClaudeMes, motivoRespaldo, modo: () => armar().g.modo, construir }
 }

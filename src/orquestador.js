@@ -363,7 +363,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
     // Se acabaron los pasos: pide la entrega con lo que haya.
     mensajes.push({ rol: 'user', texto: 'Se acabaron tus pasos. Entrega ya lo que tengas y di qué faltó.' })
-    const r = await obrero.chat({ system, mensajes, maxTokens: 1500, alTexto })
+    const r = await obrero.chat({ system, mensajes, herramientas, sinHerramientas: true, maxTokens: 1500, alTexto })
     gasto += anotar(usuario, conversacionId, 'obrero', r)
     return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
   }

@@ -45,12 +45,46 @@ export function formAgregar(pcs, esc) {
     ${lista ? '' : '<p class="bot-detalle">Ninguna PC tiene todavía esta función. Se actualizan solas; vuelve a intentar en un rato.</p>'}
     <label>Nombre de la persona<small class="tenue">Así se identifica aquí. Si hay dos iguales, agrega el apellido o la ciudad.</small><input name="nombre" maxlength="40" required autocomplete="off" placeholder="p. ej. María Tepic"></label>
     <label>Su nombre en Facebook<small class="tenue">Tal como sale en su perfil: con eso el bot reconoce sus propios mensajes.</small><input name="nombre_fb" maxlength="80" required autocomplete="off"></label>
-    <label>Ciudad de Marketplace<input name="ciudad_marketplace" maxlength="80" required autocomplete="off" placeholder="p. ej. Tepic"></label>
+    <label>Ciudad con la que empieza en Marketplace<small class="tenue">Cada lunes pasa a la siguiente. En «Editar» eliges entre cuáles rota.</small><select name="ciudad_marketplace">${CIUDADES.map((t) => `<option>${t}</option>`).join('')}</select></label>
     <label>PC donde trabaja<select name="pc" required>${opcionesPc(pcs, '', esc)}</select></label>
     <p class="tenue">Usa la cuenta real de una persona del equipo, con su permiso. Abrir otra cuenta para reemplazar una que Facebook dio de baja suele terminar igual. Después pulsa «Abrir en su PC»: ahí la persona escribe su contraseña. LabCel no la pide ni la guarda.</p>
     <div class="fila bots-botones"><button type="button" data-accion="cancelar">Cancelar</button><button class="primario" value="agregar"${lista ? '' : ' disabled'}>Agregar</button></div>`
 }
 export const leerAgregar = (f) => ({ nombre: f.nombre.value.trim(), pc: f.pc.value, ajustes: { nombre_fb: f.nombre_fb.value.trim(), ciudad_marketplace: f.ciudad_marketplace.value.trim() } })
+
+// Ciudades (1.39.1): el perfil publica en una por semana y cada lunes pasa a la siguiente de las marcadas.
+export const CIUDADES = ['Nuevo Laredo', 'Aguascalientes', 'Tepic']
+export function lineaCiudad(c) {
+  const x = c.ciudades
+  if (!x) return c.ciudad || ''
+  if (!x.esta) return 'cambia de ciudad cada día'
+  return x.siguiente === x.esta ? `siempre en ${x.esta}` : `esta semana en ${x.esta}, el lunes en ${x.siguiente}`
+}
+export function campoCiudades(c, a, esc) {
+  const x = c.ciudades
+  if (!x) return `<label>Ciudad de Marketplace<input name="ciudad_marketplace" value="${esc(a.ciudad_marketplace || '')}"></label>`
+  const marcadas = elegidasDe(c, a)
+  return `<fieldset class="bots-ciudades"><legend>Ciudades de Marketplace</legend>
+    <p class="tenue">Publica en una ciudad por semana y cada lunes pasa a la siguiente de las marcadas. Si marcas una sola, siempre publica en esa.</p>
+    <div class="fila">${x.opciones.map((t) => `<label class="bot-casilla"><input type="checkbox" data-ciudad value="${esc(t)}"${marcadas.includes(t) ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>
+    <label>Esta semana publica en<select name="ciudad_semana">${x.esta ? '' : '<option value="">La que menos se haya usado</option>'}${x.opciones.map((t) => `<option${t === x.esta ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label></fieldset>`
+}
+const elegidasDe = (c, a) => { const e = c.ciudades.opciones.filter((t) => (a.ciudades_marketplace || []).includes(t)); return e.length ? e : c.ciudades.opciones }
+// Lo que cambió. ciudad_marketplace es con cuál EMPEZÓ la rotación: se calcula para que esta semana toque la elegida.
+export function leerCiudades(f, c, a) {
+  const x = c.ciudades
+  if (!x) { const v = f.ciudad_marketplace.value.trim() || null; return v === (a.ciudad_marketplace || null) ? {} : { ciudad_marketplace: v } }
+  const marcadas = [...f.querySelectorAll('[data-ciudad]:checked')].map((i) => i.value)
+  if (!marcadas.length) throw new Error('Marca por lo menos una ciudad')
+  const mismas = JSON.stringify(marcadas) === JSON.stringify(elegidasDe(c, a))
+  const esta = f.ciudad_semana.value
+  if (mismas && esta === x.esta) return {}
+  const cambios = mismas ? {} : { ciudades_marketplace: marcadas.length === x.opciones.length ? null : marcadas }
+  if (!esta) return cambios
+  if (!marcadas.includes(esta)) throw new Error(`«${esta}» no está marcada. Elige para esta semana una de las ciudades marcadas.`)
+  const n = marcadas.length
+  return { ...cambios, ciudad_marketplace: marcadas[(((marcadas.indexOf(esta) - x.semana) % n) + n) % n] }
+}
 
 export function campoPc(c, pcs, esc) {
   if (pcs.length < 2) return ''

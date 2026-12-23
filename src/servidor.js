@@ -26,6 +26,8 @@ import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFot
 import { publicacionesBots, motivosClics, resumenParaIa } from './bots-publicaciones.js'
 import { verPlatica, platicar, decidirPropuesta } from './bots-platica.js'
 import { agregarPerfil, cambiarPerfil, abrirPerfil } from './bots-perfiles.js'
+import { CREDITOS } from './creditos.js'
+import { textoVuelve } from './limite-plan.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -148,7 +150,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       gasto_hoy: Number(orquestador.gastoHoy(u.id).toFixed(4)),
       pc_conectada: puente.conectado(u.id),
       pc_info: puente.info(u.id),
-      cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo(), obrero: proveedores.obrero.nombre === 'codex' ? 'Codex' : 'DeepSeek' },
+      cabeza: { modelo: proveedores.cabeza.modelo, respaldo: proveedores.motivoRespaldo(), obrero: { codex: 'Codex', claude: 'Claude', openai: 'OpenAI' }[proveedores.obrero.nombre] || 'DeepSeek', limite: proveedores.obrero.limite?.() ? textoVuelve(proveedores.obrero.limite()) : '' },
       modo_prueba: ajustes.general().modo_prueba,
       ahorro: ajustes.general().ahorro !== false,
       respuestas_guardadas: !!ajustes.general().respuestas_guardadas,
@@ -887,7 +889,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { admin: true })
 
   // Gastos (1.36, src/gastos.js) y lo que hay que avisarle a un admin aunque esté en otra pestaña.
-  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, gastos(db, { ajustes, precios: config.precios || {} })), { admin: true })
+  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, { ...gastos(db, { ajustes, precios: config.precios || {} }), creditos: ajustes.general().creditos.uso === 'no' ? [] : proveedores.creditos.estado() }), { admin: true })
   ruta('PUT', '/api/admin/gastos/aviso', async (req, res, { u, cuerpo }) => json(res, 200, guardarAvisoDelMes(db, ajustes, u, cuerpo.usd)), { admin: true })
   ruta('GET', '/api/admin/avisos', async (req, res) => {
     const avisos = problemasBots(db).map((p) => ({ ...p, ir: 'bots' }))
@@ -897,6 +899,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       const paso = mes >= limite
       avisos.push({ clave: `gasto:${diaDe(Date.now()).slice(0, 7)}:${paso ? 'paso' : 'cerca'}`, tipo: 'gasto', ir: 'gastos', titulo: paso ? 'El gasto del mes ya pasó tu aviso' : 'El gasto del mes se acerca a tu aviso', detalle: `Van $${mes.toFixed(2)} de $${limite} USD.` })
     }
+    const sinPlan = proveedores.obrero.limite?.()
+    if (sinPlan) avisos.push({ clave: `plan:${sinPlan}`, tipo: 'plan', ir: 'gastos', titulo: 'El plan de Codex llegó a su límite', detalle: `La IA de LabCel vuelve ${textoVuelve(sinPlan)}. Los bots de Facebook siguen trabajando.` })
     json(res, 200, { avisos })
   }, { admin: true })
   ruta('GET', '/api/admin/instrucciones', async (req, res) => json(res, 200, { texto: config.instrucciones || '' }), { admin: true })
@@ -965,6 +969,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       llaves: ajustes.llavesVisibles(),
       gasto_claude_mes: Number(proveedores.gastoClaudeMes().toFixed(4)),
       respaldo: proveedores.motivoRespaldo(),
+      creditos_estado: proveedores.creditos.estado(),
       // Servidores de ventanas conectados que dejan usar Codex con la cuenta de su dueño (1.26).
       agentes_codex: ventanas.agentesConCodex(),
     })
@@ -984,7 +989,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/dev/probar', async (req, res, { u, cuerpo }) => {
     const g = ajustes.general()
     const papel = cuerpo.papel === 'cabeza' ? 'cabeza' : 'obrero'
-    const prov = proveedores.construir(g[papel], papel)
+    const prov = Object.hasOwn(CREDITOS, String(cuerpo.credito)) ? proveedores.creditos.uno(cuerpo.credito) : proveedores.construir(g[papel], papel)
     const inicio = Date.now()
     try {
       const r = await prov.chat({ system: 'Contesta solo: OK', mensajes: [{ rol: 'user', texto: 'Prueba de conexión' }], maxTokens: papel === 'cabeza' ? 2000 : 20 })

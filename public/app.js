@@ -6,7 +6,7 @@ import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponi
 import { iniciarLlamadas } from './llamadas.js'
 import { iniciarBotsExtra } from './bots-extra.js'
 import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupos.js'
-import { botonesPerfil, campoPc, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
+import { botonesPerfil, campoCiudades, campoPc, leerCiudades, lineaCiudad, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
 const escritorio = window.labcel || null
@@ -155,7 +155,7 @@ async function refrescarYo() {
   $('#a-terminal').hidden = !conTareas().length
   if (conTareas().length) vigilarSolicitudes()
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
-  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? `Con el plan de Codex (${yo.cabeza.respaldo})` : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
+  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? yo.cabeza.limite ? `El plan de Codex llegó a su límite: la IA vuelve ${yo.cabeza.limite}` : `Con el plan de Codex (${yo.cabeza.respaldo})` : ['Claude', 'OpenAI'].includes(yo.cabeza.obrero) ? `Con el crédito mensual de ${yo.cabeza.obrero}` : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
   $('#pc-auto-caja').hidden = !yo.usuario.puede_pc
@@ -3163,9 +3163,25 @@ async function abrirDev() {
       </div>
       <div class="tarjeta"><h3>Llaves</h3>
         ${llave('openrouter', 'OpenRouter (DeepSeek y también Claude)', 'sk-or-v1-…')}
-        ${llave('anthropic', 'Claude directo (API de Anthropic, opcional)', 'sk-ant-…')}
         ${llave('deepseek', 'DeepSeek directo (opcional, en lugar de OpenRouter)', 'sk-…')}
         <p class="tenue">No hace falta cuenta de API de Anthropic: con la llave de OpenRouter la cabeza puede ser Claude (se paga por uso desde el mismo saldo de OpenRouter). El plan Pro/Max es personal y no puede mover una app para varias personas. Sin llave, todo lo decide el obrero (DeepSeek, o Codex con el plan del dueño de un servidor de ventanas).</p>
+      </div>
+      <div class="tarjeta"><h3>Crédito mensual de los planes</h3>
+        <p class="tenue">Los planes Max, Ultra y Team de Claude y los Pro y Business de ChatGPT incluyen crédito de API cada mes, y lo que no se usa se pierde. Lo reclama el dueño del plan: en claude.ai → Configuración → Facturación → «API credits», y en ChatGPT → Configuración → Facturación. Después se crea una llave en esa misma organización y se pega aquí. Deja apagada la recarga automática de esas cuentas: LabCel lleva su propia cuenta, pero no ve lo que gasten otros programas con el mismo crédito.</p>
+        <label class="campo">Cuándo usarlo <select id="d-cr-uso">${[['no', 'No usarlo'], ['primero', 'Primero el crédito, y al acabarse lo de siempre (Codex)'], ['respaldo', 'Solo cuando lo de siempre no pueda contestar']].map(([v, t]) => `<option value="${v}"${a.creditos.uso === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <div class="rejilla">${[['claude', 'Claude', 'anthropic', 'sk-ant-…', ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']], ['openai', 'OpenAI', 'openai', 'sk-…', ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']]].map(([q, nombre, n, ayuda, modelos]) => {
+          const x = a.creditos[q]
+          const e = a.creditos_estado.find((y) => y.quien === q)
+          const elegir = (k) => `<select data-cr="${q}.${k}">${[...new Set([...modelos, x[k]])].map((m) => `<option${x[k] === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`
+          return `<div class="columna">${llave(n, `${nombre}: llave de API`, ayuda)}
+            <label class="campo">Crédito al mes (dólares) <input type="number" min="0" max="1000" step="1" data-cr="${q}.usd" value="${x.usd}"></label>
+            <label class="campo">Día en que se renueva (1 a 28) <input type="number" min="1" max="28" step="1" data-cr="${q}.dia" value="${x.dia}"></label>
+            <label class="campo">Modelo para contestar ${elegir('modelo')}</label>
+            <label class="campo">Modelo para lo que LabCel lee solo ${elegir('modelo_auto')}</label>
+            <p class="tenue">${e ? `Usado en LabCel: ${e.gastado} de ${e.usd} dólares. Se renueva el ${esc(e.renueva)}.${e.error ? ` Última falla: ${esc(e.error)}` : ''}` : 'Sin llave todavía.'}</p>
+            <button type="button" data-cr-probar="${q}"${e ? '' : ' disabled'}>Probar ${nombre}</button></div>`
+        }).join('')}</div>
+        <div class="fila"><button id="d-cr-guardar" class="primario">Guardar</button><span id="d-cr-res" class="tenue"></span></div>
       </div>
       <div class="tarjeta"><h3>Modelos</h3>
         <div class="rejilla">
@@ -3222,8 +3238,11 @@ async function abrirDev() {
     const guardar = async () => {
       const llaves = {}
       $$('[data-llave]', c).forEach((i) => i.value.trim() && (llaves[i.dataset.llave] = i.value.trim()))
+      const creditos = { uso: $('#d-cr-uso', c).value, claude: {}, openai: {} }
+      $$('[data-cr]', c).forEach((i) => { const [q, k] = i.dataset.cr.split('.'); creditos[q][k] = i.type === 'number' ? Number(i.value) : i.value })
       await api('PUT', '/api/dev/ajustes', {
         llaves,
+        creditos,
         modo_prueba: $('#d-prueba', c).checked,
         ahorro: $('#d-ahorro', c).checked,
         respuestas_guardadas: $('#d-guardadas', c).checked,
@@ -3260,7 +3279,7 @@ async function abrirDev() {
     }
     $('#d-codex-via', c).addEventListener('change', ajustarCodex)
     ajustarCodex()
-    $('#d-guardar', c).addEventListener('click', async () => {
+    const guardarYVer = async () => {
       try {
         await guardar()
         await refrescarYo()
@@ -3268,7 +3287,14 @@ async function abrirDev() {
       } catch (e) {
         alert(e.message)
       }
-    })
+    }
+    $('#d-guardar', c).addEventListener('click', guardarYVer)
+    $('#d-cr-guardar', c).addEventListener('click', guardarYVer)
+    $$('[data-cr-probar]', c).forEach((b) => b.addEventListener('click', async () => {
+      $('#d-cr-res', c).textContent = 'Probando…'
+      const r = await api('POST', '/api/dev/probar', { credito: b.dataset.crProbar }).catch((e) => ({ ok: false, error: e.message }))
+      $('#d-cr-res', c).textContent = r.ok ? `${r.modelo} respondió en ${r.ms} ms` : `Error: ${r.error}`
+    }))
     $('#d-prueba', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-ahorro', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
     $('#d-guardadas', c).addEventListener('change', () => guardar().then(refrescarYo).catch((e) => alert(e.message)))
@@ -4097,7 +4123,7 @@ function pintarBots() {
     const problema = c.pc_caida ? null : c.problemas?.find((p) => ['cuenta', 'sin_marketplace', 'no_publica', 'pausa_mp'].includes(p.tipo))
     return `<div class="bot-tarjeta ${clase}">
       <div class="fila"><strong>${esc(c.nombre_fb || c.nombre)}</strong><span class="bot-chip ${clase}">${esc(texto)}</span></div>
-      <p class="tenue">${esc(c.nombre)}${c.ciudad ? ` · ${esc(c.ciudad)}` : ''}${d.pcs.length > 1 ? ` · ${esc(c.pc)}` : ''}</p>
+      <p class="tenue">${esc(c.nombre)}${lineaCiudad(c) ? ` · ${esc(lineaCiudad(c))}` : ''}${d.pcs.length > 1 ? ` · ${esc(c.pc)}` : ''}</p>
       ${problema ? `<p class="bot-detalle"><strong>${esc(problema.titulo.charAt(0).toUpperCase() + problema.titulo.slice(1))}.</strong> ${esc(problema.detalle)}</p>` : clase === 'mal' && !c.pc_caida && c.estado !== 'ok' ? `<p class="bot-detalle">${esc(c.detalle)}</p>` : ''}
       ${c.error_cuenta ? `<p class="bot-detalle">${esc(c.error_cuenta)}</p>` : ''}
       ${lineaAbrir(d.abrir?.[c.nombre], esc)}
@@ -4158,7 +4184,7 @@ function editarCuentaBot(nombre) {
     <label>Máximo de respuestas de la IA al día<input type="number" name="max_auto_resp_dia" min="0" max="100" value="${esc(a.max_auto_resp_dia ?? '')}"></label>
     <div class="fila"><label>Empieza a las <input type="number" name="hora_inicio" min="0" max="24" value="${esc(a.hora_inicio ?? '')}"></label>
       <label>Termina a las <input type="number" name="hora_fin" min="0" max="24" value="${esc(a.hora_fin ?? '')}"></label></div>
-    <label>Ciudad de Marketplace<input name="ciudad_marketplace" value="${esc(a.ciudad_marketplace || '')}"></label>
+    ${campoCiudades(c, a, esc)}
     <label>Cómo contesta la IA sus mensajes (instrucciones)<textarea name="contexto" rows="8">${esc(a.contexto || '')}</textarea></label>
     <label>Mensajes de bienvenida de respaldo, uno por renglón (si la IA no contesta; vacío = los de todas las cuentas)<textarea name="respaldo_auto" rows="4">${esc((a.respaldo_auto || []).join('\n'))}</textarea></label>
     <div class="fila bots-botones"><button type="button" data-accion="cancelar">Cancelar</button>
@@ -4173,7 +4199,6 @@ function editarCuentaBot(nombre) {
       max_auto_resp_dia: f.max_auto_resp_dia.value === '' ? null : Number(f.max_auto_resp_dia.value),
       hora_inicio: f.hora_inicio.value === '' ? null : Number(f.hora_inicio.value),
       hora_fin: f.hora_fin.value === '' ? null : Number(f.hora_fin.value),
-      ciudad_marketplace: f.ciudad_marketplace.value.trim() || null,
       contexto: f.contexto.value.trim() || null,
       respaldo_auto: lineasDe(f.respaldo_auto.value).length ? lineasDe(f.respaldo_auto.value) : null,
     }
@@ -4183,7 +4208,7 @@ function editarCuentaBot(nombre) {
       if (!igualJson(v, antes)) ajustes[k] = v
     }
     if (f.modo_mensajes.value !== modo) ajustes.modo_mensajes = f.modo_mensajes.value
-    Object.assign(ajustes, leerDonde(f, a))
+    Object.assign(ajustes, leerDonde(f, a), leerCiudades(f, c, a))
     if (f.nombre_fb.value.trim() !== (a.nombre_fb || c.nombre_fb || '')) ajustes.nombre_fb = f.nombre_fb.value.trim() || null
     const pc = f.pc && !f.pc.disabled && f.pc.value !== c.pc ? f.pc.value : ''
     if (pc && !confirm(`¿Cambiar «${nombre}» a la PC «${pc}»? Ahí hay que iniciar sesión otra vez.`)) return false

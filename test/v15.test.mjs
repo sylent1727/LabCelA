@@ -93,12 +93,12 @@ test('ahorro: sin «A fondo» no se llama a Claude y el obrero tiene menos pasos
   const { usuario, orq, obreroF, cabezaF, conv } = preparar({
     triaje: { ruta: 'cabeza', grupos: ['archivos'], skills: [], respuesta: '' },
     // Un obrero que nunca termina: siempre pide otra herramienta.
-    obrero: (p) => (p.herramientas?.length ? { llamadas: [{ id: `x${p.mensajes.length}`, nombre: 'archivo_listar', args: {} }] } : { texto: 'entrego lo que tengo' }),
+    obrero: (p) => (p.herramientas?.length && !p.sinHerramientas ? { llamadas: [{ id: `x${p.mensajes.length}`, nombre: 'archivo_listar', args: {} }] } : { texto: 'entrego lo que tengo' }),
   })
   const r = await orq.preguntar({ usuario, conversacionId: conv(), texto: 'revisa todos los archivos y decide cuál mandar', emitir: (e) => eventos.push(e) })
   assert.equal(cabezaF.llamadas.length, 0, 'Claude no se usa sin «A fondo»')
   assert.equal(r.ruta, 'herramientas')
-  assert.equal(obreroF.llamadas.filter((l) => l.herramientas?.length).length, 6, 'máximo 6 pasos en ahorro')
+  assert.equal(obreroF.llamadas.filter((l) => l.herramientas?.length && !l.sinHerramientas).length, 6, 'máximo 6 pasos en ahorro')
   assert.equal(r.texto, 'entrego lo que tengo')
   assert.ok(eventos.some((e) => e.tipo === 'estado' && /A fondo/.test(e.texto)))
 })

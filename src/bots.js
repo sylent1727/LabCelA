@@ -16,7 +16,7 @@ export const DIAS_EVENTOS = 30
 export const MALOS = ['sesion', 'verificacion', 'error', 'suspendida', 'inhabilitada']
 const DIAS_SIN_PUBLICAR = 2
 // Lo mismo que CAMPOS_CUENTA / CAMPOS_GENERAL de app/control_labcel.py.
-export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensajes_bot: 'si_no', hora_inicio: 'hora', hora_fin: 'hora', ciudad_marketplace: 'texto', nombre_fb: 'texto',
+export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensajes_bot: 'si_no', hora_inicio: 'hora', hora_fin: 'hora', ciudad_marketplace: 'texto', ciudades_marketplace: 'lista', nombre_fb: 'texto',
   // Lectura de mensajes (1.35): contesta (la IA) | leer (abre los chats, no contesta) | lista (solo el último mensaje, no marca leído) | apagado
   modo_mensajes: 'opcion:contesta|leer|lista|apagado', max_auto_resp_dia: 'num:0:100', releer: 'num:0:4102444800',
   // Dónde publica (1.39): marketplace | grupos (textos aprobados, sin Marketplace) | ensayo_grupos (escribe y no publica) | nada
@@ -121,6 +121,7 @@ function limpiarCuenta(c) {
     ajustes: limpiarAjustes(CAMPOS_CUENTA, c.ajustes || {}),
     lectura: limpiarLectura(c.lectura),
     grupos: limpiarGrupos(c.grupos),
+    ciudades: limpiarCiudades(c.ciudades),
     // Lo que Facebook dice de la cuenta y desde cuándo no publica (app/estado_fb.py). null = su PC no lo manda todavía.
     fb: c.fb && /^[a-z_]{1,20}$/.test(c.fb.clave) ? { clave: c.fb.clave, motivo: corto(c.fb.motivo, 200), ve: corto(c.fb.ve, 240), desde: corto(c.fb.desde, 40) } : null,
     publico: c.publico && typeof c.publico === 'object' ? { ultima: typeof c.publico.ultima === 'string' ? corto(c.publico.ultima, 40) : null, motivo: corto(c.publico.motivo, 300) } : null,
@@ -141,6 +142,13 @@ function limpiarLectura(l) {
 
 // Los grupos donde está el perfil y cómo le fue publicando en ellos (app/grupos_estado.py). null = su PC no tiene esa función.
 const RX_GRUPO = /^https:\/\/www\.facebook\.com\/groups\/[A-Za-z0-9._-]{1,100}\/$/
+// Entre qué ciudades rota cada lunes (app/ciudades.py). null = su PC no lo manda todavía.
+function limpiarCiudades(x) {
+  if (!x || !Array.isArray(x.opciones)) return null
+  const opciones = x.opciones.map((t) => corto(t, 60)).filter(Boolean).slice(0, 20)
+  const una = (t) => (opciones.includes(t) ? t : '')
+  return { opciones, elegidas: (Array.isArray(x.elegidas) ? x.elegidas : []).filter(una), semana: Number.isInteger(x.semana) ? x.semana : 0, esta: una(x.esta), siguiente: una(x.siguiente), cambia: corto(x.cambia, 10) }
+}
 function limpiarGrupos(g) {
   if (!g || typeof g !== 'object') return null
   return {

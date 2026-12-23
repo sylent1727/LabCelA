@@ -36,8 +36,8 @@ export function guardarConsumoBots(db, pc, filas, { precios = {}, ahora = Date.n
   db.prepare('DELETE FROM bots_consumo WHERE dia < ?').run(sumarDias(diaDe(ahora), -400))
 }
 
-// Lo que va del plan (Codex) o de prueba no se cobra: un $0 ahí es correcto.
-const esGratis = (modelo) => !modelo || /^(prueba|falso|codex)|:free$/.test(modelo)
+// Lo que va del plan (Codex), del crédito mensual o de prueba no se cobra: un $0 ahí es correcto.
+const esGratis = (modelo) => !modelo || /^(prueba|falso|codex|credito\/)|:free$/.test(modelo)
 
 export function gastoMes(db, ahora = Date.now()) {
   const inicio = `${diaDe(ahora).slice(0, 7)}-01`
@@ -104,6 +104,16 @@ export function gastos(db, { ajustes = null, precios = {}, ahora = Date.now() } 
     .map((u) => ({ nombre: u.nombre, tope: u.tope, hoy: redondo(db.prepare('SELECT COALESCE(SUM(usd), 0) AS t FROM consumo WHERE usuario_id = ? AND creado >= ?').get(u.id, fechaSql(inicioDeDia(hoy))).t) }))
     .filter((u) => u.hoy >= u.tope * AVISO_DESDE)
   const ventanas = resumenConsumo(db, 7)
+  // El plan de Codex no se cobra por pregunta, pero se acaba: en qué se va.
+  const plan = new Map()
+  for (const f of filas) {
+    if (!/^codex/.test(f.modelo)) continue
+    const dia = diaDe(msDeSql(f.hora))
+    const x = plan.get(usoDe(f.papel)) || { nombre: usoDe(f.papel), hoy: 0, semana: 0 }
+    if (dia === hoy) x.hoy += f.llamadas
+    if (dia >= semana) x.semana += f.llamadas
+    plan.set(x.nombre, x)
+  }
   return {
     hoy: redondo(total.hoy), semana: redondo(total.semana), mes: redondo(total.mes), inicio_mes: inicioMes,
     dias: [...porDia.values()].map((d) => ({ dia: d.dia, labcel: redondo(d.labcel), bots: redondo(d.bots), usd: redondo(d.labcel + d.bots) })),
@@ -111,6 +121,7 @@ export function gastos(db, { ajustes = null, precios = {}, ahora = Date.now() } 
     bots_reportan: !!db.prepare('SELECT 1 FROM bots_consumo LIMIT 1').get(),
     sin_precio: [...sinPrecio].map(([modelo, llamadas]) => ({ modelo, llamadas })),
     aviso_mes: aviso, parte_mes: aviso ? Math.round((total.mes / aviso) * 100) : null, topes,
+    plan: [...plan.values()].filter((x) => x.semana).sort((a, b) => b.semana - a.semana),
     ventanas: { hoy: redondo(ventanas.totalHoy || 0), semana: redondo(ventanas.total || 0) },
   }
 }
