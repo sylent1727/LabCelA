@@ -6,6 +6,10 @@
 @media (prefers-color-scheme: dark) {
   :root { --fondo: #171614; --panel: #201f1c; --borde: #34322d; --texto: #ece9e2; --tenue: #a09c93; --acento-claro: #3a2a22; }
 }
+/* Barras de desplazamiento y controles del sistema en claro u oscuro, y letra más grande en pantallas muy anchas. */
+html { color-scheme: light dark; }
+@media (min-width: 2200px) { html { font-size: 18px; } }
+@media (min-width: 3200px) { html { font-size: 22px; } }
 * { box-sizing: border-box; }
 body { margin: 0; }
 [hidden] { display: none !important; }
@@ -29,10 +33,25 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .login h1 { margin: 0; color: var(--acento); }
 .login label { display: grid; gap: .25rem; }
 
-.app { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100vh; }
+/* La app mide exactamente la pantalla y nunca se desplaza completa: cada parte se desplaza por dentro. */
+.app { display: grid; grid-template-columns: clamp(220px, 16.25rem, 30vw) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: clip; }
+.lateral > * { flex: none; }
+.lateral > .pestanas { flex: 0 1 auto; min-height: 6rem; overflow-y: auto; }
+.lateral-centro { display: flex; flex-direction: column; gap: .5rem; overflow-y: auto; margin-right: -.6rem; padding-right: .6rem; }
+.lateral > .lateral-centro { flex: 1 1 0; min-height: 7rem; }
+.lateral-centro > * { flex: none; }
+.lateral, .lateral-centro, .panel { scrollbar-width: thin; }
+/* Ventana baja: un solo desplazamiento para toda la lateral; el pie sigue a la vista. */
+@media (max-height: 760px) and (min-width: 761px) {
+  .lateral { overflow-y: auto; }
+  .lateral > .pestanas, .lateral > .lateral-centro { flex: none; min-height: 0; overflow: visible; }
+  .pie-lateral { position: sticky; bottom: -.9rem; margin-top: auto; padding-bottom: .6rem; background: var(--panel); }
+}
+.lateral-titulo { padding: .2rem .55rem 0; }
+.pie-quien { justify-content: space-between; }
 .lateral { border-right: 1px solid var(--borde); background: var(--panel); display: flex; flex-direction: column; padding: .9rem; gap: .7rem; min-height: 0; }
 .marca { font-weight: 700; color: var(--acento); font-size: 1.15rem; }
-.lista-conv { list-style: none; padding: 0; margin: 0; overflow: auto; flex: 1; }
+.lista-conv { list-style: none; padding: 0; margin: 0; }
 .lista-conv li { padding: .45rem .55rem; border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: space-between; gap: .4rem; }
 .lista-conv li:hover, .lista-conv li.activa { background: var(--acento-claro); }
 .lista-conv li .x { visibility: hidden; color: var(--tenue); }
@@ -56,6 +75,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .principal { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 /* Menú de la izquierda (1.36) */
 .pestanas { display: flex; flex-direction: column; gap: .1rem; }
+.ver-lateral { display: none !important; }
 .pestanas button, .nav-mas summary { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .42rem .55rem; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
 .pestanas button:hover, .nav-mas summary:hover { background: var(--fondo); }
 .pestanas .ico { flex: none; width: 1.1rem; height: 1.1rem; color: var(--tenue); }
@@ -72,7 +92,9 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .medidor.mal > span { background: var(--mal); }
 .avisos { border-left: 3px solid var(--acento); }
 /* Resumen de los bots y Gastos (1.36): una frase, pocos números y lo que hay que hacer */
-.hoja { max-width: 860px; }
+.hoja { max-width: 82rem; margin-inline: auto; }
+#bots-resumen, #p-gastos { container-type: inline-size; }
+@container (min-width: 960px) { .hoja-dos { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1rem; align-items: start; } }
 #p-gastos .hoja { padding: 1rem 1.2rem; }
 .fuera-del-chat .lista-conv li.activa:not(:hover) { background: none; }
 .titular { margin: .3rem 0 .2rem; font-size: 1.5rem; font-weight: 650; text-wrap: balance; }
@@ -181,11 +203,14 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .chat-ventana .vt-vista { flex: 1; }
 .ventanas-lateral summary { cursor: pointer; margin: .2rem 0 .3rem; }
 .ventanas-lateral summary .contador { opacity: .8; }
-.ventanas-lateral #ventanas-lista { display: flex; flex-direction: column; gap: .3rem; max-height: 40vh; overflow-y: auto; padding-right: .2rem; scrollbar-width: thin; scrollbar-color: var(--borde) transparent; }
+.ventanas-lateral #ventanas-lista { display: flex; flex-direction: column; gap: .1rem; }
 /* Con muchas ventanas, cada botón conserva su alto y la lista se desplaza (antes se aplastaban). */
 .ventanas-lateral #ventanas-lista > * { flex-shrink: 0; }
 .ventanas-lateral input { width: 100%; margin-bottom: .3rem; }
-.ventanas-lateral button small { display: block; opacity: .65; font-size: .75em; overflow: hidden; text-overflow: ellipsis; }
+.ventanas-lateral #ventanas-lista button { display: flex; align-items: baseline; gap: .5rem; border: 0; background: none; padding: .35rem .55rem; }
+.ventanas-lateral #ventanas-lista button:hover, .ventanas-lateral #ventanas-lista button.activo { background: var(--acento-claro); }
+.ventanas-lateral button small { margin-left: auto; flex: 0 1 auto; min-width: 0; opacity: .65; font-size: .75em; overflow: hidden; text-overflow: ellipsis; }
+#ventanas-todas { padding: .3rem .55rem; font-size: .88rem; text-align: left; }
 #p-chat.soltando { outline: 3px dashed var(--acento); outline-offset: -6px; }
 .adjuntos-chat + .caja { border-top: 0; }
 
@@ -205,16 +230,21 @@ th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }
-  /* En el teléfono queda solo el menú, arriba. */
+  /* En el teléfono el menú va arriba; «Conversaciones» abre lo demás. */
   .app { grid-template-rows: auto minmax(0, 1fr); }
   .lateral { padding: .4rem .6rem; border-right: 0; border-bottom: 1px solid var(--borde); }
-  .lateral > :not(.pestanas) { display: none; }
+  .lateral:not(.abierto) > :not(.pestanas) { display: none; }
+  .lateral.abierto { height: 80vh; height: 80dvh; }
+  .lateral > .pestanas { min-height: 0; }
+  .pestanas .ver-lateral { display: flex !important; }
+  .marca { display: none; }
+  .panel { padding: .8rem; }
+  .bots, .llamadas, #p-gastos .hoja { padding: 0; }
   .pestanas, .nav-mas-lista { flex-direction: row; flex-wrap: wrap; }
   .nav-mas-lista { display: flex; }
   .pestanas button, .nav-mas summary { width: auto; gap: .35rem; }
-  .bot-responder { flex-direction: column; align-items: stretch; }
-  .bot-responder-botones { flex-direction: row; justify-content: flex-end; }
 }
+@media (max-width: 1000px) { #admin-contenido .tarjeta { overflow-x: auto; } }
 .aviso-cabeza { padding: .3rem 1.2rem; }
 .aviso-cabeza:empty { display: none; }
 .aviso { background: var(--acento-claro); border-left: 3px solid var(--acento); padding: .5rem .7rem; border-radius: 6px; }
@@ -376,7 +406,7 @@ a { color: var(--acento); }
 .pend-texto { flex: 1 1 14rem; }
 .pend select { font-size: .85rem; padding: .15rem .3rem; }
 .pend .lugar { font-size: .8rem; }
-.mis-pendientes { margin: .4rem 0; text-align: left; }
+.mis-pendientes { margin: 0; text-align: left; }
 .mis-pendientes .contador { float: right; background: var(--acento, #c0582b); color: #fff; border-radius: 999px; padding: 0 .5rem; font-size: .8rem; }
 
 /* Íconos de línea y etiquetas (interfaz sobria) */
@@ -488,7 +518,7 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .vt-aviso-linea { margin: 8px auto; max-width: 70ch; text-align: center; font-size: 12px; color: var(--tenue, #888); border: 1px dashed var(--borde, #444); border-radius: 8px; padding: 6px 10px; }
 
 /* Bots de Facebook (1.33) */
-.bots { padding: 1rem 1.2rem; max-width: 1300px; }
+.bots { padding: 1rem 1.2rem; max-width: 82rem; margin-inline: auto; }
 .bots-titulo { margin-bottom: .8rem; }
 .bots-acciones { margin-left: auto; display: flex; gap: .5rem; flex-wrap: wrap; }
 .bots-pcs { display: grid; gap: .5rem; margin-bottom: 1rem; }
@@ -520,7 +550,7 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bots-botones { justify-content: flex-end; }
 
 /* Llamadas del equipo (1.34) */
-.llamadas { padding: 1rem 1.2rem; max-width: 1100px; }
+.llamadas { padding: 1rem 1.2rem; max-width: 82rem; margin-inline: auto; }
 .ll-encabezado { margin-bottom: .8rem; }
 .ll-encabezado .primario, .ll-tarjeta .ll-unirme { margin-left: auto; }
 .ll-tarjeta p { margin: .3rem 0 0; }
@@ -635,7 +665,26 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .bot-tabla th { color: var(--tenue); font-weight: 500; }
 .bot-ranking { margin: .4rem 0; padding-left: 1.3rem; display: grid; gap: .25rem; }
 #bots-mensajes { container-type: inline-size; }
+/* Mensajes usa el alto de la pantalla: la lista y la conversación se desplazan por dentro, no toda la página. */
+.bots.en-mensajes { display: flex; flex-direction: column; min-height: 100%; }
+.en-mensajes #bots-mensajes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bots-msg > * { min-width: 0; }
 @container (max-width: 760px) { .bots-msg { grid-template-columns: 1fr; } .bot-chats { max-height: 32vh; } }
+/* Angosta: la conversación va debajo de la lista y se desplaza la página, como en el teléfono. */
+@container (max-width: 520px) {
+  .bot-responder { flex-direction: column; align-items: stretch; }
+  .bot-responder textarea { flex: none; }
+  .bot-responder-botones { flex-direction: row; justify-content: flex-end; flex-wrap: wrap; }
+}
+@media (min-height: 620px) and (min-width: 1100px) {
+  .bots.en-mensajes { height: 100%; }
+  .en-mensajes .bots-lectura { flex: none; max-height: 45%; overflow: auto; }
+  @container (min-width: 761px) {
+    .bots-msg { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    .bot-chats { max-height: none; flex: 1; min-height: 0; }
+    .bot-burbujas { max-height: none; flex: 1; min-height: 0; }
+  }
+}
 
 /* Llamadas: elegir micrófono, bocina y cámara (1.34.1) */
 .ll-dispositivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .6rem; padding: .7rem; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); }

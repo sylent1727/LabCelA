@@ -11,6 +11,8 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     e.seccion = seccion
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
     for (const s of ['resumen', 'perfiles', 'fotos', 'mensajes', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
+    $('.bots').classList.toggle('en-mensajes', seccion === 'mensajes')
+    $('#bots-nota').hidden = ['resumen', 'mensajes'].includes(seccion)
     if (seccion === 'resumen') pintarResumen()
     if (seccion === 'fotos') pintarFotos()
     if (seccion === 'mensajes') { pintarChats(); pintarGeneralLectura().catch(() => {}) }
@@ -62,11 +64,11 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
         <div class="mosaico"><span class="tenue">Se les contestó</span><strong>${p.contestadas_pct === null ? '—' : `${p.contestadas_pct}%`}</strong><small class="tenue">${p.legibles ? `${p.contestadas} de ${personas(p.legibles)}` : ''}${p.sin_ver ? `${p.legibles ? '. ' : ''}De ${p.legibles ? 'otras ' : ''}${p.sin_ver} no se sabe: su perfil solo muestra el último mensaje` : ''}</small></div>
         <div class="mosaico"><span class="tenue">Compraron</span><strong>${r.hay_ventas && p.personas ? `${p.vendidas_pct}%` : '—'}</strong><small class="tenue">${r.hay_ventas ? `${p.vendidas} de ${personas(p.personas)}` : 'Marca «Vendido» en los chats y aquí sale el porcentaje'}</small></div>
       </div>
-      <div class="tarjeta"><strong>Necesitan atención</strong>${filas.length ? `<ul class="atencion">${filas.join('')}</ul>` : '<p class="tenue">Nada por ahora. Aquí sale quién espera respuesta y si un perfil se cae.</p>'}</div>
+      <div class="hoja-dos"><div class="tarjeta"><strong>Necesitan atención</strong>${filas.length ? `<ul class="atencion">${filas.join('')}</ul>` : '<p class="tenue">Nada por ahora. Aquí sale quién espera respuesta y si un perfil se cae.</p>'}</div>
       <div class="tarjeta"><div class="fila"><strong>Gasto de IA de los bots, 7 días</strong><strong class="a-la-derecha">${r.gasto.reporta ? dinero(r.gasto.semana) : '—'}</strong></div>
         ${r.gasto.reporta ? r.gasto.usos.map((u) => `<div class="g-fila"><span>${esc(u.uso)}</span><span class="g-riel"><span style="width:${maxUso ? Math.max(1, (u.usd / maxUso) * 100) : 0}%"></span></span><strong>${dinero(u.usd)}</strong></div>`).join('') : '<p class="tenue">Empieza a llegar cuando las PCs de los bots se actualicen solas.</p>'}
         ${r.gasto.sin_precio ? `<p class="tenue">De ${r.gasto.sin_precio} ${r.gasto.sin_precio === 1 ? 'uso' : 'usos'} no se sabe el costo: el gasto real es mayor.</p>` : ''}
-        <button type="button" class="enlace" data-ir-gastos>Ver todos los gastos</button></div>
+        <button type="button" class="enlace" data-ir-gastos>Ver todos los gastos</button></div></div>
       ${r.cuentas.length ? `<details class="tarjeta"${abierto ? ' open' : ''}><summary>Ver detalle por perfil</summary><div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Perfil</th><th>Escribieron</th><th>Se les contestó</th><th>Preguntaron por un equipo</th><th>Compraron</th><th>Esperan</th></tr></thead><tbody>
         ${r.cuentas.map((c) => `<tr><td>${esc(c.nombre)}</td><td>${c.personas}</td><td>${c.contestadas_pct === null ? 'no se sabe' : `${c.contestadas_pct}%`}</td><td>${c.interesadas}</td><td>${c.vendidas}</td><td>${c.esperan}</td></tr>`).join('')}</tbody></table></div>
         <p class="tenue">Se cuentan personas distintas, no mensajes, sin contar spam. «Preguntaron por un equipo» es que pidieron precio, ubicación, requisitos o modelo; no es una venta.</p></details>` : ''}
@@ -392,7 +394,12 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
         await api('PUT', `/api/bots/cuentas/${encodeURIComponent(b.dataset.lecturaReleer)}`, { ajustes: { releer: Math.floor(Date.now() / 1000) } })
         return pintarChats()
       }
-      if (b.dataset.botChat) return abrirChat(b.dataset.botChat, b.dataset.conv)
+      if (b.dataset.botChat) {
+        await abrirChat(b.dataset.botChat, b.dataset.conv)
+        const chat = $('#bots-chat')
+        if (chat.offsetTop > $('#bots-chats').offsetTop + 50) chat.scrollIntoView({ block: 'start' })
+        return // en pantallas angostas queda debajo de la lista
+      }
       if (b.dataset.botCancelar) {
         await api('DELETE', `/api/bots/salida/${b.dataset.botCancelar}`)
         return abrirChat(e.chat.cuenta, e.chat.conv)

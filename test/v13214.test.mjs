@@ -6,7 +6,7 @@ import fs from 'node:fs'
 
 test('la columna principal no crece con el texto largo', () => {
   const css = fs.readFileSync(new URL('../public/estilo.css', import.meta.url), 'utf8')
-  assert.match(css, /\.app \{ display: grid; grid-template-columns: 260px minmax\(0, 1fr\);/)
+  assert.match(css, /\.app \{ display: grid; grid-template-columns: [^;]*minmax\(0, 1fr\);/)
   assert.match(css, /\.principal \{[^}]*min-width: 0;/)
   assert.match(css, /\.progreso \{[^}]*overflow-wrap: anywhere;/)
   assert.doesNotMatch(css, /\.app \{ grid-template-columns: 1fr; \}/, 'tampoco en pantallas angostas')

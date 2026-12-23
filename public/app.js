@@ -223,7 +223,18 @@ $('.lateral').addEventListener('click', (ev) => {
   if (ev.target.closest('#lista-conv li, #nueva, #asistentes-lateral button, #ventanas-lista button')) irA('chat')
 }, true)
 
-$$('.pestanas button').forEach((b) =>
+// En el teléfono, las conversaciones se abren debajo del menú y se cierran al elegir algo.
+function verLateral(abierto) {
+  $('.lateral').classList.toggle('abierto', abierto)
+  $('#ver-lateral').setAttribute('aria-expanded', String(abierto))
+  if (abierto) navMas.open = false
+}
+$('#ver-lateral').addEventListener('click', () => verLateral(!$('.lateral').classList.contains('abierto')))
+$('.lateral').addEventListener('click', (ev) => {
+  if (!ev.target.classList.contains('x') && ev.target.closest('.pestanas [data-pestana], #lista-conv li, #nueva, #asistentes-lateral button, #ventanas-lista button, .mis-pendientes')) verLateral(false)
+})
+
+$$('.pestanas button[data-pestana]').forEach((b) =>
   b.addEventListener('click', () => {
     if (b.closest('#nav-mas')) navMas.open = true
     $$('.pestanas button').forEach((x) => x.classList.toggle('activa', x === b))
@@ -306,13 +317,22 @@ async function pintarVentanasLateral() {
   $('#ventanas-filtro').hidden = ventanasLateral.length < 8
   filtrarVentanasLateral()
 }
+const VENTANAS_A_LA_VISTA = 5
+let ventanasTodas = false
 function filtrarVentanasLateral() {
   const f = $('#ventanas-filtro').value.trim().toLowerCase()
   const lista = ventanasLateral.filter((v) => !f || `${v.nombre} ${v.carpeta} ${v.agenteNombre}`.toLowerCase().includes(f))
   const caja = $('#ventanas-lista')
-  const desplazado = caja.scrollTop // al refrescar, que no regrese hasta arriba
+  const centro = $('.lateral-centro')
+  const desplazado = centro.scrollTop // al refrescar, que no regrese hasta arriba
   caja.innerHTML = ''
-  for (const v of lista) {
+  // Con muchas ventanas se ven unas cuantas (y la que esté abierta), para que las conversaciones no queden hasta abajo.
+  const cortar = !f && !ventanasTodas && lista.length > VENTANAS_A_LA_VISTA + 1
+  const visibles = cortar ? lista.filter((v, i) => i < VENTANAS_A_LA_VISTA || (vt.enChat?.agente === v.agente && vt.enChat?.pane === v.pane)) : lista
+  const todas = $('#ventanas-todas')
+  todas.hidden = !!f || lista.length <= VENTANAS_A_LA_VISTA + 1
+  todas.textContent = ventanasTodas ? 'Ver menos' : `Ver las ${lista.length} ventanas`
+  for (const v of visibles) {
     const b = document.createElement('button')
     b.type = 'button'
     b.dataset.agente = v.agente
@@ -324,8 +344,9 @@ function filtrarVentanasLateral() {
     caja.append(b)
   }
   if (!lista.length) caja.innerHTML = '<small class="tenue">Ninguna ventana con ese nombre.</small>'
-  caja.scrollTop = desplazado
+  centro.scrollTop = desplazado
 }
+$('#ventanas-todas').addEventListener('click', () => { ventanasTodas = !ventanasTodas; filtrarVentanasLateral() })
 $('#ventanas-filtro').addEventListener('input', filtrarVentanasLateral)
 setInterval(() => yo?.ventanas && !$('#p-chat').hidden && pintarVentanasLateral(), 30000)
 

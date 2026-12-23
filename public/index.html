@@ -53,26 +53,30 @@
             <button data-pestana="dev" id="pestana-dev" hidden>Modo dev</button>
           </div>
         </details>
+        <button type="button" id="ver-lateral" class="ver-lateral" aria-expanded="false">Conversaciones</button>
       </nav>
       <button id="nueva" class="primario ancho">+ Nueva conversación</button>
+      <div class="lateral-centro">
+      <button type="button" id="mis-pendientes" class="mis-pendientes" hidden>Mis pendientes <span class="contador"></span></button>
+      <button type="button" id="recordatorios-btn" class="mis-pendientes" hidden title="Recordatorios por WhatsApp listos para mandar">Recordatorios <span class="contador"></span></button>
       <div id="asistentes-lateral" class="asistentes-lateral" hidden></div>
       <details id="ventanas-lateral" class="asistentes-lateral ventanas-lateral" hidden open>
         <summary class="tenue">Hablar con una ventana <span class="contador"></span></summary>
         <input type="search" id="ventanas-filtro" placeholder="Buscar ventana…" aria-label="Buscar ventana" hidden>
         <div id="ventanas-lista"></div>
+        <button type="button" id="ventanas-todas" class="enlace" hidden></button>
       </details>
-      <button type="button" id="mis-pendientes" class="mis-pendientes" hidden>Mis pendientes <span class="contador"></span></button>
-      <button type="button" id="recordatorios-btn" class="mis-pendientes" hidden title="Recordatorios por WhatsApp listos para mandar">Recordatorios <span class="contador"></span></button>
+      <small class="tenue lateral-titulo">Conversaciones</small>
       <ul id="lista-conv" class="lista-conv"></ul>
+      </div>
       <div class="pie-lateral">
         <div id="actualizacion" class="actualizacion" hidden role="status" aria-live="polite">
           <div class="act-texto"></div>
           <div class="act-barra"><span></span></div>
         </div>
-        <div id="quien" class="tenue"></div>
+        <div class="fila pie-quien"><span id="quien" class="tenue"></span><button id="salir" class="enlace">Salir</button></div>
         <div id="gasto" class="tenue gasto-hoy"></div>
         <small class="tenue">El administrador puede revisar las conversaciones.</small>
-        <button id="salir" class="enlace">Salir</button>
       </div>
     </aside>
 
@@ -304,7 +308,7 @@
             </div>
           </div>
           <div id="bots-mejora" hidden><div id="bots-mejora-cuerpo"><p class="tenue">Cargando…</p></div></div>
-          <p class="tenue">Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
+          <p id="bots-nota" class="tenue" hidden>Lo que cambies aquí le llega a la PC de los bots en su siguiente reporte (cada minuto) y aplica desde la siguiente vuelta de esa cuenta. Contraseñas, proxy y perfiles no se ven ni se cambian desde aquí.</p>
         </div>
       </section>
 

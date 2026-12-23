@@ -17,7 +17,7 @@ test('el Chat tiene la lista de ventanas y el lugar donde se abre la ventana', (
   assert.match(css, /#p-chat\.en-ventana \.chat-col > :not\(#chat-ventana\) \{ display: none !important; \}/)
   // Con muchas ventanas (25+) los botones no se aplastan: conservan su alto y la lista se desplaza (1.30.1).
   assert.match(css, /\.ventanas-lateral #ventanas-lista > \* \{ flex-shrink: 0; \}/)
-  assert.match(app, /const desplazado = caja\.scrollTop/)
+  assert.match(app, /const desplazado = centro\.scrollTop/)
 })
 
 test('la vista se muda al Chat y regresa a Ventanas; una sola vuelta de lectura', () => {

@@ -212,3 +212,12 @@ test('página: menú a la izquierda, Resumen primero y Gastos', () => {
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])
   assert.deepEqual(ids.filter((x, i) => ids.indexOf(x) !== i), [], 'ids repetidos')
 })
+
+test('la página nunca se desplaza completa: el menú y el pie quedan fijos y la lista se mueve por dentro (1.36.1)', () => {
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
+  const css = fs.readFileSync(new URL('../public/estilo.css', import.meta.url), 'utf8')
+  assert.match(css, /\.app \{[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*height: 100dvh; overflow: clip; \}/)
+  assert.match(css, /\.lateral > \.lateral-centro \{ flex: 1 1 0;/)
+  const centro = html.slice(html.indexOf('class="lateral-centro"'), html.indexOf('class="pie-lateral"'))
+  for (const id of ['mis-pendientes', 'recordatorios-btn', 'asistentes-lateral', 'ventanas-lateral', 'lista-conv']) assert.ok(centro.includes(`id="${id}"`), id)
+})
