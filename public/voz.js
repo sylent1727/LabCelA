@@ -91,7 +91,9 @@ export const AVISO_SIN_MEDIOS =
   'El micrófono y la cámara solo funcionan en la app de escritorio, en esta misma computadora (localhost) o con https. Abre LabCel IA desde la app.'
 
 // Micrófono abierto: graba cuando se le pide y avisa el volumen de cada pedacito (para el medidor y las pausas).
-export async function abrirMicrofono(dispositivo = '') {
+// `pasa`: si regresa false, ese pedacito se toma como silencio (audio combinado: lo está transcribiendo la computadora de
+// quien habla). Al volver a pasar se recupera lo último que se oyó, para no cortar la primera sílaba.
+export async function abrirMicrofono(dispositivo = '', { pasa = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(dispositivo ? { deviceId: { ideal: dispositivo } } : {}) },
   })
@@ -108,8 +110,18 @@ export async function abrirMicrofono(dispositivo = '') {
   const maxPrevios = Math.ceil((0.6 * ctx.sampleRate) / 2048)
   let partes = null
   const oyentes = new Set()
+  let callados = [] // lo oído con el paso cerrado (solo los últimos dos pedacitos)
   proc.onaudioprocess = (e) => {
-    const d = new Float32Array(e.inputBuffer.getChannelData(0))
+    let d = new Float32Array(e.inputBuffer.getChannelData(0))
+    if (pasa && !pasa()) {
+      callados = [...callados.slice(-1), d]
+      d = new Float32Array(d.length)
+    } else if (callados.length) {
+      const lista = partes || previos
+      const n = Math.min(callados.length, lista.length)
+      if (n) lista.splice(-n, n, ...callados.slice(-n))
+      callados = []
+    }
     let suma = 0
     for (let i = 0; i < d.length; i++) suma += d[i] * d[i]
     const nivel = Math.sqrt(suma / d.length)

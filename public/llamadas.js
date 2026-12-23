@@ -4,6 +4,7 @@
 import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { crearTranscriptor, puedeAqui, MAX_SEGUNDOS } from './voz-local.js'
 import { abrirCamaraConReintento, motivoCamara } from './camara.js'
+import { crearMismoLugar } from './mismo-lugar.js'
 
 export const INTERVALO_ENTRANTES_MS = 10000
 export const GUIA_SOLA_MS = 5 * 60 * 1000
@@ -164,7 +165,17 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     }
     if (!mediosDisponibles()) return alert(AVISO_SIN_MEDIOS)
     const s = { id: Number(id), pares: new Map(), local: null, mic: null, cam: null, pantalla: null, estado: { camara: false, micro: false, pantalla: false }, transcribir: false, ia: false, iaHablando: false, iaTermino: 0, oyendo: null, ultimaGuia: 0, lineasDesdeGuia: 0 }
+    s.lugar = crearMismoLugar({
+      yo: () => yo().usuario.id,
+      pares: () => s.pares,
+      mic: () => s.mic,
+      encendido: () => s.estado.micro,
+      callar: () => s.iaHablando || Date.now() - s.iaTermino < 800,
+      silenciar: (id, si) => { const v = document.querySelector(`[data-ll-mosaico="${id}"] video`); if (v) v.muted = si },
+      alCambiar: () => { if (ll.sala === s) { s.cerca = null; cambiarPistas(s); pintarLugar(s) } },
+    })
     ll.sala = s
+    pintarLugar(s)
     pintarEntrante(null)
     alAbrirPestana()
     mostrarSala(true)
@@ -369,6 +380,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       // (Re)conexión: lo anterior ya no sirve; se llama de nuevo a todos los que están.
       for (const id of [...s.pares.keys()]) quitarPar(s, id)
       for (const o of ev.otros) crearPar(s, o.id, o.nombre, o.estado, true)
+      s.lugares = ev.lugares
+      s.lugar.poner(ev.lugares)
       ponerTranscribir(s, ev.llamada.transcribir, null)
       s.ia = !!ev.llamada.ia
       pintarControles()
@@ -387,7 +400,13 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       await alSenal(s, ev.de, ev.datos)
     } else if (ev.tipo === 'estado') {
       const p = s.pares.get(ev.id)
-      if (p) { p.estado = ev.estado; pintarMosaico(ev.id, p.estado) }
+      if (p) { p.estado = ev.estado; pintarMosaico(ev.id, p.estado); pintarLugar(s) }
+    } else if (ev.tipo === 'lugares') {
+      s.lugar.poner(ev.lugares)
+      s.lugares = ev.lugares
+    } else if (ev.tipo === 'cerca') {
+      s.cerca = ev.personas.filter((p) => !s.noCerca?.has(p.id))
+      pintarLugar(s)
     } else if (ev.tipo === 'texto') {
       agregarLinea(ev.linea)
       if (ev.linea.usuario_id === 0) decirIa(s, ev.linea.texto)
@@ -422,8 +441,10 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   function crearPar(s, id, nombre, estado, llamo) {
     const pc = new RTCPeerConnection({ iceServers: s.ice || [] })
     const par = { pc, nombre, estado: estado || {}, stream: new MediaStream(), llamo, pendientes: [], listo: false }
+    par.canal = s.lugar.abrirCanal(pc, id)
     s.pares.set(id, par)
     ponerMosaico(id, nombre, par.stream, false)
+    s.lugar.acomodar()
     pintarMosaico(id, par.estado)
     pintarConexion(id, 'new')
     pc.onicecandidate = (e) => { if (e.candidate) senal(s, id, { tipo: 'ice', candidato: e.candidate.toJSON() }) }
@@ -440,7 +461,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       if (st === 'failed' && par.llamo) ofrecer(s, id, par, true)
     }
     if (llamo) {
-      pc.addTransceiver('audio', { direction: 'sendrecv' }).sender.replaceTrack(s.estado.micro ? s.mic : null)
+      pc.addTransceiver('audio', { direction: 'sendrecv' }).sender.replaceTrack(audioActual(s))
       pc.addTransceiver('video', { direction: 'sendrecv' }).sender.replaceTrack(videoActual(s))
       ofrecer(s, id, par, false)
     }
@@ -467,7 +488,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         for (const t of pc.getTransceivers()) {
           if (!t.receiver?.track) continue
           t.direction = 'sendrecv'
-          await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? (s.estado.micro ? s.mic : null) : videoActual(s))
+          await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? audioActual(s) : videoActual(s))
         }
         await pc.setLocalDescription(await pc.createAnswer())
         senal(s, de, { tipo: 'respuesta', sdp: pc.localDescription })
@@ -497,13 +518,14 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     acomodarMosaicos()
   }
 
+  const audioActual = (s) => (s.estado.micro ? s.lugar.pista() : null)
   const videoActual = (s) => (s.estado.pantalla && s.pantalla) || (s.estado.camara && s.cam) || null
 
   function cambiarPistas(s) {
     for (const p of s.pares.values()) {
       for (const t of p.pc.getTransceivers()) {
         const tipo = t.receiver?.track?.kind
-        if (tipo === 'audio') t.sender.replaceTrack(s.estado.micro ? s.mic : null).catch(() => {})
+        if (tipo === 'audio') t.sender.replaceTrack(audioActual(s)).catch(() => {})
         if (tipo === 'video') t.sender.replaceTrack(videoActual(s)).catch(() => {})
       }
     }
@@ -515,6 +537,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     pintarMosaico(yo().usuario.id, s.estado)
     enviarEstado(s)
     pintarControles()
+    pintarLugar(s)
   }
 
   const enviarEstado = (s) => api('POST', `/api/llamadas/${s.id}/estado`, { camara: s.estado.camara, micro: s.estado.micro, pantalla: s.estado.pantalla }).catch(() => {})
@@ -537,6 +560,80 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     } catch (e) {
       if (e?.name !== 'NotAllowedError') aviso(`No se pudo compartir la pantalla: ${e.message}`)
     }
+  }
+
+  // ---------- audio combinado: varias personas en el mismo cuarto (1.38, mismo-lugar.js) ----------
+  const nombreDe = (s, id) => (id === yo().usuario.id ? 'tú' : s.pares.get(id)?.nombre || '…')
+  const enLista = (l) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} y ${l.at(-1)}`)
+
+  function pintarLugar(s) {
+    const caja = $('#ll-lugar-aviso')
+    const g = s.lugar.grupo()
+    const cerca = !g && (s.cerca || []).filter((p) => s.pares.has(p.id))
+    $('#ll-lugar').classList.toggle('activo', !!g)
+    caja.hidden = !g && !cerca?.length
+    if (caja.hidden) return
+    if (!g) {
+      const uno = cerca.length === 1
+      caja.innerHTML = `<span>${esc(enLista(cerca.map((p) => p.nombre)))} ${uno ? 'usa' : 'usan'} el mismo internet que tú. ¿Están en el mismo cuarto?</span>
+        <button type="button" class="primario" data-ll-lugar="si">Sí, quitar el eco</button><button type="button" data-ll-lugar="no">No</button>`
+      return
+    }
+    const mio = yo().usuario.id
+    const con = g.personas.filter((id) => id !== mio)
+    // Silenciarse no basta si el de al lado tiene el suyo prendido: que nadie crea que no lo oyen.
+    const oyen = s.estado.micro ? [] : con.filter((id) => s.pares.get(id)?.estado?.micro !== false)
+    caja.innerHTML = `<span>Audio combinado con ${esc(enLista(con.map((id) => nombreDe(s, id))))}. ${g.bocina === mio ? 'Se oye por esta computadora.' : `Se oye por la computadora de ${esc(nombreDe(s, g.bocina))}; la tuya no suena.`}${oyen.length ? ` <strong>Tu micrófono está apagado, pero el de ${esc(enLista(oyen.map((id) => nombreDe(s, id))))} todavía te puede oír.</strong>` : ''}</span>
+      <button type="button" data-ll-lugar="cambiar">Cambiar</button><button type="button" data-ll-lugar="separar" title="Tu computadora vuelve a sonar y a usar su propio micrófono">Ya no estoy ahí</button>`
+  }
+
+  async function alLugar(s, que) {
+    if (!s) return
+    if (que === 'cambiar') return elegirLugar(s)
+    if (que === 'separar') return api('DELETE', `/api/llamadas/${s.id}/lugar`)
+    const cerca = s.cerca || []
+    s.cerca = null
+    if (que === 'no') {
+      s.noCerca = new Set([...(s.noCerca || []), ...cerca.map((p) => p.id)])
+      return pintarLugar(s)
+    }
+    // Si alguien de ahí ya está en un grupo, se entra a ese y sigue sonando la misma computadora.
+    const ya = (s.lugares || []).find((g) => cerca.some((p) => g.personas.includes(p.id)))
+    await api('POST', `/api/llamadas/${s.id}/lugar`, { personas: [yo().usuario.id, ...cerca.map((p) => p.id), ...(ya?.personas || [])], bocina: ya?.bocina ?? yo().usuario.id })
+  }
+
+  function elegirLugar(s) {
+    const mio = yo().usuario.id
+    const g = s.lugar.grupo()
+    const dlg = $('#ll-dialogo')
+    const f = $('#ll-form')
+    const otros = [...s.pares].map(([id, p]) => ({ id, nombre: p.nombre }))
+    f.innerHTML = `<strong>¿Quién está contigo en el mismo lugar?</strong>
+      <p class="tenue">Para que no haya eco: suena una sola computadora y se usa el micrófono más cercano a quien habla. Quien tenga audífonos no lo necesita.</p>
+      ${otros.length ? `<fieldset class="ll-personas"><legend>Conmigo están</legend>${otros.map((p) => `<label><input type="checkbox" name="persona" value="${p.id}"${g?.personas.includes(p.id) ? ' checked' : ''}> ${esc(p.nombre)}</label>`).join('')}</fieldset>
+      <label>Se oye por la computadora de<select name="bocina"></select></label>` : '<p>Todavía no hay nadie más en la llamada.</p>'}
+      <div class="fila ll-botones"><button type="button" data-ll-cerrar>Cancelar</button><button class="primario" disabled>Combinar audio</button></div>`
+    const marcadas = () => [...f.querySelectorAll('[name=persona]:checked')].map((x) => Number(x.value))
+    const pintar = () => {
+      const sel = f.querySelector('select')
+      if (!sel) return
+      const antes = Number(sel.value) || g?.bocina || mio
+      const ids = [mio, ...marcadas()]
+      sel.innerHTML = ids.map((id) => `<option value="${id}"${id === antes ? ' selected' : ''}>${id === mio ? 'Yo (esta computadora)' : esc(nombreDe(s, id))}</option>`).join('')
+      f.querySelector('.primario').disabled = ids.length < 2
+    }
+    f.onchange = pintar
+    f.onsubmit = async (ev) => {
+      ev.preventDefault()
+      try {
+        await api('POST', `/api/llamadas/${s.id}/lugar`, { personas: [mio, ...marcadas()], bocina: Number(f.bocina.value) })
+        dlg.close()
+      } catch (e) {
+        alert(e.message)
+      }
+    }
+    pintar()
+    dlg.showModal()
   }
 
   // ---------- mosaicos de video ----------
@@ -661,7 +758,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     s.oyendo = control
     let mic
     try {
-      mic = await abrirMicrofono(s.mic?.getSettings?.().deviceId || ll.disp.micro || '')
+      mic = await abrirMicrofono(s.mic?.getSettings?.().deviceId || ll.disp.micro || '', { pasa: () => s.lugar.abierto() })
     } catch {
       s.oyendo = null
       return agregarNota('No pude usar tu micrófono para transcribir.')
@@ -722,7 +819,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     r.interimResults = false
     r.onresult = (e) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal && s.estado.micro) api('POST', `/api/llamadas/${s.id}/texto`, { texto: e.results[i][0].transcript }).catch(() => {})
+        // Audio combinado: este reconocimiento oye a todo el cuarto; solo lo manda la computadora que suena.
+        if (e.results[i].isFinal && s.estado.micro && (!s.lugar.grupo() || s.lugar.lidero())) api('POST', `/api/llamadas/${s.id}/texto`, { texto: e.results[i][0].transcript }).catch(() => {})
       }
     }
     r.onerror = (e) => { if (e.error !== 'no-speech') agregarNota(`El navegador no pudo transcribir (${e.error}).`) }
@@ -754,6 +852,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   // transcribe (si no, los demás la oirían dos veces y se transcribiría como si lo hubiera dicho la persona).
   function decirIa(s, texto) {
     if (!s.ia || !('speechSynthesis' in window) || !$('#ll-ia-voz').checked) return
+    if (s.lugar.grupo() && !s.lugar.lidero()) return // en el mismo cuarto la lee una sola computadora
     const d = new SpeechSynthesisUtterance(texto)
     d.lang = 'es-MX'
     const voz = speechSynthesis.getVoices().find((v) => /^es(-|_)MX/i.test(v.lang)) || speechSynthesis.getVoices().find((v) => /^es/i.test(v.lang))
@@ -861,6 +960,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     $('#ll-dispositivos').hidden = true
     $('#ll-dispositivos-boton').classList.remove('activo')
     dejarDeEscuchar(s)
+    s.lugar.cerrar()
     for (const id of [...s.pares.keys()]) quitarPar(s, id)
     s.local?.getTracks().forEach((t) => t.stop())
     s.pantalla?.stop()
@@ -878,6 +978,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       if (b.dataset.llEntrar) return entrar(Number(b.dataset.llEntrar))
       if (b.dataset.llDescartar) { ll.descartadas.add(Number(b.dataset.llDescartar)); return pintarEntrante(null) }
       if (b.dataset.llEnlace) return await abrirEnlace(Number(b.dataset.llEnlace))
+      if (b.dataset.llLugar) return await alLugar(ll.sala, b.dataset.llLugar)
       if (b.dataset.llVer) return verAnterior(Number(b.dataset.llVer))
       if (b.dataset.llTerminarLista) {
         if (!confirm('¿Terminar esta llamada para todos? Quien siga adentro sale y queda en «Llamadas anteriores».')) return
@@ -897,6 +998,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
         case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } else if (s) encenderCamara(); return
         case 'll-enlace': if (s) await abrirEnlace(s.id); return
+        case 'll-lugar': if (s) elegirLugar(s); return
         case 'll-pantalla': return alternarPantalla()
         case 'll-dispositivos-boton': {
           const panel = $('#ll-dispositivos')

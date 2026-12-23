@@ -565,6 +565,9 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .ll-barra { padding: 0 .3rem; }
 .ll-aviso { background: var(--acento-claro); border-radius: 8px; padding: .5rem .8rem; font-size: .9rem; }
 .ll-videos { flex: 1; min-height: 0; display: grid; gap: .5rem; grid-template-columns: repeat(var(--columnas, 1), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+.ll-lugar-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ll-lugar-aviso span { flex: 1 1 14rem; min-width: 0; }
+.ll-lugar-aviso button { padding: .35rem .7rem; }
 .ll-mosaico { position: relative; background: #111; border-radius: 12px; overflow: hidden; min-height: 140px; border: 2px solid transparent; transition: border-color .15s; }
 .ll-mosaico.hablando { border-color: var(--ok); }
 .ll-mosaico.conectando { opacity: .6; }

@@ -79,13 +79,14 @@ export function claveTurn(secreto, usuarioId, ahoraMs = Date.now(), horas = HORA
 export const HORAS_ENLACE = 24
 export const HORAS_TURN_INVITADO = 4
 export const MAX_INVITADOS_MEMORIA = 60
+export const VUELVE_MS = 60 * 1000 // quien recarga la página sigue en su grupo de audio combinado; quien se fue, no
 export const SOLOS_MS = 2 * 60 * 1000 // sin nadie del equipo adentro, los de fuera salen (si no, la llamada nunca acaba)
 const RX_ENLACE = /^[A-Za-z0-9_-]{20,80}$/
 const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex')
 export function paraInvitado(ev) {
-  if (ev.tipo === 'hola') return { tipo: 'hola', yo: ev.yo, otros: ev.otros, ice: ev.ice, llamada: { titulo: ev.llamada.titulo, transcribir: ev.llamada.transcribir } }
+  if (ev.tipo === 'hola') return { tipo: 'hola', yo: ev.yo, otros: ev.otros, ice: ev.ice, lugares: ev.lugares, llamada: { titulo: ev.llamada.titulo, transcribir: ev.llamada.transcribir } }
   if (ev.tipo === 'texto') return ev.linea.usuario_id === 0 ? { tipo: 'ia', texto: ev.linea.texto } : null // lo que contesta la IA lo oyen todos
-  return ['entro', 'salio', 'senal', 'estado', 'transcribir', 'fin', 'reemplazada', 'sin_equipo'].includes(ev.tipo) ? ev : null
+  return ['entro', 'salio', 'senal', 'estado', 'lugares', 'transcribir', 'fin', 'reemplazada', 'sin_equipo'].includes(ev.tipo) ? ev : null
 }
 
 export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs, solosMs = SOLOS_MS }) {
@@ -106,6 +107,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   const enlaces = new Map() // id de llamada → enlace (en claro solo en memoria, para poder copiarlo otra vez)
   const deFuera = new Map() // id negativo → { id, nombre, invitado: id de llamada, llave }
   const solos = new Map() // id de llamada → temporizador: quedaron solo invitados de fuera
+  const grupos = new Map() // id de llamada → [{ bocina, personas, fuera: Map(id → cuándo salió) }] (audio combinado, 1.38)
   let ultimoDeFuera = 0
   const pensando = new Set() // llamadas donde la IA ya está contestando (una a la vez)
 
@@ -132,6 +134,34 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     }
   }
 
+  // Audio combinado (1.38, public/mismo-lugar.js): quiénes están en el mismo cuarto y por qué computadora se oye.
+  // Solo cuentan los que siguen adentro; con menos de dos no hay nada que combinar.
+  function lugares(id) {
+    const sala = conectados(id)
+    return (grupos.get(Number(id)) || []).map((g) => {
+      const personas = g.personas.filter((x) => sala.has(x))
+      return { bocina: personas.includes(g.bocina) ? g.bocina : personas[0], personas }
+    }).filter((g) => g.personas.length > 1)
+  }
+  function sacarDeGrupo(id, uid) {
+    const lista = (grupos.get(id) || []).map((g) => ({ ...g, personas: g.personas.filter((x) => x !== uid) })).filter((g) => g.personas.length > 1)
+    if (lista.length) grupos.set(id, lista)
+    else grupos.delete(id)
+  }
+  const avisarLugares = (id) => emitir(id, { tipo: 'lugares', lugares: lugares(id) })
+  // Misma salida a internet = quizá el mismo cuarto: se pregunta, nunca se junta solo. La dirección no sale de aquí.
+  function avisarCerca(id, uid) {
+    const sala = conectados(id)
+    const red = sala.get(uid)?.red
+    if (!red) return
+    const juntas = lugares(id)
+    const cerca = [...sala].filter(([x, c]) => x !== uid && c.red === red).map(([x, c]) => ({ id: x, nombre: c.nombre }))
+    if (!cerca.length || juntas.some((g) => g.personas.includes(uid))) return
+    if (uid > 0) return emitir(id, { tipo: 'cerca', personas: cerca }, { solo: uid })
+    const quien = cerca.find((c) => c.id > 0) // quien entró con enlace no junta a nadie: se le pregunta a alguien del equipo
+    if (quien) emitir(id, { tipo: 'cerca', personas: [{ id: uid, nombre: sala.get(uid).nombre }] }, { solo: quien.id })
+  }
+
   function revisarCupo(llamadaId, usuarioId) {
     const sala = conectados(llamadaId)
     if (!sala.has(usuarioId) && sala.size >= MAX_PARTICIPANTES) throw error(409, `La llamada ya tiene ${MAX_PARTICIPANTES} personas`)
@@ -139,7 +169,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
 
   // Lo común de entrar (eventos en vivo o sondeo): reemplaza la conexión anterior de la persona, manda «hola» con
   // quiénes están y avisa a los demás.
-  function entrarSala(u, l, { enviar, cerrar }) {
+  function entrarSala(u, l, { enviar, cerrar, red = '' }) {
     const sala = salas.get(l.id) || new Map()
     salas.set(l.id, sala)
     const previa = sala.get(u.id)
@@ -148,12 +178,19 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       try { previa.cerrar({ tipo: 'reemplazada' }) } catch {}
       emitir(l.id, { tipo: 'salio', id: u.id })
     }
-    const yo = { enviar: u.invitado ? (ev) => { const x = paraInvitado(ev); if (x) enviar(x) } : enviar, cerrar, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false } }
+    const yo = { enviar: u.invitado ? (ev) => { const x = paraInvitado(ev); if (x) enviar(x) } : enviar, cerrar, red, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false } }
     const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado }))
     sala.set(u.id, yo)
+    const grupo = (grupos.get(l.id) || []).find((g) => g.personas.includes(u.id))
+    if (grupo?.fuera.has(u.id)) {
+      if (ahora() - grupo.fuera.get(u.id) > VUELVE_MS) sacarDeGrupo(l.id, u.id)
+      else grupo.fuera.delete(u.id)
+    }
     if (l.creador_id !== u.id) db.prepare("UPDATE llamada_invitados SET entro = COALESCE(entro, datetime('now')) WHERE llamada_id = ? AND usuario_id = ?").run(l.id, u.id)
-    yo.enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: iceDe(u) })
+    yo.enviar({ tipo: 'hola', yo: u.id, otros, llamada: publica(fila(l.id)), ice: iceDe(u), lugares: lugares(l.id) })
     emitir(l.id, { tipo: 'entro', id: u.id, nombre: u.nombre, estado: yo.estado }, { salvo: u.id })
+    if (grupo) avisarLugares(l.id)
+    avisarCerca(l.id, u.id)
     registrar(db, u.invitado ? null : u.id, 'llamada_entro', u.invitado ? `${l.id}: ${u.nombre}, con el enlace` : String(l.id))
     revisarSolos(l.id)
     return yo
@@ -164,8 +201,10 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     if (!sala || sala.get(usuarioId) !== yo) return // ya la reemplazó otra conexión
     sala.delete(usuarioId)
     try { yo.cerrar(null) } catch {}
-    if (!sala.size) salas.delete(Number(llamadaId))
+    if (!sala.size) { salas.delete(Number(llamadaId)); grupos.delete(Number(llamadaId)) }
     emitir(llamadaId, { tipo: 'salio', id: usuarioId })
+    const grupo = (grupos.get(Number(llamadaId)) || []).find((g) => g.personas.includes(usuarioId))
+    if (grupo) { grupo.fuera.set(usuarioId, ahora()); avisarLugares(llamadaId) }
     revisarSolos(Number(llamadaId))
   }
 
@@ -181,14 +220,17 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   }
 
   function sacarDeFuera(id, ev) {
+    const habia = lugares(id).length
     for (const [uid, c] of [...conectados(id)]) {
       if (uid > 0) continue
       const sala = salas.get(id)
       sala.delete(uid)
       if (!sala.size) salas.delete(id)
       try { c.cerrar(ev) } catch {}
+      sacarDeGrupo(id, uid)
       emitir(id, { tipo: 'salio', id: uid })
     }
+    if (habia) avisarLugares(id)
   }
 
   function quitarEnlaceDe(id, ev) {
@@ -352,13 +394,14 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
         deFuera.set(g.id, g)
         return { id: g.id, llave, nombre }
       },
-      sondeo(enlace, id, llave, clave, res) {
+      sondeo(enlace, id, llave, clave, res, red) {
         const g = invitadoDe(enlace, id, llave)
         if (!clave && !hayEquipo(g.invitado)) throw error(425, 'Todavía no entra nadie del equipo')
-        return api.sondeo(g, g.invitado, clave, res)
+        return api.sondeo(g, g.invitado, clave, res, red)
       },
       senal(enlace, id, llave, cuerpo) { const g = invitadoDe(enlace, id, llave); return api.senal(g, g.invitado, cuerpo) },
       estado(enlace, id, llave, cuerpo) { const g = invitadoDe(enlace, id, llave); return api.estado(g, g.invitado, cuerpo) },
+      separar(enlace, id, llave) { const g = invitadoDe(enlace, id, llave); return api.separar(g, g.invitado) },
       soltar(enlace, id, llave, clave) { const g = invitadoDe(enlace, id, llave); return api.soltar(g, clave) },
     },
 
@@ -409,7 +452,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     },
 
     // Entrar: abre los eventos en vivo (SSE). Una sola conexión por persona (otra pestaña la reemplaza).
-    conectar(u, id, req, res) {
+    conectar(u, id, req, res, red) {
       const l = exigir(u, id, { entrar: true })
       if (l.terminada) throw error(409, 'La llamada ya terminó')
       revisarCupo(l.id, u.id)
@@ -418,6 +461,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       res.write(RELLENO_SSE)
       const latido = setInterval(() => { try { res.write(': latido\n\n') } catch {} }, LATIDO_MS)
       const yo = entrarSala(u, l, {
+        red,
         enviar: (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`),
         cerrar: (ev) => { clearInterval(latido); try { if (ev) res.write(`data: ${JSON.stringify(ev)}\n\n`); res.end() } catch {} },
       })
@@ -427,7 +471,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
 
     // Respaldo sin eventos en vivo: la página pregunta cada momento. Sin clave = entrar (devuelve «hola»);
     // con clave = lo que pasó desde la última pregunta (espera hasta SONDEO_ESPERA_MS si no hay nada).
-    sondeo(u, id, clave, res) {
+    sondeo(u, id, clave, res, red) {
       if (clave) {
         const x = sondeos.get(clave)
         if (!x || x.usuario !== u.id || x.llamada !== Number(id)) {
@@ -453,6 +497,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       const x = { llamada: l.id, usuario: u.id, cola: [], espera: null, suelta: null }
       const avisar = () => x.espera?.()
       x.con = entrarSala(u, l, {
+        red,
         enviar: (ev) => { x.cola.push(ev); if (x.cola.length > 500) x.cola.splice(0, x.cola.length - 500); avisar() },
         cerrar: (ev) => {
           clearTimeout(x.suelta)
@@ -492,6 +537,27 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       for (const k of ['camara', 'micro', 'pantalla', 'hablando']) if (typeof e[k] === 'boolean') yo.estado[k] = e[k]
       emitir(id, { tipo: 'estado', id: u.id, estado: yo.estado }, { salvo: u.id })
       return { ok: true }
+    },
+
+    // Audio combinado: «estas personas están en el mismo lugar» y por la computadora de quién se oye.
+    juntar(u, id, { personas, bocina } = {}) {
+      const l = exigir(u, id, { entrar: true })
+      const sala = conectados(l.id)
+      if (!sala.has(u.id)) throw error(409, 'No estás en la llamada')
+      const lista = [...new Set((Array.isArray(personas) ? personas : []).map(Number))].filter((x) => sala.has(x))
+      if (lista.length < 2) throw error(400, 'Elige al menos a dos personas que estén en la llamada')
+      for (const x of [...lista, u.id]) sacarDeGrupo(l.id, x)
+      grupos.set(l.id, [...(grupos.get(l.id) || []), { bocina: lista.includes(Number(bocina)) ? Number(bocina) : lista[0], personas: lista, fuera: new Map() }])
+      avisarLugares(l.id)
+      return { lugares: lugares(l.id) }
+    },
+
+    // «Ya no estoy ahí»: sale solo quien lo pide.
+    separar(u, id) {
+      const l = exigir(u, id, { entrar: true })
+      sacarDeGrupo(l.id, u.id)
+      avisarLugares(l.id)
+      return { lugares: lugares(l.id) }
     },
 
     transcribir(u, id, activo) {
@@ -627,6 +693,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       emitir(l.id, { tipo: 'fin', por: u.nombre })
       for (const c of conectados(l.id).values()) { try { c.cerrar(null) } catch {} }
       salas.delete(l.id)
+      grupos.delete(l.id)
       clearTimeout(solos.get(l.id))
       solos.delete(l.id)
       quitarEnlaceDe(l.id, null)

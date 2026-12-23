@@ -1302,13 +1302,23 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   // ---------- llamadas del equipo (1.34, src/llamadas.js) ----------
   const conLlamadas = () => { if (!llamadas) throw error(503, 'Las llamadas no están disponibles'); return llamadas }
+  // Por dónde sale a internet (para preguntar si dos personas están en el mismo cuarto): lo que anotó el proxy de este
+  // servidor (el último de la lista), o la conexión directa. No se guarda ni se manda a nadie.
+  const redDe = (req) => {
+    const ip = String(req.socket.remoteAddress || '')
+    const deProxy = String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim()
+    return /^(127\.|::1$|::ffff:127\.)/.test(ip) && deProxy ? deProxy : ip
+  }
   ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
   ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas()))
   ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
   ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
-  ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res))
+  ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res, redDe(req)))
   // Respaldo cuando un proxy retiene los eventos en vivo: la página pregunta cada momento.
-  ruta('GET', '/api/llamadas/:id/sondeo', async (req, res, { u, p, url }) => json(res, 200, await conLlamadas().sondeo(u, p.id, (url.searchParams.get('c') || '').slice(0, 64), res)))
+  ruta('GET', '/api/llamadas/:id/sondeo', async (req, res, { u, p, url }) => json(res, 200, await conLlamadas().sondeo(u, p.id, (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req))))
+  // Audio combinado (1.38): quiénes están en el mismo lugar.
+  ruta('POST', '/api/llamadas/:id/lugar', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().juntar(u, p.id, cuerpo)))
+  ruta('DELETE', '/api/llamadas/:id/lugar', async (req, res, { u, p }) => json(res, 200, conLlamadas().separar(u, p.id)))
   ruta('POST', '/api/llamadas/:id/soltar', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().soltar(u, String(cuerpo.clave || ''))))
   ruta('POST', '/api/llamadas/:id/senal', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().senal(u, Number(p.id), cuerpo)), { max: 128 * 1024 })
   ruta('POST', '/api/llamadas/:id/estado', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().estado(u, Number(p.id), cuerpo)))
@@ -1337,7 +1347,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const conInvitado = () => conLlamadas().invitado
   ruta('GET', '/api/invitado', async (req, res) => json(res, 200, conInvitado().info(deInvitado(req)[0])), { publica: true })
   ruta('POST', '/api/invitado/entrar', async (req, res, { cuerpo }) => json(res, 200, conInvitado().entrar(deInvitado(req)[0], cuerpo.nombre)), { publica: true, max: 4096 })
-  ruta('GET', '/api/invitado/sondeo', async (req, res, { url }) => json(res, 200, await conInvitado().sondeo(...deInvitado(req), (url.searchParams.get('c') || '').slice(0, 64), res)), { publica: true })
+  ruta('GET', '/api/invitado/sondeo', async (req, res, { url }) => json(res, 200, await conInvitado().sondeo(...deInvitado(req), (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req))), { publica: true })
+  ruta('POST', '/api/invitado/separar', async (req, res) => json(res, 200, conInvitado().separar(...deInvitado(req))), { publica: true, max: 4096 })
   ruta('POST', '/api/invitado/senal', async (req, res, { cuerpo }) => json(res, 200, conInvitado().senal(...deInvitado(req), cuerpo)), { publica: true, max: 128 * 1024 })
   ruta('POST', '/api/invitado/estado', async (req, res, { cuerpo }) => json(res, 200, conInvitado().estado(...deInvitado(req), cuerpo)), { publica: true, max: 4096 })
   ruta('POST', '/api/invitado/soltar', async (req, res, { cuerpo }) => json(res, 200, conInvitado().soltar(...deInvitado(req), String(cuerpo.clave || ''))), { publica: true, max: 4096 })

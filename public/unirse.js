@@ -2,6 +2,7 @@
 // El enlace va después del # (el navegador no lo manda en la dirección); aquí se manda en una cabecera.
 // Misma conexión que public/llamadas.js: quien entra después les llama a los que ya estaban.
 import { motivoCamara } from './camara.js'
+import { crearMismoLugar } from './mismo-lugar.js'
 
 const $ = (s) => document.querySelector(s)
 const enlace = location.hash.slice(1)
@@ -74,6 +75,15 @@ async function abrirMedios(conCamara) {
 async function entrar(nombre, conCamara) {
   const [medios, nota] = await abrirMedios(conCamara)
   s = { nombre, yo: null, clave: '', pares: new Map(), ice: [], mic: medios.getAudioTracks()[0] || null, cam: medios.getVideoTracks()[0] || null, pantalla: null, lado: 'user', estado: { micro: false, camara: false, pantalla: false } }
+  s.lugar = crearMismoLugar({
+    yo: () => s?.yo?.id,
+    pares: () => s?.pares || new Map(),
+    mic: () => s?.mic,
+    encendido: () => !!s?.estado.micro,
+    silenciar: (id, si) => { const v = $(`[data-id="${id}"] video`); if (v) v.muted = si },
+    alCambiar: () => { cambiarPistas(); pintarLugar() },
+  })
+  pintarLugar()
   s.estado.micro = !!s.mic
   s.estado.camara = !!s.cam
   $('#entrada').hidden = true
@@ -120,6 +130,7 @@ function soltarTodo() {
   if (!s) return
   const x = s
   s = null
+  x.lugar.cerrar()
   for (const p of x.pares.values()) p.pc.close()
   for (const t of [x.mic, x.cam, x.pantalla]) t?.stop()
   x.luz?.release?.().catch(() => {})
@@ -134,6 +145,7 @@ async function alEvento(ev) {
     s.ice = ev.ice
     for (const id of [...s.pares.keys()]) quitarPar(id)
     for (const o of ev.otros) crearPar(o.id, o.nombre, o.estado, true)
+    s.lugar.poner(ev.lugares)
     mandarEstado()
     info()
   } else if (ev.tipo === 'entro') {
@@ -144,7 +156,8 @@ async function alEvento(ev) {
     quitarPar(ev.id)
     info()
   } else if (ev.tipo === 'senal') await alSenal(ev.de, ev.datos)
-  else if (ev.tipo === 'estado') { const p = s.pares.get(ev.id); if (p) { p.estado = ev.estado; pintar(ev.id, ev.estado) } }
+  else if (ev.tipo === 'estado') { const p = s.pares.get(ev.id); if (p) { p.estado = ev.estado; pintar(ev.id, ev.estado); pintarLugar() } }
+  else if (ev.tipo === 'lugares') s.lugar.poner(ev.lugares)
   else if (ev.tipo === 'ia') { $('#ia').hidden = false; $('#ia').textContent = `LabCel IA: ${ev.texto}` }
   else if (ev.tipo === 'transcribir') { s.nota = ev.activo ? 'La llamada se está transcribiendo.' : ''; aviso(s.nota) }
   else if (ev.tipo === 'fin') terminar('La llamada terminó', 'Ya puedes cerrar esta página.')
@@ -155,14 +168,16 @@ async function alEvento(ev) {
 const senal = (para, datos) => api('POST', '/senal', { para, datos }).catch(() => {})
 const mandarEstado = () => s?.yo && api('POST', '/estado', s.estado).catch(() => {})
 const videoActual = () => (s.estado.pantalla && s.pantalla) || (s.estado.camara && s.cam) || null
-const audioActual = () => (s.estado.micro ? s.mic : null)
+const audioActual = () => (s.estado.micro ? s.lugar.pista() : null)
 const vistaPropia = () => new MediaStream([videoActual()].filter(Boolean))
 
 function crearPar(id, nombre, estado, llamo) {
   const pc = new RTCPeerConnection({ iceServers: s.ice || [] })
   const par = { pc, nombre, estado: estado || {}, stream: new MediaStream(), llamo, pendientes: [] }
+  par.canal = s.lugar.abrirCanal(pc, id)
   s.pares.set(id, par)
   mosaico(id, nombre, par.stream, false)
+  s.lugar.acomodar()
   pintar(id, par.estado)
   conexion(id, 'new')
   pc.onicecandidate = (e) => { if (e.candidate) senal(id, { tipo: 'ice', candidato: e.candidate.toJSON() }) }
@@ -229,6 +244,18 @@ function cambiarPistas() {
   pintar(0, s.estado)
   mandarEstado()
   controles()
+  pintarLugar()
+}
+
+// Audio combinado (1.38): el equipo marcó que esta persona está en el mismo cuarto que otra.
+function pintarLugar() {
+  const g = s?.lugar?.grupo()
+  $('#lugar').hidden = !g
+  if (!g) return
+  const nombre = (id) => s.pares.get(id)?.nombre || '…'
+  const con = g.personas.filter((id) => id !== s.yo.id)
+  const oyen = !s.estado.micro && con.some((id) => s.pares.get(id)?.estado?.micro !== false)
+  $('#lugar span').textContent = `Estás en el mismo lugar que ${con.map(nombre).join(', ')}. ${g.bocina === s.yo.id ? 'La llamada se oye por aquí.' : `La llamada se oye por el equipo de ${nombre(g.bocina)}; este no suena.`}${oyen ? ' Tu micrófono está apagado, pero otro del mismo cuarto todavía te puede oír.' : ''}`
 }
 
 // ---------- pantalla ----------
@@ -332,6 +359,7 @@ $('#camara').addEventListener('click', () => {
   s.estado.camara = !s.estado.camara
   cambiarPistas()
 })
+$('#lugar button').addEventListener('click', () => s && api('POST', '/separar', {}).catch((e) => aviso(e.message)))
 $('#voltear').addEventListener('click', () => s && ponerCamara(s.lado === 'user' ? 'environment' : 'user'))
 $('#pantalla').addEventListener('click', () => s && compartir())
 $('#salir').addEventListener('click', () => { avisarSalida(); terminar('Saliste de la llamada', 'Puedes volver a entrar mientras siga abierta.', true) })
