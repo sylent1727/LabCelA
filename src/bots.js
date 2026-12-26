@@ -20,7 +20,7 @@ export const CAMPOS_CUENTA = { contexto: 'texto', respaldo_auto: 'lista', mensaj
   // Lectura de mensajes (1.35): contesta (la IA) | leer (abre los chats, no contesta) | lista (solo el último mensaje, no marca leído) | apagado
   modo_mensajes: 'opcion:contesta|leer|lista|apagado', max_auto_resp_dia: 'num:0:100', releer: 'num:0:4102444800',
   // Dónde publica (1.39): marketplace | grupos (textos aprobados, sin Marketplace) | ensayo_grupos (escribe y no publica) | nada
-  publicar_en: 'opcion:marketplace|grupos|ensayo_grupos|nada', grupos_elegidos: 'lista', textos_grupos: 'lista', grupos_max_dia: 'num:1:3' }
+  publicar_en: 'opcion:marketplace|grupos|ensayo_grupos|nada', grupos_elegidos: 'lista', grupos_ciudad: 'lista', textos_grupos: 'lista', grupos_max_dia: 'num:1:3' }
 export const CAMPOS_GENERAL = {
   angulos: 'lista', bienvenida: 'lista', bienvenida_mp: 'lista',
   // Mejora (1.34, pestaña Bots → Mejora; el bot los aplica en app/mejora.py)
@@ -152,7 +152,9 @@ function limpiarCiudades(x) {
 function limpiarGrupos(g) {
   if (!g || typeof g !== 'object') return null
   return {
-    lista: (Array.isArray(g.lista) ? g.lista : []).filter((x) => RX_GRUPO.test(x?.url) && String(x.nombre || '').trim()).slice(0, 80).map((x) => ({ url: x.url, nombre: corto(x.nombre, 120).trim() })),
+    lista: (Array.isArray(g.lista) ? g.lista : []).filter((x) => RX_GRUPO.test(x?.url) && String(x.nombre || '').trim()).slice(0, 80).map((x) => ({ url: x.url, nombre: corto(x.nombre, 120).trim(), ...(typeof x.ciudad === 'string' ? { ciudad: corto(x.ciudad, 60) } : {}) })),
+    // 1.40.6: textos y grupos cambian solos con la ciudad de la semana. Sin esto, su PC todavía no sabe hacerlo.
+    ...(typeof g.ciudad === 'string' && g.ciudad ? { ciudad: corto(g.ciudad, 60), usa: Number.isInteger(g.usa) ? g.usa : 0, solos: g.solos === true } : {}),
     ts: corto(g.ts, 40), resultado: corto(g.resultado, 20), motivo: corto(g.motivo, 300),
     ultimas: (Array.isArray(g.ultimas) ? g.ultimas : []).slice(0, 10).map((x) => ({ ts: corto(x?.ts, 40), nombre: corto(x?.nombre || x?.grupo, 120), texto: corto(x?.texto, 200), resultado: corto(x?.resultado, 20), motivo: corto(x?.motivo, 300) })),
   }

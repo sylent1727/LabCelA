@@ -747,6 +747,11 @@ details.pl-propuesta[open] > * + * { display: block; margin-top: .5rem; }
 @container (max-width: 560px) { .pl-propuesta dl > div { grid-template-columns: minmax(0, 1fr); } }
 .grupos-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .35rem .8rem; max-height: 14rem; overflow: auto; border: 1px solid var(--borde); border-radius: 6px; padding: .5rem .6rem; }
 .bots-dialogo .grupos-lista .bot-casilla { flex-direction: row; }
+.grupos-ciudad + .grupos-ciudad { margin-top: .7rem; }
+.grupos-ciudad .grupos-lista { margin-top: .3rem; max-height: 10rem; }
+.bots-dialogo .grupo-sin-ciudad { display: grid; gap: .2rem; min-width: 0; align-content: start; font-size: .9rem; }
+.grupo-sin-ciudad span { overflow-wrap: anywhere; }
+.grupo-sin-ciudad select { width: 100%; min-width: 0; }
 .bots-donde { border: 1px solid var(--borde); border-radius: 8px; padding: .7rem; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: .7rem; }
 .bots-donde[hidden] { display: none; }
 .bots-donde p { margin: 0; }

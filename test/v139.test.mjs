@@ -143,7 +143,7 @@ test('editar un perfil: solo manda lo que cambió y no pierde un grupo que ya no
   const html = camposDonde({ grupos: { lista: [{ url: G1, nombre: 'Ventas <b>' }] } }, { publicar_en: 'grupos', grupos_elegidos: [G2] }, esc)
   assert.match(html, /value="https:\/\/www\.facebook\.com\/groups\/222\/" checked/)
   assert.doesNotMatch(html, /<b>/)
-  const form = (donde, textos, grupos, n = '1') => ({ publicar_en: { value: donde }, textos_grupos: { value: textos }, grupos_max_dia: { value: n }, querySelectorAll: () => grupos.map((value) => ({ value })) })
+  const form = (donde, textos, grupos, n = '1') => ({ publicar_en: { value: donde }, textos_grupos: { value: textos }, grupos_max_dia: { value: n }, querySelectorAll: (q) => (/data-grupo\]/.test(q) ? grupos : []).map((value) => ({ value })) })
   assert.deepEqual(leerDonde(form('marketplace', '', []), {}), {})
   assert.deepEqual(leerDonde(form('grupos', 'uno\nsigue\n\n dos ', [G1]), {}), { publicar_en: 'grupos', textos_grupos: ['uno\nsigue', 'dos'], grupos_elegidos: [G1] })
   assert.deepEqual(leerDonde(form('grupos', '', [G1]), { publicar_en: 'grupos', textos_grupos: ['x'], grupos_elegidos: [G1] }), { textos_grupos: null })
