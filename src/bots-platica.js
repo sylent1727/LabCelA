@@ -12,6 +12,7 @@ import { embudoPorCuenta } from './bots-resumen.js'
 import { publicacionesBots } from './bots-publicaciones.js'
 import { asistenteDeVentana } from './asistentes.js'
 import { crearSolicitud } from './solicitudes.js'
+import { REGLAS_NEGOCIO, ajustesConReglas } from './bots-reglas.js'
 
 export const MAX_PREGUNTA = 3000
 const HISTORIAL = 12
@@ -38,7 +39,8 @@ export const SYSTEM_PLATICA =
   'CUENTAS CAÍDAS: «suspendida» = todavía puede apelar, y solo la persona puede hacerlo; «inhabilitada» = Facebook la dio de baja y rechazó la apelación: dilo claro, no hay forma de recuperarla desde aquí y lo mejor es quitar el perfil. Sin Marketplace el bot no publica nada en ese perfil (solo lee y contesta mensajes) hasta que se le ponga a publicar en grupos: por eso se ve sin movimiento. ' +
   'EN LA PESTAÑA «PERFILES» la persona puede agregar un perfil, cambiarlo de PC, quitarlo, volver a ponerlo y «Abrir en su PC» para iniciar sesión: tú no lo haces, dile dónde está. ' +
   'NUNCA propongas saltarse la verificación, esconder un shadowban, abrir cuentas nuevas o de repuesto, mandar mensajes en frío a muchas personas ni subir el ritmo de un perfil limitado. ' +
-  'TEXTOS PARA GRUPOS: como los escribiría la vendedora, 2 a 4 líneas, distintos entre sí, con la ciudad y «mándame mensaje». Solo se puede afirmar: solo INE, sin buró, enganche desde $50, pagos semanales accesibles, marcas Samsung, Motorola, Redmi, Honor, Infinix y Tecno, precio exacto en sucursal. Sin «aprobación garantizada», iPhone, seguro del equipo ni precios inventados. ' +
+  'TEXTOS PARA GRUPOS: como los escribiría la vendedora, 2 a 4 líneas, distintos entre sí y con la ciudad. Invita a escribir por mensaje, no a comentar, y cambia la despedida en cada uno («escríbeme y te digo cuáles hay», «mándame inbox», «pregúntame sin compromiso»…): todos terminados igual parecen de bot. Solo afirma lo que dicen las reglas. ' +
+  REGLAS_NEGOCIO +
   'Devuelve SOLO JSON: {"respuesta":"...","propuestas":[{"tipo":"perfil|general|codigo","titulo":"qué cambia, en pocas palabras","porque":"una frase","perfiles":["nombre corto"],"pausada":false,"ajustes":{},"texto":""}]}. Omite lo que no uses; "propuestas" puede ir vacío.'
 
 // Lo que la IA ve. Los nombres de los grupos solo de los perfiles de los que se habla o que no usan Marketplace: son muchos.
@@ -107,7 +109,8 @@ export function limpiarPropuestas(db, lista) {
       const nuevas = limpiarAjustes({ angulos: 'lista' }, { angulos: p.ajustes?.agregar_promociones }).angulos
       delete ajustes.angulos // la lista completa no se reemplaza desde aquí: solo se agregan
       if (nuevas) ajustes.agregar_promociones = nuevas.map((x) => corto(x, 300)).slice(0, 8)
-      if (Object.keys(ajustes).length) r.push({ ...base, tipo: 'general', ajustes })
+      const buenos = ajustesConReglas(ajustes)
+      if (Object.keys(buenos).length) r.push({ ...base, tipo: 'general', ajustes: buenos })
       continue
     }
     const perfiles = [...new Set((Array.isArray(p.perfiles) ? p.perfiles : [p.perfiles]).map((n) => porNombre.get(plano(n))).filter(Boolean))]
@@ -121,7 +124,7 @@ export function limpiarPropuestas(db, lista) {
     const ciudades = posibles.filter((x) => (Array.isArray(crudo.ciudades_marketplace) ? crudo.ciudades_marketplace : []).some((y) => plano(y) === plano(x)))
     if (ciudades.length) crudo.ciudades_marketplace = ciudades
     else delete crudo.ciudades_marketplace
-    const ajustes = limpiarAjustes(DE_PERFIL, crudo)
+    const ajustes = ajustesConReglas(limpiarAjustes(DE_PERFIL, crudo))
     const pausada = typeof p.pausada === 'boolean' && perfiles.some((n) => cuentas.get(n).pausada !== p.pausada) ? p.pausada : undefined
     if (!Object.keys(ajustes).length && pausada === undefined) continue
     r.push({ ...base, tipo: 'perfil', perfiles, ajustes, ...(pausada === undefined ? {} : { pausada }), ...(elegidos.length ? { grupos: Object.fromEntries(elegidos.map((g) => [g.url, g.nombre])) } : {}) })

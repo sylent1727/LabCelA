@@ -82,7 +82,7 @@ export function motivosClics(d) {
   const media = comparables.length >= 3 ? comparables.reduce((s, p) => s + p.por_cien, 0) / comparables.length : 0
   for (const p of comparables) {
     // Con 0 personas puede ser que sus mensajes todavía no se lean: de eso no se saca una conclusión.
-    if (media && p.personas && p.por_cien < media * 0.4) r.push({ cuenta: p.cuenta, tipo: 'atras', motivo: `Le dan clic pero casi no le escriben: ${p.personas} de cada ${p.clics} clics (${p.por_cien}%; el promedio es ${Math.round(media * 10) / 10}%).`, sugerencia: 'Revisa la primera foto, el precio y la descripción: algo los detiene después de abrir el anuncio.' })
+    if (media && p.personas && p.por_cien < media * 0.4) r.push({ cuenta: p.cuenta, tipo: 'atras', motivo: `Le dan clic pero casi no le escriben: ${p.personas} de cada ${p.clics} clics (${p.por_cien}%; el promedio es ${Math.round(media * 10) / 10}%).`, sugerencia: 'Revisa la primera foto, el título y la descripción: algo los detiene después de abrir el anuncio.' })
   }
   return r
 }

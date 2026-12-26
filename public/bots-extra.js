@@ -351,7 +351,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     const ajustes = Object.entries(s.ajustes || {})
     return `<p>${esc(s.resumen)}</p><p class="tenue">${esc(horaLocal(s.hecha))}${s.por ? ` · pedida por ${esc(s.por)}` : ''}</p>
       ${ajustes.length ? `<strong>Ajustes que propone</strong><ul>${ajustes.map(([k, v]) => `<li>${esc(AJUSTES.find((a) => a[0] === k)?.[1] || (k === 'modo_mejora' ? 'Cómo elegir la promoción' : k === 'copiar_exitosas' ? 'Copiar lo que funciona' : k))}: <strong>${esc(Array.isArray(v) ? v.join(' · ') : typeof v === 'boolean' ? (v ? 'sí' : 'no') : String(v))}</strong></li>`).join('')}</ul>
-        <button type="button" id="bots-aplicar">Aplicar estos ajustes</button>` : ''}
+        <p><button type="button" id="bots-aplicar">Aplicar estos ajustes</button></p>` : ''}
       ${s.promociones_nuevas?.length ? `<strong>Promociones para probar</strong><ul>${s.promociones_nuevas.map((p, i) => `<li>${esc(p)} <button type="button" data-bot-promo="${i}">Agregar</button></li>`).join('')}</ul>` : ''}
       ${s.motivos?.length ? `<strong>Por cuenta</strong><ul>${s.motivos.map((m) => `<li><strong>${m.cuenta ? `${esc(m.cuenta)}: ` : ''}</strong>${esc(m.motivo)} <span class="tenue">${esc(m.sugerencia)}</span></li>`).join('')}</ul>` : ''}`
   }

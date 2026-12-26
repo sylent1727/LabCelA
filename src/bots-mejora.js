@@ -14,6 +14,7 @@ import { taparSecretos } from './conocimiento.js'
 import { costoUsd } from './llm.js'
 import { fechaHora, leerJson } from './orquestador.js'
 import { limpiarClics } from './bots-publicaciones.js'
+import { REGLAS_NEGOCIO, ajustesConReglas, contraReglas } from './bots-reglas.js'
 import { cuentasDePc } from './bots-perfiles.js'
 import { estadoChats, embudoPorCuenta, pct } from './bots-resumen.js'
 
@@ -385,8 +386,9 @@ export function motivosBots(rend, { pausadas = [], estados = {} } = {}) {
 export const SYSTEM_MEJORA_BOTS =
   'Eres el analista de los bots de Facebook de LabCel (venden celulares a crédito por Marketplace y contestan Messenger). Con los DATOS (rendimiento de las últimas 2 semanas por cuenta y por promoción, clics y personas de cada publicación, títulos que más clientes traen, consejos del manual, motivos detectados y AJUSTES actuales) propones cómo mejorar. ' +
   'Analiza TODOS los perfiles que vienen en «cuentas», no solo el que más vende: compara unos con otros, di qué se repite en los que van bien y dale en «motivos» una línea a cada perfil que tenga datos (qué le funciona o qué le falta, con su número). De los que vienen en «perfiles_sin_leer» o en cero no saques conclusiones: di que faltan datos. ' +
-  'Muchos clics y pocas personas = el anuncio llama pero algo detiene (foto, precio, descripción); pocos clics = falla el título o la primera foto. ' +
+  'Muchos clics y pocas personas = el anuncio llama pero algo detiene (foto, título engañoso, descripción); pocos clics = falla el título o la primera foto. ' +
   'En los datos: «personas» son personas distintas que escribieron, «contestadas» a cuántas se les contestó, «interesadas» preguntaron precio, lugar, requisitos o modelo (no son ventas) y «vendidas» son las ventas que marcó el equipo (pueden faltar). Sé concreto y no inventes números. Los ajustes posibles: enfoque (en qué se enfocan las publicaciones, una frase), enfoque_mensajes (cómo contestar mejor, una frase), evitar (frases o ideas a no usar), modo_mejora (normal | explorar = probar promociones nuevas | aprovechar = usar más lo que funciona), copiar_exitosas (true/false: copiar entre cuentas los títulos ganadores), titulo_max (12-60 caracteres), titulo_palabras_max (2-10), descripcion_max (80-1000) y promociones_nuevas (ideas de promociones para probar). ' +
+  REGLAS_NEGOCIO +
   'Pon solo los ajustes que convenga cambiar. Devuelve SOLO JSON: {"resumen":"2 a 4 frases","ajustes":{...},"promociones_nuevas":["..."],"motivos":[{"cuenta":"nombre o vacío","motivo":"...","sugerencia":"..."}]}'
 
 export async function sugerirMejoraBots(db, { obrero, usuario, precios = {}, datos }) {
@@ -404,19 +406,28 @@ export async function sugerirMejoraBots(db, { obrero, usuario, precios = {}, dat
   } catch {
     throw error(502, 'La IA no regresó sugerencias válidas; intenta otra vez')
   }
-  const sugerencia = {
+  const sugerencia = conReglas({
     resumen: corto(j.resumen, 1500),
     ajustes: j.ajustes && typeof j.ajustes === 'object' ? j.ajustes : {},
     promociones_nuevas: (Array.isArray(j.promociones_nuevas) ? j.promociones_nuevas : []).map((x) => corto(x, 300)).filter(Boolean).slice(0, 8),
     motivos: (Array.isArray(j.motivos) ? j.motivos : []).slice(0, 60).map((m) => ({ cuenta: corto(m?.cuenta, 40), motivo: corto(m?.motivo, 400), sugerencia: corto(m?.sugerencia, 400) })).filter((m) => m.motivo),
     hecha: new Date().toISOString(),
     por: usuario.nombre || '',
-  }
+  })
   guardarMejora(db, '*', { rendimiento: JSON.stringify({ sugerencia }) })
   registrar(db, usuario.id, 'bots_sugerencia', sugerencia.resumen.slice(0, 200))
   return sugerencia
 }
 
+// Lo que vaya contra las reglas del negocio no se muestra ni se puede aplicar (también limpia la que ya estaba guardada).
+function conReglas(s) {
+  return {
+    ...s, ajustes: ajustesConReglas(s.ajustes || {}), promociones_nuevas: (s.promociones_nuevas || []).filter((x) => !contraReglas(x)),
+    motivos: (s.motivos || []).map((m) => (contraReglas(m.sugerencia) ? { ...m, sugerencia: '' } : m)),
+  }
+}
+
 export function ultimaSugerenciaBots(db) {
-  return leer(db.prepare("SELECT rendimiento FROM bots_mejora WHERE pc = '*'").get()?.rendimiento, {})?.sugerencia || null
+  const s = leer(db.prepare("SELECT rendimiento FROM bots_mejora WHERE pc = '*'").get()?.rendimiento, {})?.sugerencia
+  return s ? conReglas(s) : null
 }
