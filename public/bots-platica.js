@@ -18,7 +18,7 @@ const LARGOS = ['enfoque', 'enfoque_mensajes']
 const LISTAS = ['textos_grupos', 'respaldo_auto', 'evitar', 'agregar_promociones']
 
 export function iniciarPlatica({ api, $, esc, horaLocal }) {
-  const e = { d: null, pensando: '', error: '', cambios: new Map() }
+  const e = { d: null, pensando: '', error: '', cambios: new Map(), vistas: new Set() }
   const quien = (n) => e.d.perfiles[n] || n
 
   function valor(k, v, p) {
@@ -36,13 +36,20 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
   function tarjeta(m, p, i) {
     const abierta = p.estado === 'propuesta'
     const para = p.tipo === 'perfil' ? p.perfiles.map(quien).join(', ') : p.tipo === 'general' ? 'Todos los perfiles' : 'Cambio en el programa de los bots'
+    const copiar = p.tipo === 'codigo' && !e.d.ventana // no hay ventana de Claude con el código de los bots
+    const cerrada = { reemplazada: 'hay una más nueva abajo', lista: 'ya está así', descartada: 'no se aplicó' }[p.estado]
     const pie = abierta
-      ? `<div class="fila"><button type="button" class="primario" data-pl="aplicar">${p.tipo === 'codigo' ? 'Pedírselo a Claude' : 'Aplicar'}</button><button type="button" data-pl="descartar">No, gracias</button></div>`
+      ? `${copiar ? '<p class="tenue">Ahorita no hay una ventana de Claude abierta con el código de los bots. Copia el pedido y pégalo en Claude Code, donde tengas ese proyecto.</p>' : ''}<div class="fila"><button type="button" class="primario" data-pl="${copiar ? 'copiar' : 'aplicar'}">${copiar ? 'Copiar el pedido' : p.tipo === 'codigo' ? 'Pedírselo a Claude' : 'Aplicar'}</button><button type="button" data-pl="descartar">No, gracias</button></div>`
+      : !p.por ? ''
       : `<div class="fila"><span class="tenue">${{ aplicada: p.tipo === 'codigo' ? 'Lo pidió' : 'Aplicado por', descartada: 'Descartado por', deshecha: 'Deshecho por' }[p.estado]} ${esc(p.por || '')}${p.cuando ? `, ${esc(horaLocal(p.cuando))}` : ''}</span>${p.estado === 'aplicada' && p.antes ? '<button type="button" data-pl="deshacer">Deshacer</button>' : ''}</div>`
-    return `<div class="pl-propuesta" data-estado="${p.estado}" data-m="${m.id}" data-n="${i}"><strong>${esc(p.titulo)}</strong><span class="tenue">${esc(para)}</span>
+    // Las que ya no se pueden aplicar quedan en un renglón: se abren si alguien quiere ver qué decían.
+    const [antes, despues] = cerrada
+      ? [`<details class="pl-propuesta" data-estado="${p.estado}" data-m="${m.id}" data-n="${i}"${e.vistas.has(`${m.id}:${i}`) ? ' open' : ''}><summary>${esc(p.titulo)} <span class="tenue">(${cerrada})</span></summary>`, '</details>']
+      : [`<div class="pl-propuesta" data-estado="${p.estado}" data-m="${m.id}" data-n="${i}"><strong>${esc(p.titulo)}</strong>`, '</div>']
+    return `${antes}<span class="tenue">${esc(para)}</span>
       ${p.porque ? `<p>${esc(p.porque)}</p>` : ''}
       ${p.tipo === 'codigo' ? `<div class="pl-codigo">${esc(p.texto)}</div>${pedido(p)}` : `<fieldset${abierta ? '' : ' disabled'}><dl>${p.pausada === undefined ? '' : `<div><dt>Perfil</dt><dd><strong>${p.pausada ? 'En pausa' : 'Trabajando'}</strong></dd></div>`}${Object.entries(p.ajustes).map(([k, v]) => `<div><dt>${esc(NOMBRES[k] || k)}</dt><dd>${valor(k, v, p)}</dd></div>`).join('')}</dl></fieldset>`}
-      ${pie}</div>`
+      ${pie}${despues}`
   }
 
   function pintar({ alFinal = false } = {}) {
@@ -70,6 +77,7 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
     return r
   }
   function guardarEscrito(caja) {
+    for (const t of caja.querySelectorAll('details.pl-propuesta')) e.vistas[t.open ? 'add' : 'delete'](clave(t))
     for (const t of caja.querySelectorAll('.pl-propuesta[data-estado="propuesta"]')) e.cambios.set(clave(t), { textos: [...t.querySelectorAll('[data-ajuste]')].map((x) => x.value), grupos: [...t.querySelectorAll('[data-grupo]')].map((x) => x.checked) })
   }
   function ponerEscrito(caja) {
@@ -95,12 +103,14 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
     if (!texto || e.pensando) return
     if (!e.d) await abrir()
     if (!e.d) return
+    // Un «sí, adelante» aplica lo último que propuso, con lo que se haya corregido en la tarjeta.
+    const tarjetas = Object.fromEntries([...document.querySelectorAll('#pl-mensajes .pl-ia:last-of-type .pl-propuesta[data-estado="propuesta"]')].map((t) => [t.dataset.n, leerTarjeta(t)]))
     e.pensando = texto
     e.error = ''
     $('#pl-entrada').value = ''
     pintar({ alFinal: true })
     try {
-      e.d = await api('POST', '/api/bots/platica', { texto })
+      e.d = await api('POST', '/api/bots/platica', { texto, tarjetas })
     } catch (err) {
       e.error = err.message
       if (!$('#pl-entrada').value) $('#pl-entrada').value = texto // para no volver a escribirlo
@@ -115,6 +125,12 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
     if ('plIdea' in b.dataset) return mandar(b.textContent)
     const t = b.closest('.pl-propuesta')
     if (!t || !b.dataset.pl) return
+    if (b.dataset.pl === 'copiar') {
+      const p = e.d.mensajes.find((m) => String(m.id) === t.dataset.m)?.propuestas[Number(t.dataset.n)]
+      const ok = await navigator.clipboard.writeText(p?.copiar || p?.texto || '').then(() => true, () => false)
+      b.textContent = ok ? 'Copiado' : 'No se pudo copiar: selecciona el texto'
+      return
+    }
     t.querySelectorAll('button').forEach((x) => { x.disabled = true })
     try {
       const accion = b.dataset.pl
@@ -126,6 +142,7 @@ export function iniciarPlatica({ api, $, esc, horaLocal }) {
       t.querySelectorAll('button').forEach((x) => { x.disabled = false })
       t.querySelector('.error')?.remove()
       t.insertAdjacentHTML('beforeend', `<p class="error" role="alert">${esc(err.message)}</p>`)
+      t.querySelector('.error').scrollIntoView({ block: 'nearest' })
     }
   })
   $('#pl-form').addEventListener('submit', (ev) => { ev.preventDefault(); mandar($('#pl-entrada').value) })

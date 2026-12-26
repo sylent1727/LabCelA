@@ -199,7 +199,7 @@ async function refrescarYo() {
   $('#a-terminal').hidden = !conTareas().length
   if (conTareas().length) vigilarSolicitudes()
   $('[data-sub="respuestas"]').hidden = !yo.respuestas_guardadas
-  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? yo.cabeza.limite ? `El plan de Codex llegó a su límite: la IA vuelve ${yo.cabeza.limite}` : `Con el plan de Codex (${yo.cabeza.respaldo})` : ['Claude', 'OpenAI'].includes(yo.cabeza.obrero) ? `Con el crédito mensual de ${yo.cabeza.obrero}` : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
+  $('#aviso-cabeza').textContent = yo.modo_prueba ? 'MODO PRUEBA: no gasta, respuestas de ejemplo' : yo.cabeza?.respaldo ? (yo.cabeza.obrero === 'Codex' ? yo.cabeza.limite ? `El plan de Codex llegó a su límite: la IA vuelve ${yo.cabeza.limite}` : '' : ['Claude', 'OpenAI'].includes(yo.cabeza.obrero) ? '' : `Cabeza: ${yo.cabeza.obrero || 'DeepSeek'} (${yo.cabeza.respaldo})`) : ''
   $('#pc-escritorio').hidden = !escritorio || !yo.usuario.puede_pc
   $('#pc-web').hidden = !!escritorio
   $('#pc-auto-caja').hidden = !yo.usuario.puede_pc

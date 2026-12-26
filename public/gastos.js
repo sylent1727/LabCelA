@@ -21,6 +21,15 @@ export function iniciarGastos({ api, $, esc }) {
   const creditos = (lista) => (lista?.length ? `<div class="tarjeta"><strong>Crédito mensual de los planes</strong><p class="tenue">Ya viene pagado en los planes de Claude y ChatGPT, y lo que no se usa se pierde cuando se renueva.</p>
     ${lista.map((x) => `<div class="g-fila"><span>${esc(x.nombre)}</span><span class="g-riel"><span style="width:${x.usd ? Math.min(100, (x.gastado / x.usd) * 100) : 0}%"></span></span><strong>${dinero(x.gastado)} de ${dinero(x.usd)}</strong></div>
       <p class="tenue">${x.sin_saldo ? 'La cuenta dice que no tiene crédito ahora. LabCel vuelve a intentar solo cada 6 horas.' : x.error ? `Ahora no contesta: ${esc(x.error)}` : x.renueva ? `Se renueva el ${dia(x.renueva)}.` : 'Cuenta los últimos 31 días. Se renueva solo.'}</p>`).join('')}</div>` : '')
+  // Qué IA contesta ahora y, si el crédito mensual no se está usando, por qué (1.40.4: lo ve cualquier administrador).
+  const cualIa = (ia, lista) => {
+    if (!ia || lista?.length) return ''
+    const porque = !ia.gestor?.hay ? 'El crédito mensual de Claude no se está usando: este servidor no encuentra el programa que lo reparte (el gestor de IAs).'
+      : ia.gestor.error === 'llave' ? 'El crédito mensual de Claude todavía no se usa: el gestor de IAs del servidor pide dar de alta a LabCel. Lo hace quien administra el servidor: registra el proyecto «labcel-ia» y guarda su llave.'
+        : ia.gestor.error === 'sin crédito' ? 'El gestor de IAs está conectado, pero no ofrece Claude ni OpenAI.'
+          : ia.gestor.error ? `El gestor de IAs del servidor falló: ${ia.gestor.error}.` : 'El crédito mensual está apagado. Lo enciende alguien con «Modo dev».'
+    return `<div class="tarjeta"><strong>Ahora contesta ${ia.nombre === 'Codex' ? 'el plan de Codex, que no se cobra por pregunta' : esc(ia.nombre)}</strong><p class="tenue">${esc(porque)}</p></div>`
+  }
   // El plan de Codex no se cobra por pregunta, pero tiene un límite: en qué se va.
   const plan = (lista) => (lista?.length ? `<table class="bot-tabla g-tabla"><thead><tr><th>Preguntas al plan de Codex</th><th>Hoy</th><th>7 días</th></tr></thead><tbody>${lista.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${x.hoy}</td><td>${x.semana}</td></tr>`).join('')}</tbody></table>` : '')
 
@@ -49,7 +58,7 @@ export function iniciarGastos({ api, $, esc }) {
         ${g.topes.map((t) => `<li><div><strong>${esc(t.nombre)} ${t.hoy >= t.tope ? 'llegó a su tope de hoy' : 'está por llegar a su tope de hoy'}</strong><span class="tenue">${dinero(t.hoy)} de ${dinero(t.tope)}. Se reinicia a medianoche; el tope se cambia en Administración → Usuarios.</span></div></li>`).join('')}
         ${g.sin_precio.map((s) => `<li><div><strong>No se sabe cuánto cuesta «${esc(s.modelo || 'un modelo')}»</strong><span class="tenue">Se usó ${cuantas(s.llamadas)} y aquí cuenta como $0: el gasto real es mayor.</span></div></li>`).join('')}
         ${g.bots_reportan ? '' : '<li><div><strong>Todavía no se ve el gasto de los bots</strong><span class="tenue">Empieza a llegar cuando sus PCs se actualicen solas; lo de antes no se guardó.</span></div></li>'}</ul></div>` : ''}
-      ${creditos(g.creditos)}
+      ${creditos(g.creditos)}${cualIa(g.ia, g.creditos)}
       <div class="tarjeta"><div class="fila"><strong>Gasto por día, últimos 30 días</strong><span id="g-dia" class="tenue g-dia">Hoy: ${dinero(hoy.usd)}</span></div>
         ${max ? `<div class="barras g-dias">${g.dias.map((d, i) => `<button type="button" class="barra" data-g-dia="${i}" aria-label="${esc(linea(d))}"><span style="height:${d.usd ? Math.max(2, (d.usd / max) * 100) : 0}%"></span></button>`).join('')}</div>
         <div class="g-eje tenue"><span>${dia(g.dias[0].dia)}</span><span>El día más alto: ${dinero(max)}</span><span>hoy</span></div>` : '<p class="tenue">Sin gasto en estos días.</p>'}</div>

@@ -906,7 +906,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { admin: true })
 
   // Gastos (1.36, src/gastos.js) y lo que hay que avisarle a un admin aunque esté en otra pestaña.
-  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, { ...gastos(db, { ajustes, precios: config.precios || {} }), creditos: proveedores.creditos.estado().filter((x) => x.encendido) }), { admin: true })
+  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, { ...gastos(db, { ajustes, precios: config.precios || {} }), creditos: proveedores.creditos.estado().filter((x) => x.encendido), ia: { nombre: nombreObrero(proveedores.obrero.nombre), gestor: proveedores.creditos.gestor() } }), { admin: true })
   ruta('PUT', '/api/admin/gastos/aviso', async (req, res, { u, cuerpo }) => json(res, 200, guardarAvisoDelMes(db, ajustes, u, cuerpo.usd)), { admin: true })
   ruta('GET', '/api/admin/avisos', async (req, res) => {
     const avisos = problemasBots(db).map((p) => ({ ...p, ir: 'bots' }))
@@ -1455,10 +1455,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, await sugerirMejoraBots(db, { obrero, usuario: u, precios: config.precios || {}, datos }))
   }, { admin: true })
   // Platicar (1.39): la IA opina y propone; cada cambio lo aplica una persona.
-  ruta('GET', '/api/bots/platica', async (req, res) => json(res, 200, verPlatica(db)), { admin: true })
+  ruta('GET', '/api/bots/platica', async (req, res, { u }) => json(res, 200, verPlatica(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
   ruta('POST', '/api/bots/platica', async (req, res, { u, cuerpo }) => {
-    if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`)
-    json(res, 200, await platicar(db, { obrero, usuario: u, texto: cuerpo.texto, precios: config.precios || {} }))
+    const revisarTope = () => { if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`) }
+    json(res, 200, await platicar(db, { obrero, usuario: u, texto: cuerpo.texto, tarjetas: cuerpo.tarjetas, precios: config.precios || {}, revisarTope, ventanas, tieneAcceso: tieneAccesoVentana }))
   }, { admin: true })
   ruta('POST', '/api/bots/platica/:id/:n', async (req, res, { u, p, cuerpo }) => json(res, 200, decidirPropuesta(db, u, p.id, p.n, cuerpo, { ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.

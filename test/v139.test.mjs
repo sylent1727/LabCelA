@@ -107,7 +107,7 @@ test('platicar: un cambio de código se le pide a la ventana de Claude de los bo
     const u = m.db.prepare("SELECT * FROM usuarios WHERE usuario = 'brayan'").get()
     const obrero = proveedorFalso('x', () => ({ texto: JSON.stringify({ respuesta: 'Eso pide código.', propuestas: [{ tipo: 'codigo', titulo: 'Historias', texto: 'Que el bot publique historias.' }] }) }))
     const id = (await platicar(m.db, { obrero, usuario: u, texto: 'quiero historias' })).mensajes.at(-1).id
-    assert.throws(() => decidirPropuesta(m.db, u, id, 0, { accion: 'aplicar' }), /No hay una ventana de Claude/)
+    assert.throws(() => decidirPropuesta(m.db, u, id, 0, { accion: 'aplicar' }), /no hay una ventana de Claude/)
     m.db.prepare("INSERT INTO agentes_ventanas (nombre, token_hash, usuario_id) VALUES ('vps', 'x', ?)").run(u.id)
     const e = m.db.prepare("SELECT * FROM agentes_ventanas WHERE nombre = 'vps'").get()
     m.db.prepare("INSERT INTO repos_ventanas (agente, carpeta, datos) VALUES ('vps', '/w/btfb', ?)").run(JSON.stringify({ remoto: 'https://github.com/sylent1727/btfb.git' }))

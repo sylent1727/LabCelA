@@ -17,6 +17,7 @@ export function limpiarClics(lista) {
     .map((p) => ({
       cuenta: p.cuenta, titulo: corto(p.titulo, 120).trim(), clics: entero(p.clics), personas: entero(p.personas), anuncios: entero(p.anuncios) || 1,
       promocion: entero(p.promocion), fecha: corto(p.fecha, 12), precio: corto(p.precio, 20), del_bot: p.del_bot === true, angulo: corto(p.angulo, 200), leido: corto(p.leido, 19),
+      ...(String(p.texto || '').trim() ? { texto: corto(p.texto, 500).trim() } : {}), // cómo está escrita (solo las mejores que puso el bot)
     }))
 }
 

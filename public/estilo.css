@@ -734,7 +734,10 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .pl-propuesta { display: flex; flex-direction: column; gap: .5rem; background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio); padding: .8rem .9rem; overflow-wrap: anywhere; }
 .pl-propuesta p { margin: 0; }
 .pl-propuesta[data-estado="propuesta"] { border-color: var(--acento); }
-.pl-propuesta[data-estado="descartada"], .pl-propuesta[data-estado="deshecha"] { opacity: .7; }
+.pl-propuesta[data-estado="deshecha"] { opacity: .7; }
+details.pl-propuesta { display: block; padding: .5rem .9rem; }
+details.pl-propuesta > summary { cursor: pointer; }
+details.pl-propuesta[open] > * + * { display: block; margin-top: .5rem; }
 .pl-propuesta fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .pl-propuesta dl { margin: 0; display: grid; gap: .6rem; }
 .pl-propuesta dl > div { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .3rem .8rem; }
