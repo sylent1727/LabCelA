@@ -8,6 +8,7 @@ import { RAIZ } from './config.js'
 import { registrar } from './db.js'
 import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } from './respuestas.js'
 import { DIAS_SESION, crearUsuario, iniciarSesion, usuarioDeToken, renovarSesion, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, ponerClave } from './auth.js'
+import { crearRecuperar } from './recuperar.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
 import { leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
@@ -134,6 +135,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('POST', '/api/login', async (req, res, { cuerpo }) => {
     const r = iniciarSesion(db, cuerpo.usuario, cuerpo.clave)
     if (!r) throw error(401, 'Usuario o contraseña incorrectos')
+    ponerCookie(res, r.token)
+    json(res, 200, { usuario: r.usuario })
+  }, { publica: true })
+
+  // Contraseña olvidada: el código sale en la PC conectada de la persona (src/recuperar.js).
+  const recuperar = crearRecuperar({ db, puente })
+  ruta('POST', '/api/recuperar', async (req, res, { cuerpo }) => json(res, 200, recuperar.pedir(cuerpo.usuario)), { publica: true })
+  ruta('POST', '/api/recuperar/cambiar', async (req, res, { cuerpo }) => {
+    const usuario = recuperar.cambiar(cuerpo)
+    const r = iniciarSesion(db, usuario, cuerpo.clave)
     ponerCookie(res, r.token)
     json(res, 200, { usuario: r.usuario })
   }, { publica: true })

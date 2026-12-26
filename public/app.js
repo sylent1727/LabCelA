@@ -102,6 +102,50 @@ $('#form-login').addEventListener('submit', async (e) => {
     $('#login-error').textContent = err.message
   }
 })
+// Contraseña olvidada: el código sale en la PC conectada de la persona, nunca aquí.
+{
+  const f = $('#form-olvide')
+  let pedido = null
+  const ver = (paso) => {
+    $('#form-login').hidden = !!paso
+    f.hidden = !paso
+    $('#olvide-pedir').hidden = paso !== 'pedir'
+    $('#olvide-poner').hidden = paso !== 'poner'
+    $('#olvide-error').textContent = ''
+  }
+  const pedirCodigo = async () => {
+    const usuario = f.elements.usuario.value.trim()
+    if (!usuario) return ($('#olvide-error').textContent = 'Escribe tu usuario.')
+    try {
+      pedido = (await api('POST', '/api/recuperar', { usuario })).id
+      ver('poner')
+      f.elements.codigo.value = ''
+      f.elements.codigo.focus()
+    } catch (err) {
+      $('#olvide-error').textContent = err.message
+    }
+  }
+  $('#login-olvide').addEventListener('click', () => {
+    f.elements.usuario.value = $('#form-login').elements.usuario.value
+    ver('pedir')
+    f.elements.usuario.focus()
+  })
+  $('#olvide-volver').addEventListener('click', () => ver(null))
+  $('#olvide-otro').addEventListener('click', () => ver('pedir'))
+  $('#olvide-mandar').addEventListener('click', pedirCodigo)
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    if ($('#olvide-poner').hidden) return pedirCodigo()
+    try {
+      await api('POST', '/api/recuperar/cambiar', { id: pedido, codigo: f.elements.codigo.value, clave: f.elements.clave.value })
+      f.reset()
+      ver(null)
+      await arrancar()
+    } catch (err) {
+      $('#olvide-error').textContent = err.message
+    }
+  })
+}
 $('#form-instalar').addEventListener('submit', async (e) => {
   e.preventDefault()
   const f = new FormData(e.target)

@@ -17,8 +17,25 @@
       <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
       <button class="primario">Entrar</button>
       <p id="login-error" class="error"></p>
-      <details><summary>No recuerdo mi usuario o contraseña</summary>
-        <p class="tenue">Pídele a un administrador de LabCel que entre a Administración → Usuarios: ahí ve tu usuario y con «Nueva contraseña» te pone otra. Si nadie puede entrar, se hace en el servidor con <code>node src/cli.js clave tu-usuario</code>.</p></details>
+      <button type="button" class="enlace" id="login-olvide">Olvidé mi contraseña</button>
+    </form>
+    <form id="form-olvide" class="tarjeta" hidden>
+      <h1>Contraseña nueva</h1>
+      <div id="olvide-pedir">
+        <label>Usuario <input name="usuario" autocomplete="username"></label>
+        <p class="tenue">Si tu computadora está conectada en «Mi PC» y la app de LabCel está abierta, ahí te aparece un código.</p>
+        <button type="button" class="primario" id="olvide-mandar">Mostrar el código en mi PC</button>
+      </div>
+      <div id="olvide-poner" hidden>
+        <p>Busca el código en la pantalla de tu computadora, arriba al centro, y cópialo antes de cerrar esa ventana. Dura 10 minutos.</p>
+        <label>Código <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="12"></label>
+        <label>Contraseña nueva (8+) <input name="clave" type="password" minlength="8" autocomplete="new-password"></label>
+        <button class="primario">Guardar y entrar</button>
+        <button type="button" class="enlace" id="olvide-otro">Pedir otro código</button>
+        <p class="tenue">¿No aparece? Abre la app de LabCel en tu PC y pide otro. Si nunca la conectaste, un administrador te pone una contraseña nueva en Administración → Usuarios.</p>
+      </div>
+      <p id="olvide-error" class="error" role="alert"></p>
+      <button type="button" class="enlace" id="olvide-volver">Volver</button>
     </form>
   </section>
 
