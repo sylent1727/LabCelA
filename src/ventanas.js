@@ -218,23 +218,23 @@ export function agenteDeToken(db, token) {
 // Escribir en una ventana es teclear con el poder de esa cuenta (Claude Code, comandos…). Por eso:
 // - dev: todas, siempre (es quien instala y administra el servidor);
 // - admin: todas, hasta que se le pongan reglas (entonces solo las que tenga abiertas);
-// - cualquier otra persona: NINGUNA, salvo las que un admin le abra una por una.
+// - cualquier otra persona: NINGUNA, nunca (1.41). Los accesos que se le hubieran abierto antes ya no cuentan.
 export const esDuenoVentanas = (usuario) => usuario?.rol === 'dev'
 const esAdminVentanas = (usuario) => ['admin', 'dev'].includes(usuario?.rol)
 
 // Se consulta SQLite en cada petición: un cambio de permiso se aplica sin reiniciar el servidor.
 export function tieneAccesoVentana(db, usuario, agenteId, sesion) {
   if (esDuenoVentanas(usuario)) return true
+  if (!esAdminVentanas(usuario)) return false
   const tieneReglas = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuario.id)
-  if (!tieneReglas) return esAdminVentanas(usuario)
+  if (!tieneReglas) return true
   return !!db.prepare('SELECT permitido FROM ventanas_accesos WHERE usuario_id = ? AND agente_id = ? AND sesion = ?').get(
     usuario.id, Number(agenteId), String(sesion),
   )?.permitido
 }
 
-// ¿Tiene alguna ventana abierta? (para mostrarle la pestaña)
-export const usaVentanas = (db, usuario) =>
-  esAdminVentanas(usuario) || !!db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? AND permitido = 1 LIMIT 1').get(usuario.id)
+// ¿Se le muestra la pestaña?
+export const usaVentanas = (db, usuario) => esAdminVentanas(usuario)
 
 export function exigirAccesoVentana(db, usuario, agenteId, sesion) {
   if (!tieneAccesoVentana(db, usuario, agenteId, sesion)) {

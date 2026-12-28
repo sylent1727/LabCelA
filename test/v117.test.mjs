@@ -107,20 +107,16 @@ test('ver y escribir ventanas por persona, con permisos inmediatos y bitácora',
     assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/' + a.id + '/3/chat')).status, 403)
     assert.equal((await m.pedir(luz, 'POST', '/api/ventanas/' + a.id + '/3/teclas', { texto: 'no' })).status, 403)
     assert.equal((await m.pedir(luz, 'GET', '/api/admin/ventanas-accesos')).status, 403)
+    // 1.41: a quien no es admin ya no se le puede abrir ninguna, y lo que se le abrió antes no cuenta.
     assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', {
       usuarioId: luzId, agenteId: a.id, sesion: 'financiera', permitido: true,
-    })).status, 200)
-    assert.deepEqual((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas.map((v) => v.sesion)), ['financiera'])
-    assert.equal((await (await m.pedir(luz, 'GET', '/api/yo')).json()).ventanas, true)
-    assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', {
-      usuarioId: luzId, agenteId: a.id, sesion: 'financiera', permitido: false,
-    })).status, 200)
+    })).status, 400)
+    m.db.prepare('INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido) VALUES (?, ?, ?, 1)').run(luzId, a.id, 'financiera')
     assert.deepEqual((await (await m.pedir(luz, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas), [])
-    // A otro miembro nuevo, abrirle UNA ventana no le abre las demás.
-    const julio = crearUsuario(m.db, { usuario: 'julio', nombre: 'Julio', clave: 'clave-julio-123' })
-    assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', { usuarioId: julio, agenteId: a.id, sesion: 'labcel', permitido: true })).status, 200)
-    const cJulio = await m.entrar('julio', 'clave-julio-123')
-    assert.deepEqual((await (await m.pedir(cJulio, 'GET', '/api/ventanas')).json()).flatMap((x) => x.ventanas.map((v) => v.sesion)), ['labcel'])
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/' + a.id + '/3')).status, 403)
+    assert.equal((await m.pedir(luz, 'GET', '/api/ventanas/mapa')).status, 403)
+    assert.equal((await (await m.pedir(luz, 'GET', '/api/yo')).json()).ventanas, false)
+    assert.deepEqual((await (await m.pedir(admin, 'GET', '/api/admin/ventanas-accesos')).json()).usuarios.map((x) => x.usuario), ['brayan'])
     // A un admin sí se le conservan las demás al ponerle su primera regla (antes las veía todas).
     const ana = crearUsuario(m.db, { usuario: 'ana', nombre: 'Ana', clave: 'clave-ana-1234', rol: 'admin' })
     assert.equal((await m.pedir(admin, 'POST', '/api/admin/ventanas-accesos', { usuarioId: ana, agenteId: a.id, sesion: 'labcel', permitido: false })).status, 200)

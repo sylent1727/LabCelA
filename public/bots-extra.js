@@ -14,6 +14,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   const platica = iniciarPlatica({ api, $, esc, horaLocal })
 
   function mostrar(seccion) {
+    if (seccion === 'platica' && $('#p-bots').classList.contains('solo-ver')) seccion = 'resumen'
     e.seccion = seccion
     document.querySelectorAll('[data-bots-seccion]').forEach((b) => b.classList.toggle('activa', b.dataset.botsSeccion === seccion))
     for (const s of ['resumen', 'platica', 'perfiles', 'fotos', 'mensajes', 'publicaciones', 'mejora']) $(`#bots-${s}`).hidden = s !== seccion
@@ -45,7 +46,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
   function filasAtencion(r) {
     const filas = r.problemas.map((p) => `<li><div><strong>${esc(p.titulo)}</strong><span class="tenue">${esc(p.detalle)}</span></div>${p.platicar ? `<button type="button" data-platicar="${esc(`¿Qué hago con ${p.cuenta}? ${p.titulo.split(': ').slice(1).join(': ')}.`)}">Platicarlo</button>` : `<button type="button" data-ir-bots="${p.tipo === 'lectura' ? 'lectura' : 'perfiles'}">Ver</button>`}</li>`)
     const primeras = r.esperan.slice(0, 5)
-    filas.push(...primeras.map((x) => `<li><div><strong>${esc(x.nombre)}: ${personas(x.n)} ${x.n === 1 ? 'espera' : 'esperan'} respuesta</strong><span class="tenue">${x.n === 1 ? 'Desde' : 'La primera, desde'} hace ${hace(x.desde)}.${x.contestables ? '' : ' Se contesta desde su Facebook: aquí solo se ve el último mensaje.'}</span></div><button type="button" data-ir-chats="espera" data-cuenta="${esc(x.cuenta)}">${x.contestables ? 'Contestar' : 'Ver'}</button></li>`))
+    filas.push(...primeras.map((x) => `<li><div><strong>${esc(x.nombre)}: ${personas(x.n)} ${x.n === 1 ? 'espera' : 'esperan'} respuesta</strong><span class="tenue">${x.n === 1 ? 'Desde' : 'La primera, desde'} hace ${hace(x.desde)}.${x.contestables ? '' : ' Se contesta desde su Facebook: aquí solo se ve el último mensaje.'}</span></div><button type="button" data-ir-chats="espera" data-cuenta="${esc(x.cuenta)}">${x.contestables && !$('#p-bots').classList.contains('solo-ver') ? 'Contestar' : 'Ver'}</button></li>`))
     if (r.esperan.length > primeras.length) filas.push(`<li><div><strong>Y ${r.esperan.length - primeras.length} perfiles más con personas esperando</strong></div><button type="button" data-ir-chats="espera">Ver todas</button></li>`)
     if (r.seguimiento) filas.push(`<li><div><strong>${personas(r.seguimiento)} para dar seguimiento</strong><span class="tenue">Preguntaron por un equipo, se les contestó y ya no volvieron. La IA te ayuda a escribirles; tú lo mandas.</span></div><button type="button" data-ir-chats="seguimiento">Ver</button></li>`)
     return filas
@@ -65,7 +66,7 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
     const p = r.personas
     const cambio = p.cambio === null ? '' : p.cambio === 0 ? 'Igual que la semana pasada' : `${Math.abs(p.cambio)}% ${p.cambio > 0 ? 'más' : 'menos'} que la semana pasada`
     const filas = filasAtencion(r)
-    const maxUso = Math.max(...r.gasto.usos.map((u) => u.usd), 0)
+    const maxUso = Math.max(...(r.gasto?.usos || []).map((u) => u.usd), 0) // sin gasto: su puesto no ve Gastos
     caja.innerHTML = `<div class="hoja"><h2 class="titular">${titulo}</h2><p class="tenue titular-nota">${nota}</p>
       ${r.pcs ? `<p class="tenue mosaicos-titulo">Últimos ${r.dias} días</p>
       <div class="mosaicos">
@@ -73,11 +74,11 @@ export function iniciarBotsExtra({ api, $, esc, aBase64, irA }) {
         <div class="mosaico"><span class="tenue">Se les contestó</span><strong>${p.contestadas_pct === null ? '—' : `${p.contestadas_pct}%`}</strong><small class="tenue">${p.legibles ? `${p.contestadas} de ${personas(p.legibles)}` : ''}${p.sin_ver ? `${p.legibles ? '. ' : ''}De ${p.legibles ? 'otras ' : ''}${p.sin_ver} no se sabe: su perfil solo muestra el último mensaje` : ''}</small></div>
         <div class="mosaico"><span class="tenue">Compraron</span><strong>${r.hay_ventas && p.personas ? `${p.vendidas_pct}%` : '—'}</strong><small class="tenue">${r.hay_ventas ? `${p.vendidas} de ${personas(p.personas)}` : 'Marca «Vendido» en los chats y aquí sale el porcentaje'}</small></div>
       </div>
-      <div class="hoja-dos"><div class="tarjeta"><strong>Necesitan atención</strong>${filas.length ? `<ul class="atencion">${filas.join('')}</ul>` : '<p class="tenue">Nada por ahora. Aquí sale quién espera respuesta y si un perfil se cae.</p>'}</div>
-      <div class="tarjeta"><div class="fila"><strong>Gasto de IA de los bots, 7 días</strong><strong class="a-la-derecha">${r.gasto.reporta ? dinero(r.gasto.semana) : '—'}</strong></div>
+      <div${r.gasto ? ' class="hoja-dos"' : ''}><div class="tarjeta"><strong>Necesitan atención</strong>${filas.length ? `<ul class="atencion">${filas.join('')}</ul>` : '<p class="tenue">Nada por ahora. Aquí sale quién espera respuesta y si un perfil se cae.</p>'}</div>
+      ${r.gasto ? `<div class="tarjeta"><div class="fila"><strong>Gasto de IA de los bots, 7 días</strong><strong class="a-la-derecha">${r.gasto.reporta ? dinero(r.gasto.semana) : '—'}</strong></div>
         ${r.gasto.reporta ? r.gasto.usos.map((u) => `<div class="g-fila"><span>${esc(u.uso)}</span><span class="g-riel"><span style="width:${maxUso ? Math.max(1, (u.usd / maxUso) * 100) : 0}%"></span></span><strong>${dinero(u.usd)}</strong></div>`).join('') : '<p class="tenue">Empieza a llegar cuando las PCs de los bots se actualicen solas.</p>'}
         ${r.gasto.sin_precio ? `<p class="tenue">De ${r.gasto.sin_precio} ${r.gasto.sin_precio === 1 ? 'uso' : 'usos'} no se sabe el costo: el gasto real es mayor.</p>` : ''}
-        <button type="button" class="enlace" data-ir-gastos>Ver todos los gastos</button></div></div>
+        <button type="button" class="enlace" data-ir-gastos>Ver todos los gastos</button></div>` : ''}</div>
       ${r.cuentas.length ? `<details class="tarjeta"${abierto ? ' open' : ''}><summary>Ver detalle por perfil</summary><div class="tabla-ancha"><table class="bot-tabla"><thead><tr><th>Perfil</th><th>Escribieron</th><th>Se les contestó</th><th>Preguntaron por un equipo</th><th>Compraron</th><th>Esperan</th></tr></thead><tbody>
         ${r.cuentas.map((c) => `<tr><td>${esc(c.nombre)}</td><td>${c.personas}</td><td>${c.contestadas_pct === null ? 'no se sabe' : `${c.contestadas_pct}%`}</td><td>${c.interesadas}</td><td>${c.vendidas}</td><td>${c.esperan}</td></tr>`).join('')}</tbody></table></div>
         <p class="tenue">Se cuentan personas distintas, no mensajes, sin contar spam. «Preguntaron por un equipo» es que pidieron precio, ubicación, requisitos o modelo; no es una venta.</p></details>` : ''}

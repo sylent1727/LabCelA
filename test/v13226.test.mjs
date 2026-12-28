@@ -150,10 +150,10 @@ test('el Chat ve las ventanas con acceso (una por sesión) y las consulta sin da
   assert.equal(asistentePara(db, admin, a.id).id, a.id)
   assert.throws(() => asistentePara(db, miembro, a.id), /No tienes acceso/)
   assert.throws(() => asistenteDeVentana(db, miembro, 'vps', 'consola'), /No tienes acceso a esa ventana/)
-  // Con acceso abierto a esa ventana, el miembro sí.
+  // 1.41: a quien no es admin no se le abre ninguna, aunque antes se la hubieran abierto.
   db.prepare('INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido) VALUES (?, ?, ?, 1)').run(miembro.id, ag, 't-construcciones-financiera')
-  assert.equal(asistentePara(db, miembro, a.id).id, a.id)
-  assert.deepEqual(ventanasConsultables(db, miembro, lista).map((v) => v.sesion), ['t-construcciones-financiera'])
+  assert.throws(() => asistentePara(db, miembro, a.id), /No tienes acceso/)
+  assert.deepEqual(ventanasConsultables(db, miembro, lista), [])
 
   // La solicitud llega a la terminal de esa ventana por el mismo camino de siempre.
   const s = crearSolicitud(db, admin, a, { texto: '¿Por qué se asignó esta conversación a otra persona?' })

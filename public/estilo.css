@@ -775,3 +775,12 @@ details.pl-propuesta[open] > * + * { display: block; margin-top: .5rem; }
 .bot-lectura select, #bots-lectura-general input { padding: .4rem .5rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); }
 .bots-dialogo select { padding: .45rem .55rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); color: var(--texto); }
 @container (max-width: 760px) { .bot-lectura { grid-template-columns: 1fr; } }
+
+/* Lo que ve cada puesto (1.41). «Solo ver» en Bots: se quita lo que cambia algo; el servidor tampoco lo deja. */
+.puesto-grupo[data-secciones] { margin-bottom: .8rem; }
+.puesto-grupo[data-secciones] .chips { margin: .2rem 0 .3rem; }
+.chip.fijo { cursor: default; opacity: .75; }
+button.chip { background: none; color: inherit; font-family: inherit; line-height: inherit; min-height: 0; }
+button.chip.si { background: var(--acento-claro); color: var(--acento); }
+#p-bots.solo-ver :is([data-bot-pausa], [data-bot-editar], [data-perfil-abrir], [data-perfil-quitar], [data-perfil-volver], [data-bot-foto], [data-bot-marca], [data-bot-cancelar], [data-platicar], [data-bot-promo], [data-bots-seccion="platica"], #bots-agregar, #bots-general, #bots-cambio, #bots-nota, #bots-lectura, #bots-fotos-agregar, #bots-responder, #bots-responder + p, #bots-sugerir, #bots-aplicar, .tarjeta:has(> #bots-mejora-form)),
+#p-bots.sin-admin :is(#bots-conectar, [data-bots-quitar-pc]) { display: none; }

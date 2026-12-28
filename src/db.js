@@ -479,6 +479,7 @@ export const COLUMNAS_NUEVAS = [
   ['bots_mejora', 'clics_en', 'TEXT'],
   ['llamadas', 'enlace_hash', "TEXT NOT NULL DEFAULT ''"], // 1.37: enlace para entrar sin cuenta (solo el hash)
   ['llamadas', 'enlace_vence', 'TEXT'],
+  ['puestos', 'secciones', `TEXT NOT NULL DEFAULT '["llamadas","navegador","pc"]'`], // 1.41: qué ve el puesto (src/secciones.js)
   ['usuarios', 'pc_automatico', 'INTEGER NOT NULL DEFAULT 0'], // abrir programas/páginas en su PC sin pedir el sí (1.31)
 ]
 

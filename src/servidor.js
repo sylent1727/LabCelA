@@ -16,6 +16,7 @@ import { responderMcp } from './mcp.js'
 import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
 import { crearSolicitud, solicitudesDe, cancelarSolicitud } from './solicitudes.js'
 import { limpiarNumero } from './recordatorios.js'
+import { exigirSeccion, limpiarSecciones, ponerSeccion, puedeSeccion, seccionesDe, seccionesDePuesto } from './secciones.js'
 import { crearVentanas, agenteDeToken, tieneAccesoVentana, exigirAccesoVentana, usaVentanas, CSP_PAGINA } from './ventanas.js'
 import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } from './skills.js'
 import { crearDiagnostico } from './diagnostico-navegador.js'
@@ -83,7 +84,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const ruta = (metodo, patron, fn, opciones = {}) => {
     const claves = []
     const rx = new RegExp('^' + patron.replace(/:(\w+)/g, (_m, k) => (claves.push(k), '([^/]+)')) + '$')
-    rutas.push({ metodo, rx, claves, fn, ...opciones })
+    rutas.push({ metodo, rx, claves, fn, ...(patron.startsWith('/api/llamadas') ? { seccion: 'llamadas' } : {}), ...opciones })
   }
 
   // ---------- utilidades ----------
@@ -171,8 +172,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       ventanas: usaVentanas(db, u),
+      secciones: seccionesDe(db, u),
       recordatorios: recordatorios && ['admin', 'dev'].includes(u.rol) ? recordatorios.cuantosListos() : null,
-      bots: ['admin', 'dev'].includes(u.rol) ? alertasBots(db) : null,
+      bots: puedeSeccion(db, u, 'bots') ? alertasBots(db) : null,
       asistentes: asistentesDe(db, u).map((a) => {
         const pg = ventanas.paginaAsistente(a.agente, a.sesion)
         return { id: a.id, nombre: a.nombre, descripcion: a.descripcion, pagina: pg.tiene || !!pg.url, tareas: !!a.tareas }
@@ -687,7 +689,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
 
   ruta('GET', '/api/admin/ventanas-accesos', async (req, res) => {
     json(res, 200, {
-      usuarios: db.prepare("SELECT id, usuario, nombre, rol FROM usuarios WHERE rol != 'dev' ORDER BY nombre").all(),
+      usuarios: db.prepare("SELECT id, usuario, nombre, rol FROM usuarios WHERE rol = 'admin' ORDER BY nombre").all(),
       agentes: ventanas.lista(),
       accesos: db.prepare('SELECT usuario_id, agente_id, sesion, permitido FROM ventanas_accesos ORDER BY usuario_id, agente_id, sesion').all(),
     })
@@ -702,10 +704,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!sesion) throw error(400, 'Sesión inválida')
     const guardar = (uid, aid, nombre, valor) => db.prepare("INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido, actualizado_por) VALUES (?, ?, ?, ?, ?) ON CONFLICT(usuario_id, agente_id, sesion) DO UPDATE SET permitido = excluded.permitido, actualizado_por = excluded.actualizado_por, actualizado_en = datetime('now')").run(uid, aid, nombre, valor, u.usuario)
     const persona = db.prepare('SELECT rol FROM usuarios WHERE id = ?').get(usuarioId)
+    if (!esAdmin(persona)) throw error(400, 'Solo los administradores pueden ver ventanas')
     const administrada = db.prepare('SELECT 1 FROM ventanas_accesos WHERE usuario_id = ? LIMIT 1').get(usuarioId)
-    if (!administrada && esAdmin(persona)) {
-      // Un admin sin reglas veía todas: al ponerle la primera regla conserva las demás abiertas. A los demás no se les
-      // abre nada que no se haya marcado.
+    if (!administrada) {
+      // Un admin sin reglas veía todas: al ponerle la primera regla conserva las demás abiertas.
       for (const a of ventanas.lista()) for (const v of a.ventanas) guardar(usuarioId, a.id, v.sesion, 1)
     }
     guardar(usuarioId, agenteId, sesion, permitir)
@@ -906,7 +908,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { admin: true })
 
   // Gastos (1.36, src/gastos.js) y lo que hay que avisarle a un admin aunque esté en otra pestaña.
-  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, { ...gastos(db, { ajustes, precios: config.precios || {} }), creditos: proveedores.creditos.estado().filter((x) => x.encendido), ia: { nombre: nombreObrero(proveedores.obrero.nombre), gestor: proveedores.creditos.gestor() } }), { admin: true })
+  ruta('GET', '/api/admin/gastos', async (req, res) => json(res, 200, { ...gastos(db, { ajustes, precios: config.precios || {} }), creditos: proveedores.creditos.estado().filter((x) => x.encendido), ia: { nombre: nombreObrero(proveedores.obrero.nombre), gestor: proveedores.creditos.gestor() } }), { seccion: 'gastos' })
   ruta('PUT', '/api/admin/gastos/aviso', async (req, res, { u, cuerpo }) => json(res, 200, guardarAvisoDelMes(db, ajustes, u, cuerpo.usd)), { admin: true })
   ruta('GET', '/api/admin/avisos', async (req, res) => {
     const avisos = problemasBots(db).map((p) => ({ ...p, ir: 'bots' }))
@@ -1094,6 +1096,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const lista = db.prepare('SELECT * FROM puestos ORDER BY nombre').all().map((p) => ({
       ...p,
       whatsapp: !!p.whatsapp,
+      secciones: seccionesDePuesto(p.secciones),
       miembros: db.prepare('SELECT usuario_id FROM puesto_miembros WHERE puesto_id = ?').all(p.id).map((r) => r.usuario_id),
       paquetes: db.prepare('SELECT paquete_id FROM puesto_paquetes WHERE puesto_id = ?').all(p.id).map((r) => r.paquete_id),
       skills: db.prepare('SELECT skill FROM puesto_skills WHERE puesto_id = ?').all(p.id).map((r) => r.skill),
@@ -1101,7 +1104,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }))
     json(res, 200, {
       puestos: lista,
-      usuarios: db.prepare('SELECT id, usuario, nombre FROM usuarios ORDER BY nombre').all(),
+      usuarios: db.prepare('SELECT id, usuario, nombre, rol FROM usuarios ORDER BY nombre').all(),
       paquetes: db.prepare('SELECT id, nombre FROM paquetes ORDER BY nombre').all(),
       skills: [...estado.skills.values()].map((s) => s.nombre).sort(),
       conectores: conectores ? db.prepare('SELECT id, nombre FROM conectores ORDER BY nombre').all() : [],
@@ -1116,6 +1119,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     let id = Number(cuerpo.id) || null
     if (id) db.prepare('UPDATE puestos SET nombre = ?, descripcion = ?, whatsapp = ?, chat_autorizaciones = ? WHERE id = ?').run(nombre, descripcion, wa, chatAutorizaciones, id)
     else id = Number(db.prepare('INSERT INTO puestos (nombre, descripcion, whatsapp, chat_autorizaciones) VALUES (?, ?, ?, ?)').run(nombre, descripcion, wa, chatAutorizaciones).lastInsertRowid)
+    if (Array.isArray(cuerpo.secciones)) db.prepare('UPDATE puestos SET secciones = ? WHERE id = ?').run(JSON.stringify(limpiarSecciones(cuerpo.secciones)), id)
     registrar(db, u.id, 'puesto_guardado', nombre)
     json(res, 200, { id })
   }, { admin: true })
@@ -1127,10 +1131,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     registrar(db, u.id, 'puesto_borrado', puesto.nombre)
     json(res, 200, { ok: true })
   }, { admin: true })
-  // Asignar o quitar: tipo = miembro | paquete | skill | conector
-  ruta('POST', '/api/admin/puestos/:id/asignar', async (req, res, { p, cuerpo }) => {
+  // Asignar o quitar: tipo = miembro | paquete | skill | conector | seccion (lo que ve en el menú, src/secciones.js)
+  ruta('POST', '/api/admin/puestos/:id/asignar', async (req, res, { u, p, cuerpo }) => {
     const pid = Number(p.id)
-    if (!db.prepare('SELECT id FROM puestos WHERE id = ?').get(pid)) throw error(404, 'No existe')
+    const puesto = db.prepare('SELECT id, nombre FROM puestos WHERE id = ?').get(pid)
+    if (!puesto) throw error(404, 'No existe')
+    if (cuerpo.tipo === 'seccion') {
+      const r = ponerSeccion(db, pid, String(cuerpo.valor), !!cuerpo.dar)
+      registrar(db, u.id, 'puesto_seccion', `${puesto.nombre} › ${cuerpo.valor} › ${cuerpo.dar ? 'dar' : 'quitar'}`)
+      return json(res, 200, r)
+    }
     const tablas = {
       miembro: ['puesto_miembros', 'usuario_id'],
       paquete: ['puesto_paquetes', 'paquete_id'],
@@ -1347,7 +1357,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     return /^(127\.|::1$|::ffff:127\.)/.test(ip) && deProxy ? deProxy : ip
   }
   ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
-  ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas()))
+  ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas().filter((x) => puedeSeccion(db, x, 'llamadas')).map(({ id, nombre }) => ({ id, nombre }))))
   ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
   ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
   ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res, redDe(req)))
@@ -1398,7 +1408,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!pc) throw error(401, 'Llave de bots inválida o quitada')
     json(res, 200, syncBots(db, pc, cuerpo, { carpeta: carpetaFotosBots, precios: config.precios || {} }))
   }, { publica: true, sinCsrf: true, max: 4 * 1024 * 1024 })
-  ruta('GET', '/api/bots', async (req, res, { u }) => json(res, 200, panelBots(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
+  ruta('GET', '/api/bots', async (req, res, { u }) => json(res, 200, panelBots(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { seccion: 'bots' })
   // Banco de fotos (1.34): la PC sube las suyas (para verlas aquí) y baja las subidas aquí, con su llave.
   ruta('POST', '/api/bots/fotos', async (req, res, { cuerpo }) => {
     const pc = pcDeToken(db, llaveDe(req))
@@ -1407,31 +1417,32 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     try { nombre = decodeURIComponent(String(req.headers['x-nombre'] || '')) } catch {}
     json(res, 200, subirFotoDeBot(db, carpetaFotosBots, { sha: String(req.headers['x-sha'] || ''), nombre, buf: cuerpo }))
   }, { publica: true, sinCsrf: true, crudo: true, max: 13 * 1024 * 1024 })
-  // Ver o bajar una foto: la PC con su llave, o un admin con su sesión (las miniaturas de la pestaña).
+  // Ver o bajar una foto: la PC con su llave, o quien ve Bots con su sesión (las miniaturas de la pestaña).
   ruta('GET', '/api/bots/fotos/:sha', async (req, res, { p }) => {
     const u = usuarioDeToken(db, cookie(req, 'mesa_sesion'))
-    if (!pcDeToken(db, llaveDe(req)) && !(u && ['admin', 'dev'].includes(u.rol))) throw error(401, 'Sin permiso')
+    if (!pcDeToken(db, llaveDe(req)) && !(u && puedeSeccion(db, u, 'bots'))) throw error(401, 'Sin permiso')
     const ruta = archivoFoto(db, carpetaFotosBots, p.sha)
     if (!ruta) throw error(404, 'Esa foto no está en LabCel')
     res.writeHead(200, { 'content-type': tipoContenido(ruta), 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' })
     fs.createReadStream(ruta).pipe(res)
   }, { publica: true })
-  ruta('GET', '/api/bots/banco', async (req, res) => json(res, 200, bancoFotos(db)), { admin: true })
-  ruta('POST', '/api/bots/banco', async (req, res, { u, cuerpo }) => json(res, 200, subirFotoBanco(db, carpetaFotosBots, u, cuerpo)), { admin: true, max: 18 * 1024 * 1024 })
-  ruta('PUT', '/api/bots/banco/:sha', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarFotoBanco(db, u, p.sha, cuerpo.quitada === true)), { admin: true })
+  ruta('GET', '/api/bots/banco', async (req, res) => json(res, 200, bancoFotos(db)), { seccion: 'bots' })
+  ruta('POST', '/api/bots/banco', async (req, res, { u, cuerpo }) => json(res, 200, subirFotoBanco(db, carpetaFotosBots, u, cuerpo)), { seccion: 'bots_cambiar', max: 18 * 1024 * 1024 })
+  ruta('PUT', '/api/bots/banco/:sha', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarFotoBanco(db, u, p.sha, cuerpo.quitada === true)), { seccion: 'bots_cambiar' })
   // Mensajes de los perfiles y respuestas escritas aquí.
   ruta('GET', '/api/bots/mensajes', async (req, res, { url }) =>
-    json(res, 200, chatsBots(db, { cuenta: url.searchParams.get('cuenta') || '', buscar: (url.searchParams.get('q') || '').slice(0, 100), soloCompras: url.searchParams.get('compras') === '1', ver: url.searchParams.get('ver') || '' })), { admin: true })
-  ruta('GET', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { p }) => json(res, 200, chatBots(db, p.cuenta, p.conv)), { admin: true })
-  ruta('POST', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, responderChatBots(db, u, p.cuenta, p.conv, cuerpo.texto)), { admin: true })
+    json(res, 200, chatsBots(db, { cuenta: url.searchParams.get('cuenta') || '', buscar: (url.searchParams.get('q') || '').slice(0, 100), soloCompras: url.searchParams.get('compras') === '1', ver: url.searchParams.get('ver') || '' })), { seccion: 'bots' })
+  ruta('GET', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { p }) => json(res, 200, chatBots(db, p.cuenta, p.conv)), { seccion: 'bots' })
+  ruta('POST', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, responderChatBots(db, u, p.cuenta, p.conv, cuerpo.texto)), { seccion: 'bots_cambiar' })
   // 1.36: resumen con personas reales, «Vendido» / «Ya está atendido» y borrador de la IA (lo manda una persona).
-  ruta('GET', '/api/bots/resumen', async (req, res) => json(res, 200, resumenBots(db)), { admin: true })
-  ruta('PUT', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, marcarChat(db, u, p.cuenta, p.conv, cuerpo)), { admin: true })
+  // Lo que gastan los bots solo va para quien puede ver Gastos.
+  ruta('GET', '/api/bots/resumen', async (req, res, { u }) => json(res, 200, { ...resumenBots(db), ...(puedeSeccion(db, u, 'gastos') ? {} : { gasto: null }) }), { seccion: 'bots' })
+  ruta('PUT', '/api/bots/mensajes/:cuenta/:conv', async (req, res, { u, p, cuerpo }) => json(res, 200, marcarChat(db, u, p.cuenta, p.conv, cuerpo)), { seccion: 'bots_cambiar' })
   ruta('POST', '/api/bots/mensajes/:cuenta/:conv/borrador', async (req, res, { u, p }) => {
     if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`)
     json(res, 200, await borradorChat(db, { obrero, usuario: u, precios: config.precios || {}, cuenta: p.cuenta, conv: p.conv }))
-  }, { admin: true })
-  ruta('DELETE', '/api/bots/salida/:id', async (req, res, { u, p }) => json(res, 200, cancelarSalidaBots(db, u, p.id)), { admin: true })
+  }, { seccion: 'bots_cambiar' })
+  ruta('DELETE', '/api/bots/salida/:id', async (req, res, { u, p }) => json(res, 200, cancelarSalidaBots(db, u, p.id)), { seccion: 'bots_cambiar' })
   // Mejora: rendimiento de todas las PCs, motivos y sugerencias de la IA.
   const datosMejora = () => {
     const panel = panelBots(db, {})
@@ -1443,9 +1454,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('GET', '/api/bots/mejora', async (req, res) => {
     const { publicaciones, ...d } = datosMejora()
     json(res, 200, { ...d, sugerencia: ultimaSugerenciaBots(db) })
-  }, { admin: true })
+  }, { seccion: 'bots' })
   // Clics y personas por publicación, de todos los perfiles (1.37, src/bots-publicaciones.js).
-  ruta('GET', '/api/bots/publicaciones', async (req, res) => json(res, 200, publicacionesBots(db)), { admin: true })
+  ruta('GET', '/api/bots/publicaciones', async (req, res) => json(res, 200, publicacionesBots(db)), { seccion: 'bots' })
   ruta('POST', '/api/bots/mejora/sugerir', async (req, res, { u }) => {
     const d = datosMejora()
     const datos = {
@@ -1453,14 +1464,14 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       motivos: d.motivos, ajustes_actuales: { ...d.general.actual, ...d.general.cambiado }, dias: d.rend.dias,
     }
     json(res, 200, await sugerirMejoraBots(db, { obrero, usuario: u, precios: config.precios || {}, datos }))
-  }, { admin: true })
+  }, { seccion: 'bots_cambiar' })
   // Platicar (1.39): la IA opina y propone; cada cambio lo aplica una persona.
-  ruta('GET', '/api/bots/platica', async (req, res, { u }) => json(res, 200, verPlatica(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
+  ruta('GET', '/api/bots/platica', async (req, res, { u }) => json(res, 200, verPlatica(db, { usuario: u, ventanas, tieneAcceso: tieneAccesoVentana })), { seccion: 'bots_cambiar' })
   ruta('POST', '/api/bots/platica', async (req, res, { u, cuerpo }) => {
     const revisarTope = () => { if (u.tope_diario_usd > 0 && orquestador.gastoHoy(u.id) >= u.tope_diario_usd) throw error(429, `Llegaste a tu tope de hoy (${u.tope_diario_usd} USD).`) }
     json(res, 200, await platicar(db, { obrero, usuario: u, texto: cuerpo.texto, tarjetas: cuerpo.tarjetas, precios: config.precios || {}, revisarTope, ventanas, tieneAcceso: tieneAccesoVentana }))
-  }, { admin: true })
-  ruta('POST', '/api/bots/platica/:id/:n', async (req, res, { u, p, cuerpo }) => json(res, 200, decidirPropuesta(db, u, p.id, p.n, cuerpo, { ventanas, tieneAcceso: tieneAccesoVentana })), { admin: true })
+  }, { seccion: 'bots_cambiar' })
+  ruta('POST', '/api/bots/platica/:id/:n', async (req, res, { u, p, cuerpo }) => json(res, 200, decidirPropuesta(db, u, p.id, p.n, cuerpo, { ventanas, tieneAcceso: tieneAccesoVentana })), { seccion: 'bots_cambiar' })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
   ruta('POST', '/api/bots/pcs', async (req, res, { u, cuerpo }) => json(res, 200, crearLlaveBots(db, { nombre: cuerpo.nombre, usuarioId: u.id })), { admin: true })
   ruta('DELETE', '/api/bots/pcs/:nombre', async (req, res, { u, p }) => json(res, 200, { ok: borrarPcBots(db, u.id, p.nombre) }), { admin: true })
@@ -1471,12 +1482,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const corto = (t) => String(t || '').trim().slice(0, 80) || null
     cambiarCuentaBots(db, u, r.cuenta, { ajustes: { nombre_fb: corto(nombre_fb), ciudad_marketplace: corto(ciudad_marketplace) } })
     json(res, 200, r)
-  }, { admin: true })
-  ruta('PUT', '/api/bots/perfiles/:cuenta', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarPerfil(db, u, p.cuenta, cuerpo)), { admin: true })
-  ruta('POST', '/api/bots/perfiles/:cuenta/abrir', async (req, res, { u, p }) => json(res, 200, abrirPerfil(db, u, p.cuenta)), { admin: true })
+  }, { seccion: 'bots_cambiar' })
+  ruta('PUT', '/api/bots/perfiles/:cuenta', async (req, res, { u, p, cuerpo }) => json(res, 200, cambiarPerfil(db, u, p.cuenta, cuerpo)), { seccion: 'bots_cambiar' })
+  ruta('POST', '/api/bots/perfiles/:cuenta/abrir', async (req, res, { u, p }) => json(res, 200, abrirPerfil(db, u, p.cuenta)), { seccion: 'bots_cambiar' })
   ruta('PUT', '/api/bots/cuentas/:cuenta', async (req, res, { u, p, cuerpo }) =>
-    json(res, 200, cambiarCuentaBots(db, u, p.cuenta, { pausada: cuerpo.pausada, ajustes: cuerpo.ajustes })), { admin: true })
-  ruta('PUT', '/api/bots/general', async (req, res, { u, cuerpo }) => json(res, 200, cambiarGeneralBots(db, u, cuerpo.ajustes)), { admin: true })
+    json(res, 200, cambiarCuentaBots(db, u, p.cuenta, { pausada: cuerpo.pausada, ajustes: cuerpo.ajustes })), { seccion: 'bots_cambiar' })
+  ruta('PUT', '/api/bots/general', async (req, res, { u, cuerpo }) => json(res, 200, cambiarGeneralBots(db, u, cuerpo.ajustes)), { seccion: 'bots_cambiar' })
   ruta('GET', '/api/admin/conexiones', async (req, res) => json(res, 200, listarConexiones(db)), { admin: true })
   // La llave se muestra UNA sola vez (aquí); después solo queda su hash.
   ruta('POST', '/api/admin/conexiones', async (req, res, { u, cuerpo }) => {
@@ -1529,12 +1540,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       if (r.puente) {
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
         contexto.pc = usuarioDePuente(db, token)
-        if (!contexto.pc) throw error(401, 'Llave de PC inválida')
+        if (!contexto.pc || !puedeSeccion(db, contexto.pc, 'pc')) throw error(401, 'Llave de PC inválida')
       } else if (!r.publica) {
         contexto.u = usuarioDeToken(db, cookie(req, 'mesa_sesion'))
         if (!contexto.u) throw error(401, 'Inicia sesión')
         if (r.admin && !esAdmin(contexto.u)) throw error(403, 'Solo administradores')
         if (r.dev && contexto.u.rol !== 'dev') throw error(403, 'Solo el desarrollador (modo dev)')
+        if (r.seccion) exigirSeccion(db, contexto.u, r.seccion)
       }
       // Protección CSRF: toda petición que cambia algo debe traer la cabecera propia (los formularios ajenos no pueden).
       // (sinCsrf: rutas que se autorizan solo con una llave propia, nunca con la cookie del navegador.)
@@ -1545,7 +1557,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
         if (renovarSesion(db, token)) ponerCookie(res, token)
       }
       contexto.cuerpo = req.method === 'GET' ? {} : await leerCuerpo(req, r.max, r.crudo)
-      contexto.u && (contexto.u.puede_navegador = !!contexto.u.puede_navegador, contexto.u.puede_pc = !!contexto.u.puede_pc)
+      // Navegador y PC: la casilla de la persona (Usuarios) y además la sección de su puesto.
+      if (contexto.u) for (const [k, s] of [['puede_navegador', 'navegador'], ['puede_pc', 'pc']]) contexto.u[k] = !!contexto.u[k] && puedeSeccion(db, contexto.u, s)
       await r.fn(req, res, contexto)
     } catch (e) {
       if (res.headersSent) return res.end()

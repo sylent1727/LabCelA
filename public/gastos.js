@@ -1,5 +1,5 @@
-// Gastos (1.36, src/gastos.js): cuánto va hoy, en la semana y en el mes, en qué y quién. Solo admin.
-export function iniciarGastos({ api, $, esc }) {
+// Gastos (1.36, src/gastos.js): cuánto va hoy, en la semana y en el mes, en qué y quién. Quien tenga Gastos en su puesto lo ve; el aviso lo pone un admin.
+export function iniciarGastos({ api, $, esc, esAdmin }) {
   const dinero = (n) => (n > 0 && n < 0.01 ? 'menos de $0.01' : `$${Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
   const dia = (d, largo) => new Date(`${d}T12:00:00`).toLocaleDateString('es-MX', largo ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'short' })
 
@@ -66,7 +66,7 @@ export function iniciarGastos({ api, $, esc }) {
         <div class="tarjeta"><strong>En qué se va, este mes</strong>${usos.length ? barras(usos) : '<p class="tenue">Nada todavía.</p>'}</div>
         <div class="tarjeta"><strong>Quién lo usa, este mes</strong>${g.personas.length ? barras(g.personas) : '<p class="tenue">Nadie todavía.</p>'}</div>
       </div>
-      <form id="g-aviso" class="tarjeta fila"><label class="fila">Avisarme cuando el mes se acerque a <input type="number" name="usd" min="0" max="100000" step="0.5" value="${g.aviso_mes || ''}" placeholder="sin aviso"> dólares</label><button>Guardar</button>
+      <form id="g-aviso" class="tarjeta fila"${esAdmin() ? '' : ' hidden'}><label class="fila">Avisarme cuando el mes se acerque a <input type="number" name="usd" min="0" max="100000" step="0.5" value="${g.aviso_mes || ''}" placeholder="sin aviso"> dólares</label><button>Guardar</button>
         <span class="tenue">Solo avisa, no detiene nada. Vacío o 0 lo quita.</span></form>
       <details class="tarjeta"><summary>Ver detalle</summary>
         ${tabla('Uso', g.usos)}${tabla('Bots de Facebook', g.bots)}${tabla('Persona', g.personas)}${plan(g.plan)}

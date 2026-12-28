@@ -117,7 +117,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   async function revisarEntrantes() {
     clearTimeout(ll.reloj)
     try {
-      if (!ll.sala && yo()) {
+      if (!ll.sala && yo()?.secciones?.includes('llamadas')) {
         const d = await api('GET', '/api/llamadas')
         const e = d.entrantes.find((x) => !ll.descartadas.has(x.id))
         pintarEntrante(e)

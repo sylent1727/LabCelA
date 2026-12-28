@@ -132,12 +132,14 @@ test('mapa: tarjetas por área, decisiones con botón, código y preguntas a tod
     assert.equal(m.decisiones[0].quien, 'David')
     assert.equal(m.decisiones[0].opciones[0].texto, 'Completar a 66 equipos')
 
-    // Ana no tiene ventanas; Julio solo «bancos».
+    // Ana no tiene ventanas (no es admin, 1.41); Julio es un admin con reglas: solo «bancos».
     assert.equal((await deAna('GET', '/api/ventanas/mapa')).status, 403)
     db.prepare('INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido) VALUES (?, ?, ?, 1)').run(julio, id, 'bancos')
+    assert.equal((await deJulio('GET', '/api/ventanas/mapa')).status, 403, 'un acceso de antes no cuenta sin ser admin')
+    db.prepare("UPDATE usuarios SET rol = 'admin' WHERE id = ?").run(julio)
     m = (await deJulio('GET', '/api/ventanas/mapa')).datos
     assert.equal(m.total, 1)
-    assert.equal(m.areas[0].ventanas[0].gastoHoy, null, 'el gasto solo lo ven admin/dev')
+    assert.equal(m.areas[0].ventanas[0].gastoHoy, 0)
 
     // Julio contesta la decisión: se escribe en la ventana con Enter y sale de la lista.
     assert.equal((await deJulio('POST', `/api/ventanas/${id}/3/decision`, { pregunta: 'x', letra: 'a', texto: 'Sí' })).status, 403)

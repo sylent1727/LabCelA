@@ -405,7 +405,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       soltar(enlace, id, llave, clave) { const g = invitadoDe(enlace, id, llave); return api.soltar(g, clave) },
     },
 
-    personas: () => db.prepare('SELECT id, nombre FROM usuarios ORDER BY nombre').all(),
+    personas: () => db.prepare('SELECT id, nombre, rol FROM usuarios ORDER BY nombre').all(),
 
     crear(u, { titulo, objetivo, invitados: ids } = {}) {
       titulo = String(titulo || '').trim().slice(0, 120) || `Llamada de ${u.nombre}`

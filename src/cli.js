@@ -177,6 +177,7 @@ try {
       const sesion = partesSesion.join(' ').trim().slice(0, 80)
       if (!sesion) throw new Error('La sesión no puede quedar vacía')
       const permitido = accion === 'abrir' ? 1 : 0
+      if (permitido && !['admin', 'dev'].includes(db.prepare('SELECT rol FROM usuarios WHERE id = ?').get(uid)?.rol)) throw new Error('Solo los administradores pueden ver ventanas')
       db.prepare("INSERT INTO ventanas_accesos (usuario_id, agente_id, sesion, permitido, actualizado_por) VALUES (?, ?, ?, ?, ?) ON CONFLICT(usuario_id, agente_id, sesion) DO UPDATE SET permitido = excluded.permitido, actualizado_por = excluded.actualizado_por, actualizado_en = datetime('now')").run(uid, filaAgente.id, sesion, permitido, process.env.SUDO_USER || process.env.USER || os.userInfo().username)
       console.log('Listo: ' + (permitido ? 'abierta' : 'cerrada') + ' «' + filaAgente.nombre + ' › ' + sesion + '» para ' + persona + '.')
       break

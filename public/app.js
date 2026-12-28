@@ -4,6 +4,7 @@ import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { iniciarLlamadas } from './llamadas.js'
+import { chipsSecciones, elegidasDe, menuDe } from './puestos-secciones.js'
 import { iniciarBotsExtra } from './bots-extra.js'
 import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupos.js'
 import { botonesPerfil, campoCiudades, campoPc, leerCiudades, lineaCiudad, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
@@ -177,22 +178,28 @@ function pintarGastoHoy(usd, tope) {
     <span class="medidor${parte >= 1 ? ' mal' : ''}"><span style="width:${Math.min(100, Math.round(parte * 100))}%"></span></span>${parte >= 1 ? '<span>Se reinicia a medianoche.</span>' : ''}`
 }
 
+// Cada quien ve las secciones de su puesto (1.41). Si le quitaron la que tenía abierta, regresa al Chat.
+function pintarMenu() {
+  const menu = menuDe(yo)
+  for (const [p, si] of Object.entries(menu)) $(`.pestanas button[data-pestana="${p}"]`).hidden = !si
+  $('#nav-mas').hidden = !['navegador', 'pc', 'ventanas', 'admin', 'dev'].some((p) => menu[p])
+  $('#p-bots').classList.toggle('solo-ver', !yo.secciones.includes('bots_cambiar'))
+  $('#p-bots').classList.toggle('sin-admin', !menu.admin)
+  if ($('.pestanas button.activa[data-pestana]')?.hidden) irA('chat')
+}
+
 async function refrescarYo() {
   yo = await api('GET', '/api/yo')
   $('#quien').textContent = `${yo.usuario.nombre} · ${yo.usuario.rol}`
   pintarGastoHoy(yo.gasto_hoy, yo.usuario.tope_diario_usd)
-  $('#pestana-gastos').hidden = !esAdminRol(yo.usuario.rol)
-  $('#pestana-admin').hidden = !esAdminRol(yo.usuario.rol)
-  $('#pestana-dev').hidden = yo.usuario.rol !== 'dev'
-  $('#pestana-ventanas').hidden = !yo.ventanas
   pintarPestanaBots(yo.bots)
+  pintarMenu()
   pintarAsistentesLateral()
   pintarVentanasLateral()
   actualizarMisPendientes()
   pintarBotonRecordatorios(yo.recordatorios)
   $('#vt-accesos-admin').hidden = !esAdminRol(yo.usuario.rol)
   $('[data-vt-modo="consumo"]').hidden = !esAdminRol(yo.usuario.rol)
-  $('#pestana-wa').hidden = !yo.whatsapp
   $('#a-fondo').hidden = !yo.ahorro
   $('#ver-nav').hidden = !yo.usuario.puede_navegador
   if (!yo.usuario.puede_navegador && nav.enChat) cerrarNavEnChat()
@@ -255,7 +262,7 @@ async function actualizarAprobaciones() {
 }
 
 // ---------- pestañas ----------
-const irA = (pestana) => $(`.pestanas button[data-pestana="${pestana}"]`)?.click()
+const irA = (pestana) => $(`.pestanas button[data-pestana="${pestana}"]:not([hidden])`)?.click()
 // Menú de la izquierda (1.36): cada sección con su icono; lo que se usa menos va en «Más», que recuerda si quedó abierto.
 for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
   const b = $(`.pestanas button[data-pestana="${p}"]`)
@@ -4001,8 +4008,9 @@ async function adminPuestos(c) {
       }</div></div>`
   c.innerHTML = `
     <div class="tarjeta"><h3>Nuevo puesto</h3>
-      <p class="tenue">Un puesto es un rol que comparte UN WhatsApp, conocimiento, skills y apps. Ej.: «Supervisor de sucursales» (5 personas, un solo WhatsApp) o «Victoria» (solo ella).
+      <p class="tenue">Un puesto es un rol que comparte lo que se puede ver, UN WhatsApp, conocimiento, skills y apps. Ej.: «Supervisor de sucursales» (5 personas, un solo WhatsApp) o «Victoria» (solo ella).
         Cada persona hereda todo lo de sus puestos. El WhatsApp del puesto se vincula una vez desde la pestaña WhatsApp.</p>
+      <p class="tenue">Los administradores ven todo, y solo ellos ven Ventanas y Administración. Quien no tiene puesto ve Chat, Llamadas, Navegador y Mi PC.</p>
       <form id="f-puesto" class="fila"><input name="nombre" placeholder="Nombre del puesto" required><input name="descripcion" placeholder="Descripción">
         <label><input type="checkbox" name="whatsapp" checked> usa WhatsApp</label><button class="primario">Crear</button></form></div>
     ${
@@ -4010,13 +4018,13 @@ async function adminPuestos(c) {
         .map(
           (p) => `<div class="tarjeta" data-puesto="${p.id}">
       <div class="fila"><h3 style="margin:0">${esc(p.nombre)}</h3><small class="tenue">${esc(p.descripcion)}</small><span style="margin-left:auto"></span>
-        <label><input type="checkbox" data-wa ${p.whatsapp ? 'checked' : ''}> WhatsApp</label>
-        ${p.whatsapp ? '<button class="enlace" data-desv>cerrar sesión de WhatsApp (empezar de cero)</button>' : ''}
+        <button class="enlace" data-desv${p.whatsapp ? '' : ' hidden'}>cerrar sesión de WhatsApp (empezar de cero)</button>
         <button class="enlace" data-borrar>borrar</button></div>
+      ${chipsSecciones(p, esc)}
       <div class="fila"><label class="campo">Grupo de WhatsApp para avisos de autorización (deja el aviso preparado; no envía)
         <input data-chat-autorizaciones value="${esc(p.chat_autorizaciones || '')}" placeholder="Nombre exacto del grupo"></label>
         <button data-guardar-chat>Guardar destino</button></div>
-      ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, u.nombre]), p.miembros, 'Sin usuarios')}
+      ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, esAdminRol(u.rol) ? `${u.nombre} (admin)` : u.nombre]), p.miembros, 'Sin usuarios')}
       ${grupo('Conocimiento', 'paquete', d.paquetes.map((x) => [x.id, x.nombre]), p.paquetes, 'Sin paquetes')}
       ${grupo('Skills', 'skill', d.skills.map((s) => [s, s]), p.skills, 'Sin skills')}
       ${grupo('Apps de la empresa', 'conector', d.conectores.map((x) => [x.id, x.nombre]), p.conectores, 'Sin apps (se dan de alta en Modo dev)')}
@@ -4036,12 +4044,23 @@ async function adminPuestos(c) {
   })
   $$('[data-puesto]', c).forEach((t) => {
     const p = d.puestos.find((x) => String(x.id) === t.dataset.puesto)
-    $('[data-wa]', t).addEventListener('change', (e) =>
-      api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: e.target.checked, chat_autorizaciones: p.chat_autorizaciones })
-        .then(refrescarYo)
-        .then(() => abrirAdmin('puestos'))
-        .catch((err) => alert(err.message)),
-    )
+    $('[data-secciones]', t).addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-seccion]')
+      if (!b || b.disabled) return
+      b.disabled = true
+      try {
+        Object.assign(p, await api('POST', `/api/admin/puestos/${p.id}/asignar`, { tipo: 'seccion', valor: b.dataset.seccion, dar: !b.classList.contains('si') }))
+        const si = elegidasDe(p)
+        $$('[data-seccion]', t).forEach((x) => { x.classList.toggle('si', si.includes(x.dataset.seccion)); x.setAttribute('aria-pressed', String(si.includes(x.dataset.seccion))) })
+        $('[data-seccion="bots_cambiar"]', t).hidden = !si.includes('bots')
+        $('[data-desv]', t).hidden = !p.whatsapp
+        refrescarYo()
+      } catch (e) {
+        alert(e.message)
+      } finally {
+        b.disabled = false
+      }
+    })
     $('[data-guardar-chat]', t).addEventListener('click', async () => {
       try {
         await api('POST', '/api/admin/puestos', { id: p.id, nombre: p.nombre, descripcion: p.descripcion, whatsapp: !!p.whatsapp, chat_autorizaciones: $('[data-chat-autorizaciones]', t).value.trim() })
@@ -4165,7 +4184,6 @@ const BOT_CAMPOS_GENERAL = [
 
 function pintarPestanaBots(n) {
   const b = $('#pestana-bots')
-  b.hidden = n === null || n === undefined
   $('span', b).textContent = 'Bots'
   $('.contador', b)?.remove()
   if (n) b.insertAdjacentHTML('beforeend', `<b class="contador" title="Cosas que necesitan atención">${n}</b>`)
@@ -4413,5 +4431,5 @@ llamadas.revisarEntrantes()
 const botsExtra = iniciarBotsExtra({ api, $, esc, aBase64, irA })
 
 // ---------- gastos y avisos (1.36, public/gastos.js y public/avisos.js) ----------
-const gastosEquipo = iniciarGastos({ api, $, esc })
+const gastosEquipo = iniciarGastos({ api, $, esc, esAdmin: () => esAdminRol(yo?.usuario?.rol) })
 const avisos = iniciarAvisos({ api, $, esc, esAdmin: () => !!yo && esAdminRol(yo.usuario.rol), ir: (p) => { irA(p); if (p === 'bots') botsExtra.mostrar('resumen') } })
