@@ -17,7 +17,7 @@ Los instaladores están en los **Releases** del repo.
 | Sistema | Archivo | Primera vez |
 |---|---|---|
 | Windows | `LabCel-IA-Setup-<versión>.exe` | Si Windows dice «protegió su PC»: **Más información → Ejecutar de todas formas** (el instalador no está firmado). En computadoras con **Control inteligente de aplicaciones** activado (Seguridad de Windows → Control de aplicaciones y navegador), Windows puede bloquear la app sin opción de abrirla: ahí la solución de fondo es firmar el instalador con un certificado de firma de código. |
-| Mac con chip Apple (M1–M4) / Mac Intel | `LabCel-IA-<versión>-arm64.dmg` / `LabCel-IA-<versión>-x64.dmg` | Arrastra a Aplicaciones y ábrela. Como no está firmada con certificado de Apple, la primera vez: **Configuración del Sistema → Privacidad y seguridad → «Abrir de todas formas»**. Si dice que «está dañada», en Terminal: `xattr -cr "/Applications/LabCel IA.app"` y vuelve a abrirla. |
+| Mac con chip Apple (M1–M4) / Mac Intel | `LabCel-IA-<versión>-arm64.dmg` / `LabCel-IA-<versión>-x64.dmg` | Arrastra a Aplicaciones y ábrela. Bájala con el navegador (no la mandes por WhatsApp: la Mac puede decir «no se puede abrir»; manda la liga). Como no está firmada con certificado de Apple, la primera vez: **Configuración del Sistema → Privacidad y seguridad → «Abrir de todas formas»**. Si dice que «está dañada», en Terminal: `xattr -cr "/Applications/LabCel IA.app"` y vuelve a abrirla. |
 
 Al abrirla hay dos caminos:
 

@@ -3,6 +3,7 @@
 // Misma conexión que public/llamadas.js: quien entra después les llama a los que ya estaban.
 import { motivoCamara } from './camara.js'
 import { crearMismoLugar } from './mismo-lugar.js'
+import { crearVideoGrande } from './video-grande.js'
 
 const $ = (s) => document.querySelector(s)
 const enlace = location.hash.slice(1)
@@ -259,6 +260,7 @@ function pintarLugar() {
 }
 
 // ---------- pantalla ----------
+const grande = crearVideoGrande({ caja: $('#videos'), leer: (m) => ({ id: m.dataset.id, propio: m.dataset.id === '0' }) })
 function mosaico(id, nombre, stream, propio) {
   const m = document.createElement('div')
   m.className = 'mosaico'
@@ -280,6 +282,7 @@ function pintar(id, e = {}) {
   m.classList.toggle('pantalla', !!e.pantalla)
   m.classList.toggle('espejo', id === 0 && !e.pantalla && s.lado === 'user')
   m.querySelector('i').innerHTML = e.micro === false ? ICO['mic-no'] : ''
+  grande.acomodar()
 }
 function conexion(id, st) {
   const bien = ['connected', 'completed'].includes(st)
@@ -290,6 +293,7 @@ function acomodar() {
   const n = $('#videos').children.length
   $('#videos').style.setProperty('--columnas', n <= 1 ? 1 : n <= 4 ? 2 : 3)
   $('#videos').style.setProperty('--columnas-alto', n <= 3 ? 1 : 2)
+  grande.acomodar()
 }
 function aviso(t) { $('#aviso').hidden = !t; $('#aviso').textContent = t || '' }
 function info(t) { const n = s.pares.size + 1; $('#sala-info').textContent = t || `${n} ${n === 1 ? 'persona' : 'personas'}` }
@@ -334,6 +338,7 @@ async function compartir() {
   try {
     const pista = (await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10 } }, audio: false })).getVideoTracks()[0]
     s.pantalla = pista
+    pista.contentHint = 'detail' // letras claras antes que movimiento fluido
     pista.onended = () => { if (s?.estado.pantalla) compartir() }
     s.estado.pantalla = true
     cambiarPistas()

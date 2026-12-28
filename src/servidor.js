@@ -326,7 +326,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
           resolve(false)
         }, 5 * 60000)
         aprobaciones.set(autorizacionId, { id: autorizacionId, usuarioId: u.id, resolver: resolve, timer, descripcion, emitir })
-        emitir({ tipo: 'aprobacion', id: autorizacionId, descripcion, puedeAutorizar: puedeAutorizar(u) })
+        emitir({ tipo: 'aprobacion', id: autorizacionId, descripcion, contenido: String(meta.contenido || ''), puedeAutorizar: puedeAutorizar(u) })
         // También en la pantalla de su PC (si la tiene conectada y puede autorizar): ahí la ve aunque tenga otra app al frente.
         if (puedeAutorizar(u) && puente.conectado(u.id))
           puente
@@ -755,6 +755,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { id })
   }, { admin: true })
   ruta('PATCH', '/api/admin/usuarios/:id', async (req, res, { u, cuerpo, p }) => {
+    if (cuerpo.rol !== undefined) {
+      const de = db.prepare('SELECT id, usuario, rol FROM usuarios WHERE id = ?').get(p.id)
+      if (!de) throw error(404, 'No existe')
+      if (de.rol === 'dev' && u.rol !== 'dev') throw error(403, 'El rol de un desarrollador solo lo cambia otro desarrollador')
+      // Así siempre queda alguien que pueda administrar.
+      if (de.id === u.id && cuerpo.rol !== de.rol) throw error(400, 'Tu propio rol lo tiene que cambiar otro administrador')
+    }
     const campos = { tope: 'tope_diario_usd', rol: 'rol', pc: 'puede_pc', navegador: 'puede_navegador', autorizar: 'puede_autorizar', nombre: 'nombre', whatsapp: 'whatsapp' }
     for (const [k, col] of Object.entries(campos)) {
       if (cuerpo[k] === undefined) continue
@@ -764,6 +771,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       if (k === 'tope') v = Number(v)
       if (k === 'whatsapp') v = limpiarNumero(v)
       db.prepare(`UPDATE usuarios SET ${col} = ? WHERE id = ?`).run(v, p.id)
+      if (k === 'rol') registrar(db, u.id, 'rol_cambiado', `${db.prepare('SELECT usuario FROM usuarios WHERE id = ?').get(p.id).usuario}: ${v}`)
     }
     if (cuerpo.clave) {
       const de = db.prepare('SELECT usuario, rol FROM usuarios WHERE id = ?').get(p.id)

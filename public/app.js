@@ -2143,7 +2143,7 @@ function pedirSi(ev) {
     d.scrollIntoView({ block: 'end' })
     return
   }
-  d.innerHTML = `<strong>¿Lo permites?</strong><div>${esc(ev.descripcion)}</div>
+  d.innerHTML = `<strong>¿Lo permites?</strong><div>${esc(ev.descripcion)}</div>${ev.contenido ? `<div class="aprobar-contenido">${esc(ev.contenido)}</div>` : ''}
     <div class="fila"><button class="primario" data-si="1">Sí, hazlo</button><button data-si="0">No</button></div>`
   d.querySelectorAll('button').forEach((b) =>
     b.addEventListener('click', async () => {
@@ -2805,7 +2805,7 @@ async function adminUsuarios(c) {
         <input name="usuario" placeholder="usuario" required>
         <input name="nombre" placeholder="Nombre" required>
         <input name="clave" type="password" placeholder="Contraseña inicial (8+)" required autocomplete="new-password">
-        <select name="rol"><option value="miembro">miembro</option><option value="admin">admin</option>${yo.usuario.rol === 'dev' ? '<option value="dev">dev</option>' : ''}</select>
+        <select name="rol"><option value="miembro">usuario normal</option><option value="admin">admin</option>${yo.usuario.rol === 'dev' ? '<option value="dev">dev</option>' : ''}</select>
         <input name="tope" type="number" step="0.5" value="2" style="width:6rem" title="Tope diario USD">
         <label><input type="checkbox" name="pc"> PC</label>
         <label><input type="checkbox" name="puede_autorizar"> puede autorizar</label>
@@ -2816,7 +2816,8 @@ async function adminUsuarios(c) {
       <tbody>${usuarios
         .map(
           (u) => `<tr data-id="${u.id}">
-          <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)} · ${esc(u.rol)}</small><br>
+          <td><strong>${esc(u.nombre)}</strong><br><small class="tenue">${esc(u.usuario)}${u.rol === 'dev' || u.id === yo.usuario.id ? ` · ${esc(u.rol)}` : ''}</small><br>
+            ${u.rol === 'dev' || u.id === yo.usuario.id ? '' : `<select data-rol aria-label="Rol de ${esc(u.nombre)}" title="Un admin ve Ventanas, Administración y todo lo demás; un usuario normal, lo de sus puestos"><option value="miembro">usuario normal</option><option value="admin" ${u.rol === 'admin' ? 'selected' : ''}>admin</option></select><br>`}
             <input data-wa value="${esc(u.whatsapp || '')}" placeholder="WhatsApp con lada" inputmode="tel" title="Para sus recordatorios de pendientes (p. ej. 5218112345678)" style="width:11rem"><br>
             ${u.rol !== 'dev' || yo.usuario.rol === 'dev' ? `<button class="enlace" data-clave>Nueva contraseña</button> · ` : ''}<button class="enlace" data-borrar>borrar</button>
             <form data-f-clave class="fila" hidden><input name="clave" type="password" minlength="8" required placeholder="Nueva (8+)" autocomplete="new-password" style="width:11rem"><button>Guardar</button></form></td>
@@ -2842,6 +2843,10 @@ async function adminUsuarios(c) {
   })
   $$('tr[data-id]', c).forEach((tr) => {
     const id = tr.dataset.id
+    $('[data-rol]', tr)?.addEventListener('change', async (e) => {
+      await api('PATCH', `/api/admin/usuarios/${id}`, { rol: e.target.value }).catch((er) => alert(er.message))
+      abrirAdmin('usuarios')
+    })
     $('[data-tope]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { tope: e.target.value }))
     $('[data-wa]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { whatsapp: e.target.value }).catch((er) => alert(er.message)))
     $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))

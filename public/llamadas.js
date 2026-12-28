@@ -5,6 +5,7 @@ import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } fr
 import { crearTranscriptor, puedeAqui, MAX_SEGUNDOS } from './voz-local.js'
 import { abrirCamaraConReintento, motivoCamara } from './camara.js'
 import { crearMismoLugar } from './mismo-lugar.js'
+import { crearVideoGrande } from './video-grande.js'
 
 export const INTERVALO_ENTRANTES_MS = 10000
 export const GUIA_SOLA_MS = 5 * 60 * 1000
@@ -556,6 +557,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10 } }, audio: false })
       if (ll.sala !== s) return st.getTracks().forEach((t) => t.stop()) // colgó mientras elegía
       s.pantalla = st.getVideoTracks()[0]
+      s.pantalla.contentHint = 'detail' // letras claras antes que movimiento fluido
       s.pantalla.onended = () => { if (s.estado.pantalla) alternarPantalla() }
       s.estado.pantalla = true
       cambiarPistas(s)
@@ -641,7 +643,18 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     dlg.showModal()
   }
 
+  // Esconder el panel de la derecha para ver los videos más grandes (se recuerda en esta computadora).
+  function pintarLado(si) {
+    $('#ll-sala').classList.toggle('sin-lado', !si)
+    $('#ll-lado-boton').textContent = si ? 'Ocultar panel' : 'Mostrar panel'
+    $('#ll-lado-boton').setAttribute('aria-expanded', String(si))
+  }
+  let conLado = true
+  try { conLado = localStorage.getItem('ll-lado') !== 'no' } catch {}
+  pintarLado(conLado)
+
   // ---------- mosaicos de video ----------
+  const grande = crearVideoGrande({ caja: $('#ll-videos'), leer: (m) => ({ id: m.dataset.llMosaico, propio: m.classList.contains('propio') }) })
   function ponerMosaico(id, nombre, stream, propio) {
     let m = document.querySelector(`[data-ll-mosaico="${id}"]`)
     if (!m) {
@@ -664,6 +677,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     m.classList.toggle('sin-video', !(e.camara || e.pantalla))
     m.classList.toggle('pantalla', !!e.pantalla)
     m.querySelector('.ll-marcas').innerHTML = `${e.micro === false ? icono('mic-no') : ''}${e.pantalla ? icono('pantalla') : ''}`
+    grande.acomodar()
   }
 
   function pintarConexion(id, st) {
@@ -694,6 +708,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   function acomodarMosaicos() {
     const n = $('#ll-videos').children.length
     $('#ll-videos').style.setProperty('--columnas', n <= 1 ? 1 : n <= 4 ? 2 : 3)
+    grande.acomodar()
   }
 
   // Quién está hablando: el volumen de cada persona (solo en esta computadora; no se manda nada).
@@ -970,6 +985,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     s.local?.getTracks().forEach((t) => t.stop())
     s.pantalla?.stop()
     $('#ll-videos').innerHTML = ''
+    grande.acomodar()
     mostrarSala(false)
     abrir()
     revisarEntrantes()
@@ -1005,6 +1021,10 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         case 'll-enlace': if (s) await abrirEnlace(s.id); return
         case 'll-lugar': if (s) elegirLugar(s); return
         case 'll-pantalla': return alternarPantalla()
+        case 'll-lado-boton':
+          conLado = !conLado
+          try { localStorage.setItem('ll-lado', conLado ? 'si' : 'no') } catch {}
+          return pintarLado(conLado)
         case 'll-dispositivos-boton': {
           const panel = $('#ll-dispositivos')
           panel.hidden = !panel.hidden

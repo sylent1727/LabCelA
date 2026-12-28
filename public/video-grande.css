@@ -1,0 +1,23 @@
+/* Un video en grande y los demás en una tira (1.44, video-grande.js). Lo usan la app y la página de invitados. */
+.vg-caja.vg-con-grande { grid-template-columns: minmax(0, 1fr) clamp(6rem, 14%, 13rem); grid-template-rows: repeat(var(--vg-otros), minmax(0, 7.5rem)) minmax(0, 1fr); }
+.vg-caja.vg-con-grande > * { min-height: 0; grid-column: 2; cursor: pointer; }
+.vg-caja.vg-con-grande > .vg-grande { grid-column: 1; grid-row: 1 / -1; cursor: default; }
+.vg-caja.vg-con-grande.vg-abajo { grid-template-columns: minmax(0, 1fr) repeat(var(--vg-otros), minmax(0, 11rem)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) clamp(4rem, 14%, 7rem); }
+.vg-caja.vg-con-grande.vg-abajo > * { grid-column: calc(var(--vg-i, 0) + 2); grid-row: 2; }
+.vg-caja.vg-con-grande.vg-abajo > .vg-grande { grid-column: 1 / -1; grid-row: 1; }
+.vg-caja > .vg-grande video { object-fit: contain; }
+.vg-con-grande > :not(.vg-grande) { font-size: .8rem; }
+.vg-con-grande > :not(.vg-grande) .vg-botones { display: none; }
+.vg-con-grande > :not(.vg-grande) :is(.ll-inicial, .inicial) { font-size: 1.6rem; }
+
+.vg-botones { position: absolute; top: .5rem; right: .5rem; display: flex; gap: .4rem; opacity: 0; transition: opacity .15s; }
+.vg-caja > :hover > .vg-botones, .vg-botones:focus-within, .pantalla > .vg-botones, .vg-grande > .vg-botones { opacity: 1; }
+@media (hover: none) { .vg-botones { opacity: 1; } }
+.vg-botones button { width: 2.4rem; height: 2.4rem; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: rgb(0 0 0 / .6); color: #fff; }
+.vg-botones button[hidden] { display: none; }
+.vg-botones button:hover { background: rgb(0 0 0 / .85); }
+.vg-botones svg { width: 1.25rem; height: 1.25rem; }
+
+.vg-caja > :fullscreen, .vg-caja > .vg-completa { border: 0; border-radius: 0; background: #000; }
+.vg-caja > .vg-completa { position: fixed; inset: 0; z-index: 60; }
+.vg-caja > :fullscreen video, .vg-caja > .vg-completa video { object-fit: contain; }

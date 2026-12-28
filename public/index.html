@@ -6,6 +6,7 @@
   <title>LabCel IA</title>
   <link rel="icon" href="/icono.png">
   <link rel="stylesheet" href="/estilo.css">
+  <link rel="stylesheet" href="/video-grande.css">
 </head>
 <body>
   <!-- Entrar -->
@@ -353,7 +354,7 @@
         </div>
         <div id="ll-sala" class="ll-sala" hidden>
           <div class="ll-centro">
-            <div class="fila ll-barra"><strong id="ll-titulo"></strong><span id="ll-info" class="tenue"></span></div>
+            <div class="fila ll-barra"><strong id="ll-titulo"></strong><span id="ll-info" class="tenue"></span><button type="button" id="ll-lado-boton" class="enlace" aria-controls="ll-lado"></button></div>
             <div id="ll-aviso" class="ll-aviso" hidden></div>
             <div id="ll-videos" class="ll-videos"></div>
             <div id="ll-dispositivos" class="ll-dispositivos" hidden>
@@ -376,7 +377,7 @@
               <button type="button" id="ll-terminar" class="ll-boton-texto" hidden title="Termina la llamada para todos">Terminar para todos</button>
             </div>
           </div>
-          <aside class="ll-lado">
+          <aside id="ll-lado" class="ll-lado">
             <div class="ll-pestanas"><button type="button" data-ll-lado="texto" class="activa">Transcripción</button><button type="button" data-ll-lado="guia">Guía y pendientes</button><button type="button" data-ll-lado="ia">Preguntar</button></div>
             <div id="ll-lado-texto" class="ll-panel">
               <div id="ll-texto" class="ll-texto"></div>
