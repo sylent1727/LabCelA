@@ -1,4 +1,5 @@
 {
+  "1.43.2": "Cambiar mi contraseña (en «Mi PC»): si escribes mal la contraseña actual, LabCel te lo dice ahí mismo; antes te mandaba a la pantalla de entrar.",
   "1.43.1": "Llamadas: al compartir pantalla ahora eliges qué se ve: una sola app o una pantalla completa (si tienes varias, cuál). Así ya no se transmite todo. Si cierras la app que compartías, se deja de compartir sola. En la computadora hace falta la app nueva, que se instala sola.",
   "1.42.1": "Ahorro del plan de Codex: los pendientes que se llenan solos ya no leen la misma conversación una y otra vez cuando la lista de una ventana está llena, mandan mucho menos texto y usan un modelo más ligero. Lo que tú preguntas sigue con el mismo modelo. Si una lista llega a 300 pendientes, LabCel avisa que hay que borrar los ya hechos.",
   "1.42.0": "Ventanas: nueva pestaña «Pedidos» con lo que le pediste a esa ventana, en qué va cada cosa y qué contestó, sin los avisos de otras ventanas. Puedes elegir el proyecto y manejar todo desde una sola ventana. En el Chat, esos avisos ahora salen en una línea.",

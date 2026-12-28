@@ -192,7 +192,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   })
   ruta('POST', '/api/clave', async (req, res, { u, cuerpo }) => {
     if (!cuerpo.nueva || cuerpo.nueva.length < 8) throw error(400, 'La contraseña nueva debe tener al menos 8 caracteres')
-    if (!iniciarSesion(db, u.usuario, cuerpo.actual)) throw error(401, 'La contraseña actual no coincide')
+    if (!iniciarSesion(db, u.usuario, cuerpo.actual)) throw error(400, 'La contraseña actual no coincide') // 401 es «sin sesión»: la página mandaría a entrar
     ponerClave(db, u.id, cuerpo.nueva, cookie(req, 'mesa_sesion'))
     registrar(db, u.id, 'clave_cambiada', u.usuario)
     json(res, 200, { ok: true })

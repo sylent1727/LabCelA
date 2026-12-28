@@ -72,6 +72,10 @@ test('contraseña olvidada: la cambia un admin (la de un dev, solo un dev) y cie
   assert.equal(await poner(jefa, 'desa', 'nueva-de-desa'), 403)
   assert.ok(await entrar('desa', 'clave-de-desa'))
   assert.equal(await poner(desa, 'desa', 'nueva-de-desa'), 200, 'quien sigue dentro puede cambiar la suya sin recordar la anterior')
+  // Escribir mal la actual lo dice y ya: con 401 la página creía que no había sesión y mandaba a entrar (1.43.2).
+  const mal = await pedir('POST', '/api/clave', ana2, { actual: 'no-es-esta', nueva: 'tercera-de-ana' })
+  assert.deepEqual([mal.status, (await mal.json()).error], [400, 'La contraseña actual no coincide'])
+  assert.deepEqual([(await pedir('GET', '/api/yo', ana2)).status, (await pedir('GET', '/api/yo', otra)).status], [200, 200], 'no cierra ninguna sesión')
   // Cambiar la propia cierra las demás, no esta.
   assert.equal((await pedir('POST', '/api/clave', ana2, { actual: 'nueva-de-ana', nueva: 'tercera-de-ana' })).status, 200)
   assert.deepEqual([(await pedir('GET', '/api/yo', ana2)).status, (await pedir('GET', '/api/yo', otra)).status], [200, 401])
