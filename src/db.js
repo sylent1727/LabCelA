@@ -444,7 +444,19 @@ CREATE TABLE IF NOT EXISTS chat_ventanas (
   creado TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (agente, sesion, clave)
 );
-CREATE INDEX IF NOT EXISTS chat_ventanas_sesion ON chat_ventanas (agente, sesion, id);
+DROP INDEX IF EXISTS chat_ventanas_sesion;
+CREATE INDEX IF NOT EXISTS chat_ventanas_orden ON chat_ventanas (agente, sesion, hora, id);
+-- Hasta qué byte de cada conversación ya se guardó su historial (1.41.1); completo = 1: se llegó al final.
+CREATE TABLE IF NOT EXISTS chat_historial (
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  pane TEXT NOT NULL,
+  archivo TEXT NOT NULL,
+  hasta INTEGER NOT NULL DEFAULT 0,
+  completo INTEGER NOT NULL DEFAULT 0,
+  actualizado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, sesion, pane, archivo)
+);
 -- Acceso personal a una sesión concreta de un agente de ventanas.
 CREATE TABLE IF NOT EXISTS ventanas_accesos (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -505,6 +517,8 @@ export const MIGRACIONES = [
   // 1) «puede autorizar» ahora decide también para admin y dev (antes no contaba para ellos). Se enciende a los que
   //    ya existían para que sigan aprobando como hasta hoy; desde aquí, quien la apague ya no aprueba.
   (db) => db.exec("UPDATE usuarios SET puede_autorizar = 1 WHERE rol IN ('admin', 'dev')"),
+  // 2) El chat de las ventanas se ordena por hora (1.41.1): los pocos mensajes sin hora toman la de cuando se guardaron.
+  (db) => db.exec("UPDATE chat_ventanas SET hora = strftime('%Y-%m-%dT%H:%M:%fZ', creado) WHERE hora = ''"),
 ]
 
 export function registrar(db, usuarioId, accion, detalle = '') {

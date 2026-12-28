@@ -31,8 +31,8 @@ test('historial: sin huecos aunque nadie mire, por páginas, con el resumen de C
 
   const db = abrirBase(':memory:')
   const brayan = crearUsuario(db, { usuario: 'brayan', nombre: 'Brayan', clave: 'clave-brayan-1', rol: 'admin' })
-  // Un mensaje viejo (más de 30 días) que la limpieza debe quitar.
-  db.prepare("INSERT INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, creado) VALUES ('mesa@vps', 't-infra', '3', 'viejo', 'claude', 'viejo', datetime('now', '-40 days'))").run()
+  // Un mensaje viejo (más de 30 días) de una ventana que ya no existe: la limpieza debe quitarlo.
+  db.prepare("INSERT INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, creado) VALUES ('mesa@vps', 't-cerrada', '9', 'viejo', 'claude', 'viejo', datetime('now', '-40 days'))").run()
   const falso = proveedorFalso('x', () => ({ texto: 'ok' }))
   const config = { puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [path.join(datos, 'skills')], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }
   const { servidor } = armar(config, { db, cabeza: falso, obrero: falso, navegador: {}, actualizaciones: { olvidar() {}, ultimo: async () => ({}) } })
@@ -51,6 +51,7 @@ test('historial: sin huecos aunque nadie mire, por páginas, con el resumen de C
     // Nadie abre la ventana: igual se guarda.
     await agente.ciclo()
     await agente.ciclo()
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM chat_ventanas WHERE sesion = 't-cerrada'").get().n, 0)
     const guardados = () => db.prepare("SELECT COUNT(*) AS n FROM chat_ventanas WHERE sesion = 't-infra'").get().n
     assert.equal(guardados(), 260, 'se guardó aunque nadie la veía (y se borró el viejo de hace 40 días)')
 
@@ -85,7 +86,7 @@ test('historial: sin huecos aunque nadie mire, por páginas, con el resumen de C
 
 test('la pantalla junta los mensajes, sube a ver los anteriores y separa por día', () => {
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
-  assert.match(app, /function vtJuntar\(nuevos, mas\)/)
+  assert.match(app, /function vtJuntar\(nuevos, mas, primera = 0\)/)
   assert.match(app, /\/chat\/anteriores\?antes=\$\{antes\}/)
   assert.match(app, /data-vt-anteriores>\$\{vt\.cargandoAnteriores \? 'Cargando…' : 'Ver mensajes anteriores'\}/)
   assert.match(app, /ev\.currentTarget\.scrollTop < 40\) vtCargarAnteriores\(\)/)

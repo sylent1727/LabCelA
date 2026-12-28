@@ -572,7 +572,7 @@ async function elegirVentana(agente, pane, titulo) {
   $('.vt-vista').hidden = false
   $('#vt-mapa').hidden = true
   $('#vt-ver-mapa').classList.remove('activa')
-  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], mas: false, conAnteriores: false, cargandoAnteriores: false, pregunta: null, sinClaude: false, memoria: null, pagina: null, tablero: null, consumo: null })
+  Object.assign(vt, { agente, pane, version: 0, c: 0, p: 0, pendientes: [], mensajes: [], mas: false, trayendo: false, conAnteriores: false, cargandoAnteriores: false, pregunta: null, sinClaude: false, memoria: null, pagina: null, tablero: null, consumo: null })
   $('#vt-pendientes').dataset.clave = ''
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
@@ -1191,7 +1191,7 @@ $('#pagina-dialogo').addEventListener('close', () => {
 // ---------- la ventana como chat (la conversación de Claude Code) ----------
 async function vtLeerChat(agente, pane) {
   try {
-    const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}/chat?c=${vt.c}&p=${vt.p}`, { credentials: 'same-origin' })
+    const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}/chat?c=${vt.c}&p=${vt.p}`, { credentials: 'same-origin', signal: AbortSignal.timeout(20000) })
     if (r.status === 204) return
     if (r.status !== 200) {
       $('#vt-estado').textContent = ((await r.json().catch(() => ({}))).error) || `Error ${r.status}`
@@ -1205,7 +1205,8 @@ async function vtLeerChat(agente, pane) {
     vt.p = d.p
     if (d.mensajes) {
       vt.sinChat = d.sinChat
-      vtJuntar(d.mensajes, d.mas)
+      vt.trayendo = !!d.trayendo
+      vtJuntar(d.mensajes, d.mas, d.primera)
       const ya = new Set(d.mensajes.filter((m) => m.quien === 'persona').map((m) => m.texto.replace(/\s+/g, ' ').trim()))
       vt.pendientes = vt.pendientes.filter((p) => !ya.has(p.texto.replace(/\s+/g, ' ').trim()) && Date.now() - p.cuando < 10 * 60000)
       vtPintarChat()
@@ -1217,17 +1218,25 @@ async function vtLeerChat(agente, pane) {
 }
 // 1.32.27: el servidor guarda el historial; aquí se van juntando los mensajes (por su número) para que no desaparezcan
 // los que salen de la última página. Sin haber subido a ver los anteriores, solo se dejan los últimos 200.
-function vtJuntar(nuevos, mas) {
+function vtJuntar(nuevos, mas, primera = 0) {
+  // Estuvo sin conexión y entraron más de los que caben en una página: se empieza de nuevo por el final, sin dejar hueco.
+  const viejos = vt.mensajes.filter((m) => m.n)
+  if (viejos.length && nuevos.length && mas && !viejos.some((m) => m.n === nuevos[0].n) && vtOrden(viejos[viejos.length - 1], nuevos[0]) < 0) {
+    vt.mensajes = []
+    vt.conAnteriores = false
+  }
   const porN = new Map(vt.mensajes.filter((m) => m.n).map((m) => [m.n, m]))
   for (const m of nuevos) porN.set(m.n || `x${porN.size}`, m)
-  let lista = [...porN.values()].sort((a, b) => (a.n || 0) - (b.n || 0))
+  let lista = [...porN.values()].sort(vtOrden)
   if (!vt.conAnteriores) {
     if (lista.length > 200) mas = true
     lista = lista.slice(-200)
     vt.mas = !!mas
-  }
+  } else if (primera) vt.mas = lista[0]?.n !== primera
   vt.mensajes = lista
 }
+// Por su hora (lo de antes puede llegar después, con un número más alto).
+const vtOrden = (a, b) => (a.hora || '').localeCompare(b.hora || '') || (a.n || 0) - (b.n || 0)
 async function vtCargarAnteriores() {
   if (!vt.mas || vt.cargandoAnteriores || vt.agente === null) return
   const antes = vt.mensajes.find((m) => m.n)?.n
@@ -1289,6 +1298,7 @@ function vtPintarChat() {
   const persona = (autor, texto, hora, extra = '') => `<div class="msj user${extra}"><small class="vt-autor">${esc(autor)}${hora ? ` · ${esc(hora)}` : ''}</small><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`
   let diaAnterior = ''
   caja.innerHTML =
+    (vt.trayendo && !vt.mas ? '<p class="tenue">Trayendo los mensajes de antes…</p>' : '') +
     (vt.mas ? `<div class="vt-anteriores"><button type="button" data-vt-anteriores>${vt.cargandoAnteriores ? 'Cargando…' : 'Ver mensajes anteriores'}</button></div>` : '') +
     (grupos.length ? '' : '<p class="tenue">Todavía no hay mensajes en esta conversación.</p>') +
     grupos

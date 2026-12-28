@@ -145,11 +145,14 @@ export const TECLAS = new Set([
   'M-Enter', 'S-Enter',
 ])
 const NOMBRE_VENTANA = /^[\w.-]{1,40}$/
-const MAX_MENSAJES = 300
+const MAX_TEXTO_CHAT = 100001 // un mensaje completo de la conversación (el agente manda hasta 100000)
 const QUIEN = new Set(['persona', 'claude', 'herramienta'])
 // Historial guardado (1.32.27).
 export const POR_PAGINA_CHAT = 200
-export const DIAS_CHAT_VENTANAS = 30
+export const DIAS_CHAT_VENTANAS = 30 // solo se borra el de ventanas que ya no existen
+// Las versiones empiezan distinto en cada arranque: si no, una pantalla abierta podía creer que ya tenía lo último.
+const INICIO_VERSION = Date.now() % 1e9
+const REINTENTO_CHAT_MS = 10000 // si no se pudo guardar, cada cuánto se vuelve a pedir
 // El resumen que Claude Code escribe al compactar llega como si lo hubiera escrito la persona: se muestra como aviso corto.
 export const RX_RESUMEN_COMPACTADO = /This session is being continued from a previous conversation|The summarized conversation included|Summary:\s*\n\s*1\. Primary Request/
 export const TEXTO_COMPACTADO = 'Claude resumió la conversación para seguir trabajando (se le llenó la memoria). Lo de antes sigue aquí arriba.'
@@ -260,7 +263,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
   const de = (a) => {
     let e = agentes.get(a.id)
     if (!e) {
-      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), mirandoChat: new Map(), enviados: new Map(), esperando: new Map(), fondo: false, codex: false }
+      e = { id: a.id, nombre: a.nombre, equipo: '', cuenta: '', visto: 0, ventanas: [], pantallas: new Map(), mirando: new Map(), cola: [], chats: new Map(), chatFallo: new Map(), versiones: new Map(), mirandoChat: new Map(), enviados: new Map(), esperando: new Map(), fondo: false, codex: false }
       agentes.set(a.id, e)
     }
     e.nombre = a.nombre
@@ -271,8 +274,17 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
   let limpiezaChat = 0
   function guardarChat(e, pane, mensajes) {
     const v = e.ventanas.find((x) => x.pane === String(pane))
-    if (!v || !mensajes.length) return
-    const poner = db.prepare('INSERT OR IGNORE INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, hora, autor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    if (!v || !mensajes.length) return 0
+    // Repetido: solo se cambia si ahora viene más completo (antes se cortaban) o si la ventana cambió de número.
+    const poner = db.prepare(
+      `INSERT INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, hora, autor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (agente, sesion, clave) DO UPDATE SET texto = CASE WHEN length(excluded.texto) > length(texto) THEN excluded.texto ELSE texto END, pane = excluded.pane
+       WHERE length(excluded.texto) > length(texto) OR pane <> excluded.pane`,
+    )
+    let cambios = 0
+    // Un mensaje sin hora va justo después del anterior.
+    let previa = ''
+    const ultimaHora = () => db.prepare('SELECT MAX(hora) AS h FROM chat_ventanas WHERE agente = ? AND sesion = ?').get(e.nombre, v.sesion)?.h || new Date(ahora()).toISOString()
     const limpio = (t) => String(t || '').replace(/\s+/g, ' ').trim()
     db.exec('BEGIN')
     try {
@@ -281,6 +293,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         // Sin id propio de Claude Code (líneas sin uuid): una huella del contenido para no confundirlos entre sí.
         const clave = m.id && !m.id.startsWith(':') ? m.id : `h:${crypto.createHash('sha1').update(`${m.hora}|${quien}|${texto}|${m.id}`).digest('hex').slice(0, 20)}`
         let autor = ''
+        previa = m.hora || previa || ultimaHora()
         if (quien === 'persona') {
           if (RX_RESUMEN_COMPACTADO.test(texto.slice(0, 1500))) [quien, texto] = ['aviso', TEXTO_COMPACTADO]
           else {
@@ -289,7 +302,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
             autor = sol ? sol[1].trim() : (e.enviados.get(String(pane)) || []).find((x) => x.texto === limpio(texto))?.autor || ''
           }
         }
-        poner.run(e.nombre, v.sesion, String(pane), clave, quien, taparSecretos(texto), m.hora, autor)
+        cambios += Number(poner.run(e.nombre, v.sesion, String(pane), clave, quien, taparSecretos(texto), previa, autor).changes)
       }
       db.exec('COMMIT')
     } catch (err) {
@@ -298,25 +311,63 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     }
     if (ahora() - limpiezaChat > 3600e3) {
       limpiezaChat = ahora()
-      db.prepare('DELETE FROM chat_ventanas WHERE creado < datetime(\'now\', ?)').run(`-${DIAS_CHAT_VENTANAS} days`)
+      // El de las ventanas abiertas se guarda completo; el de las que ya no existen, 30 días.
+      const abiertas = JSON.stringify(e.ventanas.map((x) => x.sesion))
+      for (const [tabla, fecha] of [['chat_ventanas', 'creado'], ['chat_historial', 'actualizado']])
+        db.prepare(`DELETE FROM ${tabla} WHERE agente = ? AND ${fecha} < datetime('now', ?) AND sesion NOT IN (SELECT value FROM json_each(?))`).run(e.nombre, `-${DIAS_CHAT_VENTANAS} days`, abiertas)
     }
+    return cambios
   }
-  // Mensajes guardados de esa ventana: los últimos POR_PAGINA_CHAT, o los anteriores al id «antes». Si la sesión de tmux
+  const limpiarMensajes = (lista) => lista.map((m) => ({
+    id: String(m?.id || '').slice(0, 80),
+    quien: QUIEN.has(m?.quien) ? m.quien : 'claude',
+    texto: String(m?.texto || '').slice(0, MAX_TEXTO_CHAT),
+    hora: String(m?.hora || '').slice(0, 40),
+  }))
+  // ---------- historial completo (1.41.1) ----------
+  // Cada conversación se lee entera una vez, por partes y del principio al final; aquí se lleva la cuenta. Cuando el
+  // agente vuelve a empezar (reinicio) se retoma desde ahí: así también se rellena lo que se hubiera perdido.
+  const filaHistorial = (e, v, archivo) => db.prepare('SELECT hasta, completo FROM chat_historial WHERE agente = ? AND sesion = ? AND pane = ? AND archivo = ?').get(e.nombre, v.sesion, v.pane, archivo)
+  const anotarHistorial = (e, v, archivo, hasta, completo) =>
+    db.prepare(
+      `INSERT INTO chat_historial (agente, sesion, pane, archivo, hasta, completo) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (agente, sesion, pane, archivo) DO UPDATE SET hasta = excluded.hasta, completo = excluded.completo, actualizado = datetime('now')`,
+    ).run(e.nombre, v.sesion, v.pane, archivo, hasta, completo)
+  function historialPendiente(e) {
+    const r = []
+    for (const v of e.ventanas) {
+      const archivo = e.chats.get(v.pane)?.archivo
+      if (!archivo || falloReciente(e, v.pane)) continue
+      const f = filaHistorial(e, v, archivo)
+      if (!f?.completo) r.push({ pane: v.pane, archivo, desde: f?.hasta || 0 })
+    }
+    // Primero la que alguien está viendo.
+    return r.sort((a, b) => (e.mirandoChat.get(b.pane) || 0) - (e.mirandoChat.get(a.pane) || 0)).slice(0, 5)
+  }
+  const falloReciente = (e, pane) => (e.chatFallo.get(pane) || -Infinity) > ahora() - REINTENTO_CHAT_MS
+  function falloChat(e, pane, err) {
+    if (!e.chatFallo.has(pane)) console.error(`[ventanas] no se pudo guardar la conversación de ${e.nombre} %${pane}: ${err.message}`)
+    e.chatFallo.set(pane, ahora())
+  }
+  // Mensajes guardados de esa ventana, por su hora: los últimos POR_PAGINA_CHAT, o los anteriores al id «antes». Si la sesión de tmux
   // tiene varias ventanas/paneles, solo los de ese panel.
   function historial(e, v, { antes = 0, limite = POR_PAGINA_CHAT } = {}) {
     const solo = e.ventanas.filter((x) => x.sesion === v.sesion).length <= 1
+    const limiteHora = antes ? db.prepare('SELECT hora FROM chat_ventanas WHERE id = ?').get(Number(antes))?.hora : null
+    if (antes && limiteHora == null) return { mensajes: [], mas: false }
     const filas = db
       .prepare(
-        `SELECT id, clave, quien, texto, hora, autor FROM chat_ventanas WHERE agente = ? AND sesion = ? AND (? OR pane = ?) AND (? = 0 OR id < ?)
-         ORDER BY id DESC LIMIT ?`,
+        `SELECT id, clave, quien, texto, hora, autor FROM chat_ventanas WHERE agente = ? AND sesion = ? AND (? OR pane = ?) AND (? = 0 OR (hora, id) < (?, ?))
+         ORDER BY hora DESC, id DESC LIMIT ?`,
       )
-      .all(e.nombre, v.sesion, solo ? 1 : 0, v.pane, Number(antes) || 0, Number(antes) || 0, limite + 1)
+      .all(e.nombre, v.sesion, solo ? 1 : 0, v.pane, Number(antes) || 0, limiteHora, Number(antes) || 0, limite + 1)
     const mas = filas.length > limite
     const mensajes = filas
       .slice(0, limite)
       .reverse()
       .map((f) => ({ n: f.id, id: f.clave, quien: f.quien, texto: f.texto, hora: f.hora, ...(f.quien === 'persona' ? { autor: f.autor || e.cuenta || 'en la ventana' } : {}) }))
-    return { mensajes, mas }
+    const primera = db.prepare('SELECT id FROM chat_ventanas WHERE agente = ? AND sesion = ? AND (? OR pane = ?) ORDER BY hora, id LIMIT 1').get(e.nombre, v.sesion, solo ? 1 : 0, v.pane)?.id || 0
+    return { mensajes, mas, primera }
   }
 
   const buscar = (agenteId, pane) => {
@@ -460,20 +511,37 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         if (!c || !Array.isArray(c.mensajes)) continue
         const previo = e.chats.get(pane)
         if (!c.reinicio && !previo) continue // se perdió (servidor reiniciado): se pide todo abajo
-        const mensajes = c.mensajes.slice(-MAX_MENSAJES).map((m) => ({
-          id: String(m?.id || '').slice(0, 80),
-          quien: QUIEN.has(m?.quien) ? m.quien : 'claude',
-          texto: String(m?.texto || '').slice(0, MAX_TEXTO),
-          hora: String(m?.hora || '').slice(0, 40),
-        }))
+        const archivo = c.reinicio ? String(c.archivo || '').slice(0, 100) : previo.archivo
         try {
-          guardarChat(e, pane, mensajes)
-        } catch {}
-        e.chats.set(pane, {
-          archivo: c.reinicio ? String(c.archivo || '').slice(0, 100) : previo.archivo,
-          mensajes: (c.reinicio ? mensajes : previo.mensajes.concat(mensajes)).slice(-MAX_MENSAJES),
-          version: (previo?.version || 0) + 1,
-        })
+          guardarChat(e, pane, limpiarMensajes(c.mensajes))
+          // Volvió a empezar por el final: lo que haya quedado en medio se rellena desde donde iba el historial.
+          const v = c.reinicio && archivo && e.ventanas.find((x) => x.pane === pane)
+          if (v) anotarHistorial(e, v, archivo, filaHistorial(e, v, archivo)?.hasta || 0, 0)
+          e.chatFallo.delete(pane)
+        } catch (err) {
+          // No se guardó: se olvida lo que se tenía para volver a pedirla (sin perder esos mensajes).
+          falloChat(e, pane, err)
+          e.versiones.set(pane, Math.max(e.versiones.get(pane) || 0, previo?.version || 0))
+          e.chats.delete(pane)
+          continue
+        }
+        e.chats.set(pane, { archivo, version: (previo?.version || e.versiones.get(pane) || INICIO_VERSION) + 1 })
+      }
+      // Un tramo del historial que se había pedido (si no es el que sigue, se ignora y se pide otra vez).
+      for (const [pane, h] of Object.entries(cuerpo.historial || {})) {
+        const ch = e.chats.get(pane)
+        const v = e.ventanas.find((x) => x.pane === pane)
+        if (!ch || !v || !h || h.archivo !== ch.archivo || !Array.isArray(h.mensajes)) continue
+        const f = filaHistorial(e, v, ch.archivo)
+        const hasta = Math.max(0, Math.round(Number(h.hasta) || 0))
+        if (f?.completo || (f?.hasta || 0) !== h.desde) continue
+        try {
+          const cambios = guardarChat(e, pane, limpiarMensajes(h.mensajes))
+          anotarHistorial(e, v, ch.archivo, hasta, h.fin === true ? 1 : 0)
+          if (cambios || h.fin === true) ch.version++
+        } catch (err) {
+          falloChat(e, pane, err)
+        }
       }
       // Ventanas que ya no existen: fuera.
       const existen = new Set(e.ventanas.map((v) => v.pane))
@@ -483,12 +551,12 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       // 1.32.27: la conversación de TODAS las ventanas se sigue leyendo aunque nadie la vea (antes se soltaba y al volver
       // solo se releía el final): así el historial guardado no tiene huecos. Solo llega lo nuevo de cada una.
       const chat = [...existen]
-      const reiniciarChat = chat.filter((pane) => !e.chats.has(pane))
+      const reiniciarChat = chat.filter((pane) => !e.chats.has(pane) && !falloReciente(e, pane))
       const ordenes = e.cola.splice(0)
       // Ventanas con relevo automático encendido (por sesión de tmux).
       const reglas = new Map(db.prepare('SELECT sesion, umbral FROM relevos WHERE agente = ? AND activo = 1').all(e.nombre).map((r) => [r.sesion, r.umbral]))
       const relevo = e.ventanas.filter((v) => reglas.has(v.sesion)).map((v) => ({ pane: v.pane, umbral: reglas.get(v.sesion) }))
-      return { mirar, chat, reiniciarChat, ordenes, relevo, solicitudes: pendientesDeAgente(db, e.nombre) }
+      return { mirar, chat, reiniciarChat, historial: historialPendiente(e), ordenes, relevo, solicitudes: pendientesDeAgente(db, e.nombre) }
     },
 
     // Lado app: ¿qué agentes y ventanas hay?
@@ -794,6 +862,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         r.sinChat = !ch.archivo && !h.mensajes.length
         r.mensajes = h.mensajes
         r.mas = h.mas
+        r.primera = h.primera
+        r.trayendo = !!ch.archivo && !filaHistorial(e, v, ch.archivo)?.completo // todavía faltan mensajes de antes
       }
       return r
     },

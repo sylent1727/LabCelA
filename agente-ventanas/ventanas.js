@@ -19,8 +19,9 @@ const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
 const LINEAS_HISTORIA = 300
 const MAX_LEER = 2 * 1024 * 1024 // de la conversación de Claude Code se lee como mucho lo último (2 MB)
-const MAX_MENSAJES = 300
-const MAX_MENSAJE = 6000
+const MAX_MENSAJE = 100000 // un mensaje completo (1.41.1; antes se cortaba a 6000)
+const MAX_LINEA = 32 * 1024 * 1024 // una línea más grande que esto (una imagen enorme) se salta
+const MAX_CHATS_VUELTA = 3 * 1024 * 1024 // de todas las ventanas juntas, por envío (el servidor acepta 8 MB)
 const MAX_CONTEXTO = 60000 // de la conversación de un asistente, lo más reciente que se le pasa a LabCel
 const MAX_CONSULTAS = 2 // preguntas «a fondo» a la vez
 const ESPERA_CONSULTA = 4 * 60000
@@ -205,14 +206,23 @@ function mensajesDeLinea(linea) {
   } catch {
     return []
   }
-  if (!d || d.isSidechain || d.isMeta || !d.message || !['user', 'assistant'].includes(d.type)) return []
+  if (!d || d.isSidechain || d.isMeta) return []
+  // Lo que se le escribe a Claude mientras trabaja no llega como mensaje «user» sino como adjunto «queued_command».
+  const enCola = d.type === 'attachment' && d.attachment?.type === 'queued_command' ? d.attachment : null
+  if (enCola) {
+    if ((enCola.commandMode || 'prompt') !== 'prompt' || enCola.isMeta || (enCola.origin?.kind && enCola.origin.kind !== 'human')) return []
+    d = { type: 'user', uuid: d.uuid, timestamp: d.timestamp || enCola.timestamp, message: { content: enCola.prompt } }
+  }
+  if (!d.message || !['user', 'assistant'].includes(d.type)) return []
   const c = d.message.content
   const bloques = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []
   const hora = String(d.timestamp || '')
   const salida = []
   bloques.forEach((b, i) => {
     const id = `${d.uuid || ''}:${i}`
-    if (d.type === 'user' && b.type === 'text' && typeof b.text === 'string') {
+    if (d.type === 'user' && b.type === 'image' && !bloques.some((x) => x?.type === 'text' && x.text?.trim())) {
+      if (!salida.length) salida.push({ id, quien: 'persona', texto: '[imagen]', hora })
+    } else if (d.type === 'user' && b.type === 'text' && typeof b.text === 'string') {
       let t = b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
       const comando = t.match(/<command-name>([^<]*)<\/command-name>/)
       if (comando) t = [comando[1], (t.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1]].filter(Boolean).join(' ').trim()
@@ -225,6 +235,25 @@ function mensajesDeLinea(linea) {
     }
   })
   return salida
+}
+
+// Un tramo del .jsonl desde un byte: solo líneas completas, unos «max» bytes por vez y siempre hacia adelante (así una
+// ráfaga grande llega en varias vueltas, sin saltarse nada). hasta = por dónde seguir; fin = ya no hay más completo.
+function leerTramo(archivo, desde, tam, max = MAX_LEER) {
+  const fd = fs.openSync(archivo, 'r')
+  try {
+    for (let largo = max; ; largo *= 4) {
+      const buf = Buffer.alloc(Math.min(largo, tam - desde))
+      const leidos = fs.readSync(fd, buf, 0, buf.length, desde)
+      const corte = buf.subarray(0, leidos).lastIndexOf(0x0a)
+      const todo = desde + leidos >= tam
+      if (corte >= 0) return { lineas: buf.subarray(0, corte + 1).toString('utf8').split('\n').filter(Boolean), hasta: desde + corte + 1, fin: todo }
+      if (todo || !leidos) return { lineas: [], hasta: desde, fin: true } // la última línea va a medio escribir
+      if (largo >= MAX_LINEA) return { lineas: [], hasta: desde + leidos, fin: false } // línea gigante: su resto no se entiende y se salta
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 // Las últimas líneas completas del .jsonl (lee solo el final del archivo). null si no se pudo leer.
@@ -347,7 +376,7 @@ function ultimaPersona(archivo, max = 256 * 1024) {
   const lineas = texto.split('\n')
   // Si se leyó desde la mitad del archivo, la primera línea puede venir cortada: se salta.
   for (let i = lineas.length - 1; i >= (desde > 0 ? 1 : 0); i--) {
-    if (!lineas[i].includes('"user"')) continue
+    if (!lineas[i].includes('"user"') && !lineas[i].includes('"queued_command"')) continue
     const m = mensajesDeLinea(lineas[i]).filter((x) => x.quien === 'persona').pop()
     if (m) return { cuando: Date.parse(m.hora) || 0, texto: m.texto.replace(/\s+/g, ' ').trim().slice(0, 300) }
   }
@@ -955,7 +984,8 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   servidor = String(servidor).replace(/\/+$/, '')
   let mirar = []
   let conChat = [] // ventanas de las que alguien ve el chat
-  const chats = new Map() // pane → { ruta, pos } (hasta dónde se leyó)
+  const chats = new Map() // pane → { ruta, pos } (hasta dónde se leyó Y llegó al servidor)
+  let historiales = [] // [{ pane, archivo, desde }] historial que el servidor todavía no tiene completo
   const reiniciar = new Set()
   let ventanas = []
   const ultimo = new Map()
@@ -1001,44 +1031,53 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
 
   const capturar = async (pane) => (await tmux(['capture-pane', '-p', '-e', '-S', `-${LINEAS_HISTORIA}`, '-t', `%${pane}`])).replace(/\s+$/, '')
 
-  // Lo nuevo de la conversación de esa ventana (o todo, si es la primera vez / cambió de sesión). null = nada nuevo.
+  // Lo nuevo de la conversación de esa ventana (o el final, si es la primera vez / cambió de sesión). null = nada nuevo.
+  // No avanza hasta que el servidor confirma (1.41.1): devuelve «lugar» y ciclo() lo guarda si el envío llegó. Antes se
+  // avanzaba al leer, y si ese envío fallaba (reinicio, red, tardanza) esos mensajes ya no salían nunca.
   function leerChat(pane, deNuevo) {
     const v = ventanas.find((x) => x.pane === pane)
     const ruta = v && archivoDe(v)
-    let c = chats.get(pane)
-    if (!ruta) {
-      chats.delete(pane)
-      return deNuevo || c ? { archivo: '', reinicio: true, mensajes: [] } : null
+    const c = chats.get(pane)
+    const nombre = (r) => path.basename(r, '.jsonl')
+    // Cambió de conversación (/clear, reinicio): primero lo último que quedó sin mandar de la anterior.
+    if (c && c.ruta !== ruta && !c.ultimo && !deNuevo) {
+      try {
+        const tam = fs.statSync(c.ruta).size
+        const t = tam > c.pos ? leerTramo(c.ruta, c.pos, tam) : null
+        const mensajes = t ? t.lineas.flatMap(mensajesDeLinea) : []
+        if (mensajes.length) return { chat: { archivo: nombre(c.ruta), reinicio: false, mensajes }, lugar: { ...c, pos: t.hasta, ultimo: t.fin }, fin: false }
+      } catch {}
     }
+    if (!ruta) return deNuevo || c ? { chat: { archivo: '', reinicio: true, mensajes: [] }, lugar: null, fin: true } : null
     let tam
     try {
       tam = fs.statSync(ruta).size
     } catch {
       return null
     }
-    let reinicio = deNuevo || !c || c.ruta !== ruta || tam < c.pos
-    if (reinicio) c = { ruta, pos: Math.max(0, tam - MAX_LEER) }
-    else if (tam === c.pos) return null
-    let desde = c.pos
-    if (tam - desde > MAX_LEER) {
-      desde = tam - MAX_LEER
-      reinicio = true
+    const reinicio = deNuevo || !c || c.ruta !== ruta || tam < c.pos
+    if (!reinicio && tam === c.pos) return null
+    // Al empezar se lee el final; lo de más atrás lo va pidiendo el servidor por partes (leerHistorial).
+    const t = leerTramo(ruta, reinicio ? Math.max(0, tam - MAX_LEER) : c.pos, tam)
+    const mensajes = t.lineas.flatMap(mensajesDeLinea)
+    return { chat: reinicio || mensajes.length ? { archivo: nombre(ruta), reinicio, mensajes } : null, lugar: { ruta, pos: t.hasta }, fin: t.fin }
+  }
+
+  // El siguiente tramo del historial de una conversación, del principio hacia adelante (1.41.1). El servidor dice de cuál
+  // y desde dónde ({ pane, archivo, desde }) y lleva la cuenta: si un envío se pierde, lo vuelve a pedir.
+  function leerHistorial(pedidos) {
+    for (const h of pedidos) {
+      const v = ventanas.find((x) => x.pane === String(h.pane))
+      const ruta = v && archivoDe(v)
+      if (!ruta || path.basename(ruta, '.jsonl') !== h.archivo) continue
+      try {
+        const tam = fs.statSync(ruta).size
+        const desde = Math.max(0, Number(h.desde) || 0)
+        const t = desde < tam ? leerTramo(ruta, desde, tam) : { lineas: [], hasta: tam, fin: true }
+        return { [v.pane]: { archivo: h.archivo, desde, hasta: t.hasta, fin: t.fin, mensajes: t.lineas.flatMap(mensajesDeLinea) } }
+      } catch {}
     }
-    const buf = Buffer.alloc(tam - desde)
-    const fd = fs.openSync(ruta, 'r')
-    try {
-      fs.readSync(fd, buf, 0, buf.length, desde)
-    } finally {
-      fs.closeSync(fd)
-    }
-    const fin = buf.lastIndexOf(0x0a) // solo líneas completas: la última puede ir a medio escribir
-    let lineas = fin < 0 ? [] : buf.subarray(0, fin + 1).toString('utf8').split('\n')
-    if (reinicio && desde > 0) lineas = lineas.slice(1) // se empezó a media línea
-    c.pos = fin < 0 ? desde : desde + fin + 1
-    chats.set(pane, c)
-    const mensajes = lineas.filter(Boolean).flatMap(mensajesDeLinea).slice(-MAX_MENSAJES)
-    if (!reinicio && !mensajes.length) return null
-    return { archivo: path.basename(ruta, '.jsonl'), reinicio, mensajes }
+    return {}
   }
 
   // Notas de memoria + pendientes abiertos del tablero, como texto ('' si no hay nada).
@@ -1510,22 +1549,39 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       } catch {}
     }
     const chatsNuevos = {}
-    for (const pane of conChat) {
+    const lugares = [] // hasta dónde se leyó cada una: se guarda cuando el servidor confirma
+    let peso = 0
+    let atraso = false // quedó algo por mandar: otra vuelta enseguida
+    // Primero las que alguien está viendo. Si juntas pesan mucho, las demás van en la siguiente vuelta.
+    for (const pane of [...conChat].sort((a, b) => mirar.includes(b) - mirar.includes(a))) {
       if (!ventanas.some((v) => v.pane === pane)) continue
+      if (peso > MAX_CHATS_VUELTA) {
+        atraso = true
+        break
+      }
       try {
         const c = leerChat(pane, reiniciar.has(pane))
-        reiniciar.delete(pane)
-        if (c) chatsNuevos[pane] = c
+        if (!c) {
+          reiniciar.delete(pane)
+          continue
+        }
+        if (c.chat) {
+          chatsNuevos[pane] = c.chat
+          peso += Buffer.byteLength(JSON.stringify(c.chat))
+        }
+        lugares.push([pane, c.lugar])
+        if (!c.fin) atraso = true
       } catch (e) {
         anotar(`no pude leer la conversación de %${pane}: ${e.message}`)
       }
     }
+    const historial = peso < MAX_LEER / 2 ? leerHistorial(historiales) : {}
     const listas = Object.keys(respuestas)
     const reportados = Object.keys(reportes)
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, codex: !!codex, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])), solicitudes: Object.fromEntries(reportados.map((id) => [id, reportes[id]])) }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, historial, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, codex: !!codex, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])), solicitudes: Object.fromEntries(reportados.map((id) => [id, reportes[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
@@ -1533,6 +1589,12 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     for (const id of listas) delete respuestas[id] // ya llegaron
     for (const id of reportados) delete reportes[id]
     const resp = await r.json()
+    for (const [pane, lugar] of lugares) {
+      if (lugar) chats.set(pane, lugar)
+      else chats.delete(pane)
+      reiniciar.delete(pane)
+    }
+    historiales = Array.isArray(resp.historial) ? resp.historial.filter((h) => h && h.pane && h.archivo) : []
     solicitudes = Array.isArray(resp.solicitudes) ? resp.solicitudes.filter((s) => s && s.id && s.sesion && typeof s.texto === 'string') : []
     for (const id of tecleadas.keys()) if (!solicitudes.some((s) => String(s.id) === String(id))) tecleadas.delete(id)
     reglasRelevo = new Map((resp.relevo || []).map((x) => [String(x.pane), Number(x.umbral) || 0]))
@@ -1599,7 +1661,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     // Si alguien empezó a mirar una ventana o se tecleó algo, la siguiente vuelta va enseguida.
-    return { mirando: mirar.length > 0 || consultando > 0 || codexEnCurso > 0, pronto: nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
+    return { mirando: mirar.length > 0 || historiales.length > 0 || consultando > 0 || codexEnCurso > 0, pronto: atraso || nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
   }
 
   async function correr() {
@@ -1611,6 +1673,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
         espera = r.pronto ? 30 : r.mirando ? 300 : 2000
       } catch (e) {
         anotar(`error: ${e.message}`)
+        ultimo.clear() // la pantalla que iba en ese envío se manda otra vez
         espera = e.llave ? 60000 : 3000
       }
       await new Promise((ok) => setTimeout(ok, espera))
