@@ -81,8 +81,13 @@ test('llenado automático: anota lo nuevo, marca lo terminado, no repite y se pu
     }
   })()
   try {
-    await new Promise((r) => setTimeout(r, 300))
-    const id = (await admin('GET', '/api/ventanas')).datos[0].id
+    // Con la computadora ocupada el agente tarda más en reportarse: se espera a que aparezca, no un tiempo fijo.
+    let equipo
+    for (let i = 0; i < 100 && !equipo?.ventanas?.length; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+      equipo = (await admin('GET', '/api/ventanas')).datos[0]
+    }
+    const id = equipo.id
     let t = (await admin('GET', `/api/ventanas/${id}/2/pendientes`)).datos
     assert.deepEqual(t.auto, { activo: true, revisado: null, error: '', cambios: 0 })
 

@@ -8,7 +8,7 @@
 // Extra de escritorio (window.labcel, solo para el servidor elegido): conectar esta PC para que el asistente la use,
 // y leer las sesiones de Claude Code de esta computadora para compartir solo las que se elijan.
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage, powerMonitor, desktopCapturer } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeImage, session, systemPreferences, safeStorage, powerMonitor, desktopCapturer, screen, nativeTheme } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -21,6 +21,7 @@ const { textoProgreso } = require('./progreso.cjs')
 const macActualizar = require('./mac-actualizar.cjs')
 const huella = require('./huella.cjs')
 const permisosMac = require('./permisos-mac.cjs')
+const { crearSelector } = require('./elegir-pantalla.cjs')
 const actualizarSolo = require('./actualizar-solo.cjs')
 const { execFile } = require('node:child_process')
 
@@ -995,14 +996,19 @@ function configurarPermisos() {
   })
   session.defaultSession.setPermissionCheckHandler((wc, permiso, origen) => !!origenPermitido && origenDe(origen) === origenPermitido && PERMISOS_SERVIDOR.has(permiso))
   // Compartir pantalla en las llamadas (1.34): sin esto getDisplayMedia falla en Electron. Solo el servidor de LabCel.
-  // Donde el sistema tiene su propio selector (macOS 15+) lo usa; si no, comparte la pantalla principal (sin el audio
-  // de la computadora: se oiría la misma llamada otra vez).
+  // Donde el sistema tiene su propio selector (macOS 15+) lo usa; si no, sale el nuestro (1.43, elegir-pantalla.cjs) para
+  // elegir una app o una pantalla. Sin el audio de la computadora: se oiría la misma llamada otra vez.
+  const elegirPantalla = crearSelector({ BrowserWindow, ipcMain, desktopCapturer, screen, nativeTheme })
   session.defaultSession.setDisplayMediaRequestHandler((peticion, responder) => {
     const origen = origenDe(peticion.securityOrigin || peticion.frame?.url || '')
-    if (!origenPermitido || origen !== origenPermitido) return responder({})
-    desktopCapturer.getSources({ types: ['screen'] })
-      .then((fuentes) => responder(fuentes[0] ? { video: fuentes[0] } : {}))
-      .catch(() => responder({}))
+    // Sin elegir nada, la página recibe un «no» (y Electron además avisa con un error que aquí no importa).
+    const contestar = (fuente) => {
+      try {
+        fuente ? responder({ video: { id: fuente.id, name: fuente.name } }) : responder(null)
+      } catch {}
+    }
+    if (!origenPermitido || origen !== origenPermitido || !ventana || ventana.isDestroyed()) return contestar(null)
+    elegirPantalla(ventana).then(contestar, () => contestar(null))
   }, { useSystemPicker: true })
 }
 

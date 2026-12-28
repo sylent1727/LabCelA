@@ -544,21 +544,26 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
 
   async function alternarPantalla() {
     const s = ll.sala
-    if (!s) return
+    if (!s || s.eligiendoPantalla) return
     if (s.estado.pantalla) {
       s.pantalla?.stop()
       s.pantalla = null
       s.estado.pantalla = false
       return cambiarPistas(s)
     }
+    s.eligiendoPantalla = true
     try {
       const st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 10 } }, audio: false })
+      if (ll.sala !== s) return st.getTracks().forEach((t) => t.stop()) // colgó mientras elegía
       s.pantalla = st.getVideoTracks()[0]
       s.pantalla.onended = () => { if (s.estado.pantalla) alternarPantalla() }
       s.estado.pantalla = true
       cambiarPistas(s)
     } catch (e) {
-      if (e?.name !== 'NotAllowedError') aviso(`No se pudo compartir la pantalla: ${e.message}`)
+      // Cancelar no es un error: el navegador dice NotAllowedError y la app de escritorio, AbortError.
+      if (!['NotAllowedError', 'AbortError'].includes(e?.name)) aviso(`No se pudo compartir la pantalla: ${e.message}`)
+    } finally {
+      s.eligiendoPantalla = false
     }
   }
 
@@ -726,7 +731,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     b('#ll-camara', s.estado.camara, 'video', 'video-no', 'Apagar cámara', 'Encender cámara')
     $('#ll-pantalla').innerHTML = icono('pantalla')
     $('#ll-pantalla').classList.toggle('activo', s.estado.pantalla)
-    $('#ll-pantalla').title = s.estado.pantalla ? 'Dejar de compartir la pantalla' : 'Compartir mi pantalla'
+    $('#ll-pantalla').title = s.estado.pantalla ? 'Dejar de compartir' : 'Compartir una app o la pantalla'
     $('#ll-salir').innerHTML = icono('colgar')
     $('#ll-transcribir').classList.toggle('activo', s.transcribir)
     $('#ll-transcribir').textContent = s.transcribir ? 'Transcribiendo' : 'Transcribir'

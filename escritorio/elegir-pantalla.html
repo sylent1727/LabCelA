@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Compartir pantalla</title>
+<style>
+  :root { color-scheme: light dark; --fondo: #f6f5f2; --panel: #fff; --borde: #e3e0d8; --texto: #1f1d1a; --tenue: #6d6a63; --acento: #b5532c; --acento-claro: #f6e6de; }
+  @media (prefers-color-scheme: dark) { :root { --fondo: #171614; --panel: #201f1c; --borde: #34322d; --texto: #ece9e2; --tenue: #a09c93; --acento-claro: #3a2a22; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; font: 14px/1.45 system-ui, sans-serif; background: var(--fondo); color: var(--texto); }
+  h1 { font-size: 18px; margin: 0; }
+  p { margin: 0; color: var(--tenue); }
+  .pestanas { display: flex; border-bottom: 1px solid var(--borde); }
+  .pestanas button { border: 0; border-radius: 0; background: none; color: var(--tenue); padding: 8px 14px; }
+  .pestanas button[aria-selected="true"] { color: var(--texto); box-shadow: inset 0 -2px 0 var(--acento); }
+  #lista { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; align-content: start; padding: 2px; }
+  .fuente { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 8px; min-width: 0; }
+  .fuente[aria-pressed="true"] { border-color: var(--acento); background: var(--acento-claro); box-shadow: 0 0 0 1px var(--acento); }
+  .vista { width: 100%; aspect-ratio: 16 / 9; background: #111; border-radius: 6px; display: grid; place-items: center; overflow: hidden; color: #aaa; font-size: 12px; }
+  .vista img { width: 100%; height: 100%; object-fit: contain; }
+  .nombre { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .nombre img { width: 16px; height: 16px; flex: none; }
+  .nombre span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { color: var(--tenue); }
+  .vacio { grid-column: 1 / -1; padding: 24px 0; text-align: center; }
+  button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--acento); }
+  button:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+  button.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  .fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  .fila p { flex: 1 1 200px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>¿Qué quieres compartir?</h1>
+  <div class="pestanas" role="tablist">
+    <button type="button" role="tab" data-tipo="apps">Una app</button>
+    <button type="button" role="tab" data-tipo="pantallas">Pantalla completa</button>
+  </div>
+  <div id="lista"></div>
+  <div class="fila">
+    <p id="nota"></p>
+    <button type="button" id="actualizar">Actualizar</button>
+    <button type="button" id="cancelar">Cancelar</button>
+    <button type="button" id="compartir" class="primario" disabled>Compartir</button>
+  </div>
+<script>
+  const $ = (s) => document.querySelector(s)
+  const NOTAS = {
+    apps: 'Los demás solo ven esa app. Si no aparece, ábrela: las minimizadas no salen. No la minimices mientras la compartes.',
+    pantallas: 'Los demás ven todo lo que salga en esa pantalla, también tus avisos y mensajes.',
+  }
+  const datos = { apps: null, pantallas: null }
+  let conFotos = false
+  let tipo = 'apps'
+  let elegida = null
+  let cargando = false
+  const nodo = (etiqueta, clase, texto) => Object.assign(document.createElement(etiqueta), { className: clase || '', textContent: texto || '' })
+  const foto = (src) => Object.assign(document.createElement('img'), { src, alt: '' })
+  const compartir = () => elegida && window.selector.elegir(elegida)
+  function marcar() {
+    for (const b of document.querySelectorAll('.fuente')) b.setAttribute('aria-pressed', String(b.dataset.id === elegida))
+    $('#compartir').disabled = !elegida
+  }
+  function pintar() {
+    for (const b of document.querySelectorAll('[data-tipo]')) b.setAttribute('aria-selected', String(b.dataset.tipo === tipo))
+    $('#nota').textContent = NOTAS[tipo]
+    const lista = datos[tipo] || []
+    if (!lista.some((f) => f.id === elegida)) elegida = tipo === 'pantallas' && lista.length === 1 ? lista[0].id : null
+    $('#lista').replaceChildren(...lista.map((f) => {
+      const b = nodo('button', 'fuente')
+      b.type = 'button'
+      b.dataset.id = f.id
+      b.title = f.nombre
+      const vista = nodo('div', 'vista', f.imagen ? '' : conFotos ? 'Sin vista previa' : 'Cargando…')
+      if (f.imagen) vista.append(foto(f.imagen))
+      const nombre = nodo('div', 'nombre')
+      if (f.icono) nombre.append(foto(f.icono))
+      nombre.append(nodo('span', '', f.nombre))
+      b.append(vista, nombre)
+      if (f.detalle) b.append(nodo('small', '', f.detalle))
+      b.addEventListener('click', () => { elegida = f.id; marcar() })
+      b.addEventListener('dblclick', () => { elegida = f.id; compartir() })
+      return b
+    }))
+    if (!lista.length) $('#lista').append(nodo('p', 'vacio', !datos[tipo] ? 'Buscando lo que tienes abierto…' : tipo === 'apps' ? 'No hay apps abiertas a la vista. Abre la que quieres compartir y pulsa «Actualizar».' : 'No se encontró ninguna pantalla. Pulsa «Actualizar».'))
+    marcar()
+  }
+  async function cargar() {
+    if (cargando) return
+    cargando = true
+    $('#actualizar').disabled = true
+    const traer = async (t, conFoto) => {
+      datos[t] = await window.selector.fuentes(t, conFoto).catch(() => datos[t] || [])
+      if (t === tipo) pintar()
+    }
+    if (!datos.apps) await traer('apps', false)
+    // Primero lo que está a la vista (a la vez se estorban y tarda más).
+    const orden = tipo === 'apps' ? ['apps', 'pantallas'] : ['pantallas', 'apps']
+    for (const t of orden) await traer(t, true)
+    conFotos = true
+    pintar()
+    cargando = false
+    $('#actualizar').disabled = false
+    pintar()
+  }
+  document.querySelector('.pestanas').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tipo]')
+    if (b) { tipo = b.dataset.tipo; pintar() }
+  })
+  $('#actualizar').addEventListener('click', cargar)
+  $('#cancelar').addEventListener('click', () => window.selector.elegir(null))
+  $('#compartir').addEventListener('click', compartir)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') window.selector.elegir(null)
+    if (e.key === 'Enter' && elegida && e.target.closest?.('.fuente')?.dataset.id === elegida) { e.preventDefault(); compartir() }
+  })
+  window.addEventListener('focus', cargar) // al regresar de abrir la app, ya sale en la lista
+  pintar()
+  cargar()
+</script>
+</body>
+</html>
