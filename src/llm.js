@@ -24,7 +24,7 @@ export function proveedorCodex({ comando = 'codex', modo = 'exec', timeoutMs = 1
   return {
     nombre: 'codex',
     modelo: 'codex-cli-' + modo,
-    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 3000, esquemaJson }) {
+    async chat({ system, mensajes, herramientas = [], sinHerramientas, maxTokens = 3000, esquemaJson, auto = false }) {
       // Las herramientas llegan ya filtradas por permisos; las que piden aprobación la piden igual al ejecutarse.
       const permitidas = sinHerramientas ? [] : herramientas
       const linea = (m) =>
@@ -52,7 +52,7 @@ export function proveedorCodex({ comando = 'codex', modo = 'exec', timeoutMs = 1
       })
       let stdout
       try {
-        ;({ stdout } = await ejecutar(comando, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, imagenes }))
+        ;({ stdout } = await ejecutar(comando, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, imagenes, auto }))
       } finally {
         fs.rmSync(cwd, { recursive: true, force: true })
       }

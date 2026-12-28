@@ -88,6 +88,19 @@ export const ESPERA_AUTO_PLAN = 60 * 60000
 export const AUTO_PLAN_DIA = 60
 const CHARLA_PLAN = 20000
 const CORTE = '\n\nCONVERSACIÓN RECIENTE:\n'
+// Los pendientes ya van en TABLERO ACTUAL: la copia que traen las notas sobra.
+export function sinTablero(t) {
+  if (!t.startsWith('NOTAS DE MEMORIA DEL PROYECTO:')) return t
+  const fin = t.includes(CORTE) ? t.indexOf(CORTE) : t.length
+  const i = t.lastIndexOf('PENDIENTES DEL EQUIPO (tablero en LabCel):\n', fin)
+  return i < 0 ? t : t.slice(0, i).trimEnd() + t.slice(fin)
+}
+const HECHOS_A_LA_VISTA = 25 // los terminados más recientes, para que no los vuelva a proponer
+// Lo que lee el modelo: todo lo abierto y solo lo último terminado (1.42.1: antes iban los 300 cada vez).
+export function tableroCorto(lista) {
+  const hechos = lista.filter((p) => p.estado === 'hecho').sort((a, b) => String(b.actualizado || '').localeCompare(String(a.actualizado || ''))).slice(0, HECHOS_A_LA_VISTA)
+  return lista.filter((p) => p.estado !== 'hecho' || hechos.includes(p)).map(({ id, texto, quien, estado }) => ({ id, texto, quien, estado }))
+}
 const recortar = (t) => { const i = t.indexOf(CORTE) + 1 && t.indexOf(CORTE) + CORTE.length; return t.slice(0, i) + t.slice(i).slice(-CHARLA_PLAN) }
 const VIEJA = 7 * 86400000 // conversaciones sin movimiento en 7 días no se revisan
 const MAX_NUEVOS = 6
@@ -118,30 +131,48 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
     db.prepare(`UPDATE tableros_auto SET ${ks.map((k) => `${k} = ?`).join(', ')} WHERE agente = ? AND carpeta = ?`).run(...ks.map((k) => campos[k]), agente, carpeta)
   }
   let corriendo = null
+  const ultimoPlan = new Map() // carpeta → cuándo se leyó por última vez con el plan
   const planHoy = () => db.prepare("SELECT COUNT(*) AS n FROM consumo WHERE papel = 'pendientes' AND modelo LIKE 'codex%' AND creado >= ?").get(inicioHoySql(ahora())).n
 
+  const esPlan = () => obrero.nombre === 'codex'
+  const hayPlan = () => !obrero.limite?.() && planHoy() < AUTO_PLAN_DIA
+  // Una lectura. Si el crédito mensual falla, NO pasa solo al plan (1.42.1: así se saltaba la hora de espera, el tope del
+  // día y el recorte): se usa el plan nada más si a esta carpeta le toca según sus reglas, o si alguien pidió «Revisar ahora».
+  async function leer(clave, armarTexto, aMano) {
+    const chat = (plan) => {
+      if (plan) ultimoPlan.set(clave.join('\0'), ahora())
+      return obrero.chat({ system: SYSTEM_AUTOTABLERO, mensajes: [{ rol: 'user', texto: armarTexto(plan) }], maxTokens: 1500, esquemaJson: ESQUEMA, auto: true, sinPlan: !plan }) // auto: nadie espera la respuesta, va el modelo más barato
+    }
+    if (esPlan()) return chat(true)
+    try {
+      return await chat(false)
+    } catch (e) {
+      const toca = aMano || (hayPlan() && ahora() - (ultimoPlan.get(clave.join('\0')) || 0) >= ESPERA_AUTO_PLAN)
+      if (!esPlan() || !toca) throw e
+      return chat(true)
+    }
+  }
+
   // Revisa una ventana: pide su contexto, se lo da al obrero y aplica lo que devuelva. Devuelve cuántos cambios hizo.
-  async function revisarVentana(e, v) {
+  async function revisarVentana(e, v, aMano = false) {
     const clave = [e.nombre, v.carpeta]
+    // Ya leída: aunque algo falle después, no se vuelve a leer hasta que la conversación avance. Antes, con la lista llena
+    // (300), la misma conversación se releía cada 10 minutos sin parar.
+    const leida = { visto: v.actividad || 0, conversacion: v.conversacion || '' }
+    let respondio = false
     guardar(...clave, { ultimo: ahora() })
     try {
       const t = ventanas.tableroPorSesion(e.nombre, v.sesion, v.carpeta)
       if (t.error) throw new Error('el tablero tiene un error; se revisa cuando se arregle')
       const ctx = await ventanas.pedir(e.nombre, v.sesion, { tipo: 'contexto' }, 30000)
       const equipo = ventanas.equipoDe(e.id, v.sesion).map((u) => u.nombre || u.usuario)
-      const tablero = t.lista.map(({ id, texto, quien, estado }) => ({ id, texto, quien, estado }))
-      const r = await obrero.chat({
-        system: SYSTEM_AUTOTABLERO,
-        mensajes: [
-          {
-            rol: 'user',
-            texto: `EQUIPO: ${equipo.join(', ') || '(nadie más)'}\n\nTABLERO ACTUAL:\n${JSON.stringify(tablero)}\n\n${fechaHora()}\n\n${(obrero.nombre === 'codex' ? recortar(ctx.texto || '') : ctx.texto) || '(sin conversación)'}`,
-          },
-        ],
-        maxTokens: 1500,
-        esquemaJson: ESQUEMA,
-        auto: true, // nadie espera la respuesta: con el crédito mensual va al modelo más barato
-      })
+      const texto = sinTablero(String(ctx.texto || ''))
+      const r = await leer(
+        clave,
+        (plan) => `EQUIPO: ${equipo.join(', ') || '(nadie más)'}\n\nTABLERO ACTUAL:\n${JSON.stringify(tableroCorto(t.lista))}\n\n${fechaHora()}\n\n${(plan ? recortar(texto) : texto) || '(sin conversación)'}`,
+        aMano,
+      )
+      respondio = true
       const duenio = db.prepare('SELECT usuario_id FROM agentes_ventanas WHERE id = ?').get(e.id)?.usuario_id
       if (duenio && r.uso) {
         const usd = typeof r.usd === 'number' ? r.usd : costoUsd(r.modelo, r.uso, precios)
@@ -171,19 +202,25 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
         } catch {}
       }
       const vistos = [...t.lista]
+      let error = ''
       for (const c of Array.isArray(d?.agregar) ? d.agregar.slice(0, MAX_NUEVOS) : []) {
         const texto = String(c?.texto || '').replace(/\s+/g, ' ').trim().slice(0, 200)
         if (texto.length < 4 || yaEsta(texto, vistos)) continue
         const q = String(c?.quien || '').trim().slice(0, 60)
-        ventanas.cambioAutomatico(quien, e, v, { accion: 'agregar', texto, quien: q })
+        try {
+          ventanas.cambioAutomatico(quien, e, v, { accion: 'agregar', texto, quien: q })
+        } catch (err) {
+          error = /ya tiene \d+ pendientes/.test(err.message) ? `${err.message} y no caben nuevos. Borra los que ya están hechos.` : String(err.message).slice(0, 300)
+          break
+        }
         vistos.push({ texto })
         n++
       }
       const antes = fila(...clave)?.cambios || 0
-      guardar(...clave, { visto: v.actividad || 0, conversacion: v.conversacion || '', revisado: new Date(ahora()).toISOString(), error: '', cambios: antes + n })
+      guardar(...clave, { ...leida, revisado: new Date(ahora()).toISOString(), error, cambios: antes + n })
       return n
     } catch (err) {
-      guardar(...clave, { error: String(err.message || err).slice(0, 300), revisado: new Date(ahora()).toISOString() })
+      guardar(...clave, { ...(respondio ? leida : {}), error: String(err.message || err).slice(0, 300), revisado: new Date(ahora()).toISOString() })
       throw err
     }
   }
@@ -191,9 +228,9 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
   // Las carpetas cuya conversación avanzó desde la última revisión (una ventana por carpeta).
   function porRevisar() {
     const r = []
-    const conPlan = obrero.nombre === 'codex'
+    const conPlan = esPlan()
     // Sin plan (llegó al límite) o con lo de hoy ya usado: lo que queda es para quien pregunta.
-    if (conPlan && (obrero.limite?.() || planHoy() >= AUTO_PLAN_DIA)) return r
+    if (conPlan && !hayPlan()) return r
     const vistas = new Set()
     const orden = [...ventanas.vivas()].sort((x, y) => (y.v.actividad || 0) - (x.v.actividad || 0))
     for (const { e, v } of orden) {
@@ -220,7 +257,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
       corriendo = (async () => {
         let n = 0
         for (const { e, v } of porRevisar()) {
-          if (obrero.nombre === 'codex' && (obrero.limite?.() || planHoy() >= AUTO_PLAN_DIA)) break
+          if (esPlan() && !hayPlan()) break
           try {
             n += await revisarVentana(e, v)
           } catch {}
@@ -240,7 +277,7 @@ export function crearAutoTablero({ db, ventanas, obrero, precios, ahora = () => 
         guardar(e.nombre, v.carpeta, { activo: activo ? 1 : 0 })
         registrar(db, usuario.id, activo ? 'pendientes_auto_on' : 'pendientes_auto_off', `${e.nombre} › ${v.sesion}`)
       }
-      const nuevos = yaMismo ? await revisarVentana(e, v) : null
+      const nuevos = yaMismo ? await revisarVentana(e, v, true) : null
       return { ok: true, ...this.estado(e.nombre, v.carpeta), nuevos }
     },
     iniciar(cada = 60000) {

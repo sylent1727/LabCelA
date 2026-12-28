@@ -50,9 +50,9 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
   const p = proveedorCodex({
     modo: 'exec',
     timeoutMs,
-    ejecutar: async (_comando, args, { timeout, imagenes = [] }) => {
+    ejecutar: async (_comando, args, { timeout, imagenes = [], auto }) => {
       if (!ventanas) throw new Error('No hay servidor de ventanas para Codex')
-      const orden = { tipo: 'codex', prompt: args.at(-1), ...(imagenes.length ? { imagenes } : {}) }
+      const orden = { tipo: 'codex', prompt: args.at(-1), ...(imagenes.length ? { imagenes } : {}), ...(auto ? { ligero: true } : {}) } // ligero: tarea sin nadie esperando, con el modelo chico
       const r = await ventanas.pedirAgente(agente, orden, (timeout || timeoutMs) + 15000)
       return { stdout: taparSecretos(String(r.texto || '')) } // por si leyó algo con llaves o contraseñas
     },
@@ -137,7 +137,9 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
   }
   const obreroActual = () => fila()[0]
   async function preguntar(p) {
-    const lista = fila(p.auto)
+    let lista = fila(p.auto)
+    // sinPlan (1.42.1): si lo demás falla, quien llama decide si vale la pena gastar el plan de Codex.
+    if (p.sinPlan && lista.some((x) => x.nombre !== 'codex')) lista = lista.filter((x) => x.nombre !== 'codex')
     // A media tarea con herramientas sigue el mismo modelo: solo él entiende lo que ya razonó.
     const previo = p.mensajes.findLast((m) => m.bloques)?.bloques
     const mismo = previo && (Array.isArray(previo) ? 'claude' : previo.de)
