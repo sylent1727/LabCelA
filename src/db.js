@@ -444,6 +444,15 @@ CREATE TABLE IF NOT EXISTS chat_ventanas (
   creado TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (agente, sesion, clave)
 );
+-- Pedidos de una ventana que alguien ya dio por terminados (1.42; clave = la del mensaje en chat_ventanas).
+CREATE TABLE IF NOT EXISTS pedidos_listos (
+  agente TEXT NOT NULL,
+  sesion TEXT NOT NULL,
+  clave TEXT NOT NULL,
+  por TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (agente, sesion, clave)
+);
 DROP INDEX IF EXISTS chat_ventanas_sesion;
 CREATE INDEX IF NOT EXISTS chat_ventanas_orden ON chat_ventanas (agente, sesion, hora, id);
 -- Hasta qué byte de cada conversación ya se guardó su historial (1.41.1); completo = 1: se llegó al final.
@@ -480,6 +489,7 @@ CREATE TABLE IF NOT EXISTS bitacora (
 // Columnas nuevas en tablas que YA existen en las bases del equipo: «CREATE TABLE IF NOT EXISTS» no las agrega.
 // Para agregar una, pon aquí [tabla, columna, definición con DEFAULT]. Nunca borres ni cambies las de arriba.
 export const COLUMNAS_NUEVAS = [
+  ['chat_ventanas', 'fin', 'INTEGER NOT NULL DEFAULT 0'], // 1.42: 1 = Claude terminó su turno con ese mensaje, 2 = un avance, 0 = no se sabe
   ['asistentes', 'auto', 'INTEGER NOT NULL DEFAULT 0'], // 1.32.26: 1 = ventana consultada desde el Chat (no sale en Administración)
   ['tableros_auto', 'conversacion', "TEXT NOT NULL DEFAULT ''"],
   ['usuarios', 'puede_autorizar', 'INTEGER NOT NULL DEFAULT 0'],
@@ -519,6 +529,8 @@ export const MIGRACIONES = [
   (db) => db.exec("UPDATE usuarios SET puede_autorizar = 1 WHERE rol IN ('admin', 'dev')"),
   // 2) El chat de las ventanas se ordena por hora (1.41.1): los pocos mensajes sin hora toman la de cuando se guardaron.
   (db) => db.exec("UPDATE chat_ventanas SET hora = strftime('%Y-%m-%dT%H:%M:%fZ', creado) WHERE hora = ''"),
+  // 3) Para saber cuáles mensajes de Claude son la respuesta final (1.42), cada conversación se vuelve a leer una vez.
+  (db) => db.exec('DELETE FROM chat_historial'),
 ]
 
 export function registrar(db, usuarioId, accion, detalle = '') {

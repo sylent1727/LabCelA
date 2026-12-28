@@ -607,6 +607,19 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.anteriores(p.agente, p.pane, url.searchParams.get('antes')))
   })
+  ruta('GET', '/api/ventanas/:agente/:pane/pedidos', async (req, res, { u, p, url }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    const r = ventanas.pedidos(p.agente, p.pane, url.searchParams.get('v') || '')
+    if (!r) {
+      res.writeHead(204)
+      return res.end()
+    }
+    json(res, 200, r)
+  })
+  ruta('POST', '/api/ventanas/:agente/:pane/pedidos', async (req, res, { u, p, cuerpo }) => {
+    exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
+    json(res, 200, ventanas.marcarPedido(u, p.agente, p.pane, cuerpo))
+  })
   ruta('POST', '/api/ventanas/:agente/:pane/teclas', async (req, res, { u, p, cuerpo }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.teclear(u, p.agente, p.pane, cuerpo))
@@ -1037,7 +1050,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const r = await actualizaciones.ultimo()
     // La huella solo si este servidor ya está en esa versión (si no, sería la de otra y la app se la saltaría mal).
     const huella = r.version === VERSION ? huellaApp() : null
-    json(res, 200, { version: r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre), ...(huella ? { huellaApp: huella } : {}) })
+    // 1.42: si la app de escritorio no cambió, el Release lleva los instaladores de la versión anterior: a la app se le
+    // dice la versión del instalador (con la del Release, una Mac creería que no se pudo instalar).
+    const instalador = r.archivos.map((a) => /^LabCel-IA-(?:Setup-)?(\d+\.\d+\.\d+)\b/.exec(a.nombre)?.[1]).find(Boolean)
+    json(res, 200, { version: instalador || r.version, publicada: r.publicada, archivos: r.archivos.map((a) => a.nombre), ...(huella ? { huellaApp: huella } : {}) })
   }, { publica: true })
   ruta('GET', '/api/actualizaciones/:archivo', async (req, res, { p }) => {
     if (!actualizaciones) throw error(404, 'Sin actualizaciones')

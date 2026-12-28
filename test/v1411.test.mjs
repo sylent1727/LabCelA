@@ -106,6 +106,11 @@ test('mensajes largos completos, y los que se guardaron cortados se corrigen', a
   assert.deepEqual(x.todos().map((m) => m.texto), [largo])
 })
 
+test('de cada mensaje de Claude se sabe si es la respuesta final o un avance', () => {
+  const l = (stop_reason) => mensajesDeLinea(JSON.stringify({ type: 'assistant', uuid: 'x', timestamp: hora(1), message: { stop_reason, content: [{ type: 'text', text: 'hola' }] } }))[0].fin
+  assert.deepEqual([l('end_turn'), l('tool_use'), l(null)], [1, 2, undefined])
+})
+
 test('lo que se escribe mientras Claude trabaja sí sale; los avisos internos no', () => {
   const linea = (attachment) => JSON.stringify({ type: 'attachment', uuid: 'q1', timestamp: hora(5), attachment: { type: 'queued_command', ...attachment } })
   assert.deepEqual(mensajesDeLinea(linea({ prompt: 'y otra cosa', commandMode: 'prompt', origin: { kind: 'human' } })), [{ id: 'q1:0', quien: 'persona', texto: 'y otra cosa', hora: hora(5) }])

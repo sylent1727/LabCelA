@@ -229,7 +229,9 @@ function mensajesDeLinea(linea) {
       else if (/^<(local-command|command-|bash-|user-memory)/.test(t)) return
       if (t) salida.push({ id, quien: 'persona', texto: corto(t), hora })
     } else if (d.type === 'assistant' && b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-      salida.push({ id, quien: 'claude', texto: corto(b.text.trim()), hora })
+      // fin (1.42): 1 = con esto terminó su turno (es la respuesta); 2 = un avance, sigue trabajando.
+      const razon = d.message.stop_reason
+      salida.push({ id, quien: 'claude', texto: corto(b.text.trim()), hora, ...(razon ? { fin: razon === 'tool_use' ? 2 : 1 } : {}) })
     } else if (d.type === 'assistant' && b.type === 'tool_use') {
       salida.push({ id, quien: 'herramienta', texto: corto(`${b.name || 'herramienta'}${resumenHerramienta(b.input)}`), hora })
     }

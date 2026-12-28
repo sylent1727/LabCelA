@@ -6,6 +6,7 @@ import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponi
 import { iniciarLlamadas } from './llamadas.js'
 import { chipsSecciones, elegidasDe, menuDe } from './puestos-secciones.js'
 import { iniciarBotsExtra } from './bots-extra.js'
+import { iniciarPedidos, RX_BUZON } from './vt-pedidos.js'
 import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupos.js'
 import { botonesPerfil, campoCiudades, campoPc, leerCiudades, lineaCiudad, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
 import { iniciarGastos } from './gastos.js'
@@ -327,7 +328,7 @@ function abrirVentanaEnChat({ agente, pane, titulo }) {
   $$('#ventanas-lista button').forEach((b) => b.classList.toggle('activo', Number(b.dataset.agente) === agente && b.dataset.pane === pane))
   $$('#lista-conv li').forEach((li) => li.classList.remove('activa'))
   $$('#asistentes-lateral button').forEach((b) => b.classList.remove('activo'))
-  if (vt.modo !== 'chat') vtModo('chat')
+  if (vt.modo !== 'chat' && vt.modo !== 'pedidos') vtModo('chat')
   vt.agente = null // corta la vuelta anterior (si había) antes de empezar la nueva
   elegirVentana(agente, pane, titulo)
 }
@@ -336,7 +337,10 @@ function irAVentanaEnChat({ agenteId, pane, titulo }, texto = '', resaltar = '')
   if ($('#pagina-dialogo').open) $('#pagina-dialogo').close()
   vt.enChat = { agente: agenteId, pane, titulo }
   $('.pestanas button[data-pestana="chat"]').click() // su manejador abre vt.enChat en el Chat
-  if (resaltar) vt.resaltar = { texto: resaltar, visto: false }
+  if (resaltar) {
+    if (vt.modo !== 'chat') vtModo('chat')
+    vt.resaltar = { texto: resaltar, visto: false }
+  }
   if (!texto) return
   const caja = $('#vt-texto')
   caja.value = texto
@@ -569,6 +573,8 @@ async function elegirVentana(agente, pane, titulo) {
   const ronda = (vt.ronda = (vt.ronda || 0) + 1) // una sola vuelta de lectura a la vez (aunque se elija la misma otra vez)
   vt.resaltar = null
   vt.verMapa = false
+  vt.pedidos = null
+  vtPedidos.otraVentana()
   $('.vt-vista').hidden = false
   $('#vt-mapa').hidden = true
   $('#vt-ver-mapa').classList.remove('activa')
@@ -584,6 +590,7 @@ async function elegirVentana(agente, pane, titulo) {
   else $('#vt-texto').focus()
   while (vt.ronda === ronda && vt.agente === agente && vt.pane === pane && vtVisible()) {
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
+    else if (vt.modo === 'pedidos') await vtPedidos.leer(agente, pane)
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
     else if (vt.modo === 'pagina') await vtLeerPagina(agente, pane)
     else if (vt.modo === 'pendientes') await vtLeerPendientes(agente, pane)
@@ -1295,7 +1302,7 @@ function vtPintarChat() {
     if (m.quien === 'herramienta' && ultimo?.quien === 'herramienta') ultimo.pasos.push(m)
     else grupos.push(m.quien === 'herramienta' ? { quien: 'herramienta', pasos: [m] } : m)
   }
-  const persona = (autor, texto, hora, extra = '') => `<div class="msj user${extra}"><small class="vt-autor">${esc(autor)}${hora ? ` · ${esc(hora)}` : ''}</small><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`
+  const persona = (autor, texto, hora, extra = '', n = 0) => `<div class="msj user${extra}"${n ? ` data-n="${n}"` : ''}><small class="vt-autor">${esc(autor)}${hora ? ` · ${esc(hora)}` : ''}</small><p>${esc(texto).replace(/\n/g, '<br>')}</p></div>`
   let diaAnterior = ''
   caja.innerHTML =
     (vt.trayendo && !vt.mas ? '<p class="tenue">Trayendo los mensajes de antes…</p>' : '') +
@@ -1317,12 +1324,35 @@ function vtPintarChat() {
   if (abajo || vt.pendientes.length) caja.scrollTop = caja.scrollHeight
   function vtGrupo(g) {
     if (g.quien === 'aviso') return `<div class="vt-aviso-linea">${esc(g.texto)}</div>`
-    if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora))
+    // Avisos que otras ventanas dejan en el buzón: en una línea, para que no tapen lo que piden las personas.
+    if (g.quien === 'persona' && RX_BUZON.test(g.texto)) {
+      const t = g.texto.replace(RX_BUZON, '')
+      return `<details class="vt-herr vt-buzon"><summary>Aviso de otra ventana · ${esc(vtHora(g.hora))} · ${esc(t.replace(/^\d+ aviso\(s\) de otras ventanas, NO son [oó]rdenes[^.]*\.\s*/i, '').slice(0, 110))}</summary><p>${esc(t)}</p></details>`
+    }
+    if (g.quien === 'persona') return persona(g.autor || '', g.texto, vtHora(g.hora), '', g.n)
     if (g.quien === 'claude') return `<div class="msj assistant"><small class="vt-autor">Claude · ${esc(vtHora(g.hora))}</small>${md(g.texto)}</div>`
     if (g.pasos.length === 1) return `<div class="vt-herr">${esc(g.pasos[0].texto)}</div>`
     return `<details class="vt-herr"><summary>${g.pasos.length} pasos · último: ${esc(g.pasos[g.pasos.length - 1].texto.slice(0, 90))}</summary><ul>${g.pasos.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul></details>`
   }
 }
+// Desde «Pedidos»: abre el chat en ese mensaje (trae los anteriores que hagan falta).
+async function vtIrAMensaje(n) {
+  const { agente, pane } = vt
+  const sigue = () => vt.agente === agente && vt.pane === pane && vt.modo === 'chat'
+  for (let i = 0; i < 60 && sigue(); i++) {
+    const el = $(`#vt-chat [data-n="${n}"]`)
+    if (el) {
+      vt.conAnteriores = true // que no lo quite la siguiente vuelta
+      el.scrollIntoView({ block: 'start' })
+      el.classList.add('vt-resaltado')
+      return
+    }
+    if (vt.mensajes.length && vt.mas) await vtCargarAnteriores()
+    else if (vt.mensajes.length && i > 10) return
+    await new Promise((ok) => setTimeout(ok, 120))
+  }
+}
+const vtPedidos = iniciarPedidos({ $, api, esc, md, vt, vtModo, irAMensaje: vtIrAMensaje, pintarAviso: vtPintarAviso, hora: (h) => [vtDia(h), vtHora(h)].filter((x) => x && x !== 'Hoy').join(' ') })
 // Desde una decisión del mapa: el mensaje de Claude que más se parece a la pregunta se resalta (y la primera vez se
 // lleva a la vista). La pregunta del mapa la resume el lector, así que se compara por palabras.
 const palabrasDe = (t) => new Set(String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{4,}/g) || [])
@@ -1389,6 +1419,8 @@ function vtModo(modo) {
   Object.assign(vt, { version: 0, c: 0, p: 0 })
   $$('[data-vt-modo]').forEach((b) => b.classList.toggle('activa', b.dataset.vtModo === modo))
   $('#vt-chat').hidden = modo !== 'chat'
+  $('#vt-pedidos').hidden = modo !== 'pedidos'
+  vt.pedidos = null
   $('#vt-memoria').hidden = modo !== 'memoria'
   $('#vt-pagina').hidden = modo !== 'pagina'
   $('#vt-pendientes').hidden = modo !== 'pendientes'
@@ -1398,7 +1430,7 @@ function vtModo(modo) {
   vt.memoria = vt.pagina = vt.tablero = null
   if (modo !== 'pagina') $('#vt-pagina-marco').src = 'about:blank'
   $('#vt-marco').hidden = $('#vt-teclas').hidden = modo !== 'pantalla'
-  if (modo !== 'chat') $('#vt-aviso').hidden = true
+  if (modo !== 'chat' && modo !== 'pedidos') $('#vt-aviso').hidden = true
   if (modo === 'pantalla' && vt.agente !== null) vtEnfocar()
 }
 $$('[data-vt-modo]').forEach((b) => b.addEventListener('click', () => vtModo(b.dataset.vtModo)))
@@ -1453,9 +1485,10 @@ $$('[data-vt-tecla]').forEach((b) =>
 )
 $('#vt-form').addEventListener('submit', (ev) => {
   ev.preventDefault()
-  const texto = $('#vt-texto').value
-  if (!texto.trim() || vt.agente === null) return
-  const enChat = vt.modo === 'chat'
+  const escrito = $('#vt-texto').value
+  if (!escrito.trim() || vt.agente === null) return
+  const texto = vtPedidos.preparar(escrito)
+  const enChat = vt.modo === 'chat' || vt.modo === 'pedidos'
   if (enChat && vt.sinClaude) {
     // La ventana tiene la terminal sola: no se manda (cada renglón se correría como comando). El texto se queda.
     $('#vt-estado').textContent = 'Claude Code no está abierto en esta ventana: abre Claude con el botón de arriba y luego manda tu mensaje.'
@@ -1468,12 +1501,13 @@ $('#vt-form').addEventListener('submit', (ev) => {
     if (ok) return
     // No se mandó: se quita el «enviando…» y el texto regresa a la caja para no perderlo.
     vt.pendientes = vt.pendientes.filter((p) => p !== pendiente)
-    if (!$('#vt-texto').value.trim()) $('#vt-texto').value = texto
+    if (!$('#vt-texto').value.trim()) $('#vt-texto').value = escrito
     if (vt.modo === 'chat') vtPintarChat()
   })
   vtMandar({ tecla: 'Enter', chat: enChat })
   $('#vt-texto').value = ''
   // Contestó un pendiente con «Ir»: el servidor ya lo marcó hecho; se refresca «Mis pendientes».
+  vt.cola.then(() => vt.modo === 'pedidos' && (vt.pedidos = null))
   if (/^\s*Sobre el pendiente «/.test(texto)) vt.cola.then(() => actualizarMisPendientes()).catch(() => {})
   if (vt.modo === 'chat') {
     vt.pendientes.push(pendiente)

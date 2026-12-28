@@ -256,10 +256,12 @@
           </aside>
           <div class="vt-vista">
             <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong>
-              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button><button type="button" data-vt-modo="consumo" title="Cuánto consume esta ventana (costo equivalente en la API)" hidden>Consumo</button></span>
+              <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pedidos" title="Lo que le pidieron las personas, en qué va y qué contestó (sin los avisos de otras ventanas)">Pedidos</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button><button type="button" data-vt-modo="consumo" title="Cuánto consume esta ventana (costo equivalente en la API)" hidden>Consumo</button></span>
               <span id="vt-estado" class="tenue"></span></div>
             <div id="vt-chat" class="vt-chat"><p class="tenue">Elige una ventana de la lista para ver su conversación.</p></div>
             <div id="vt-aviso" class="vt-aviso" hidden></div>
+            <div id="vt-pedidos" class="vt-pedidos" hidden><label class="fila ped-proyectos">Proyecto <select id="vt-proyecto"><option value="">Cualquier proyecto</option></select><small class="tenue">Elige uno para ver solo lo suyo; lo que mandes le dirá a Claude que es de ese proyecto.</small></label>
+              <div id="vt-pedidos-lista"></div></div>
             <div id="vt-memoria" class="vt-memoria" hidden></div>
             <div id="vt-pendientes" class="tablero" hidden></div>
             <div id="vt-consumo" class="vt-consumo" hidden></div>

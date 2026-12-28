@@ -12,7 +12,50 @@ permissions:
   contents: write
   actions: read
 jobs:
+  # ¿Cambió la app de escritorio? Si no, la versión sale con los instaladores de la anterior (minutos en vez de esperar
+  # a que GitHub tenga una Mac libre).
+  revisar:
+    runs-on: ubuntu-latest
+    outputs:
+      reusar: ${{ steps.revisar.outputs.reusar }}
+      previa: ${{ steps.revisar.outputs.previa }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Revisar si hacen falta instaladores nuevos
+        id: revisar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash despliegue/revisar-instaladores.sh
+  # Todas las pruebas, en 4 partes a la vez. Sin ellas no se publica nada.
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Si una prueba falla, su nombre y el error salen como aviso público de la corrida (se ven sin iniciar sesión).
+      - name: Pruebas
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --test-shard=${{ matrix.parte }}/4 test/*.test.mjs 2>&1 | tee pruebas.log || {
+            grep -E "✖|^not ok|AssertionError|Error:" pruebas.log | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
   construir:
+    needs: revisar
+    if: needs.revisar.outputs.reusar != 'si'
     strategy:
       # Si falla un sistema, el otro sigue (antes una falla en Mac cancelaba también el de Windows).
       fail-fast: false
@@ -30,12 +73,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # Si una prueba falla, su nombre y el error salen como aviso público de la corrida (se ven sin iniciar sesión).
+      # Aquí solo lo propio de cada sistema: en Windows todas; en Mac, las que cambian ahí (las demás ya van en «pruebas»).
       - name: Pruebas
         shell: bash
+        env:
+          CUALES: ${{ runner.os == 'Windows' && 'test/*.test.mjs' || 'test/v129.test.mjs test/v13213.test.mjs test/v13225.test.mjs test/v13226.test.mjs test/v18.test.mjs' }}
         run: |
           set -o pipefail
-          npm test 2>&1 | tee pruebas.log || {
+          node --test --test-concurrency=1 $CUALES 2>&1 | tee pruebas.log || {
             grep -E "✖|^not ok|AssertionError|Error:" pruebas.log | head -n 40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           }
@@ -65,22 +110,31 @@ jobs:
   # en 1.32.18 y 1.32.19 falló la Mac y salió un Release solo con Windows (el servidor se actualizó y las Mac no
   # encontraban latest-mac.yml). Si algo falla, no hay Release: se arregla y se sube otra etiqueta.
   publicar:
+    needs: [revisar, pruebas]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Traer los instaladores de la versión anterior
+        if: needs.revisar.outputs.reusar == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download '${{ needs.revisar.outputs.previa }}' --repo '${{ github.repository }}' --dir dist
       - name: Esperar los instaladores
         id: esperar
+        if: needs.revisar.outputs.reusar != 'si'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           CORRIDA: ${{ github.run_id }}
         run: bash despliegue/esperar-instaladores.sh
       - uses: actions/download-artifact@v8
+        if: needs.revisar.outputs.reusar != 'si'
         with:
           name: LabCel-IA-windows-latest
           path: dist
       - uses: actions/download-artifact@v8
+        if: needs.revisar.outputs.reusar != 'si'
         with:
           name: ${{ steps.esperar.outputs.mac }}
           path: dist
@@ -101,7 +155,8 @@ jobs:
             dist/latest*.yml
   # Ya publicada la versión, la Mac que siga en la fila sobra: la corrida queda «cancelada» (gris) y no en rojo.
   soltar:
-    needs: publicar
+    needs: [revisar, publicar]
+    if: needs.revisar.outputs.reusar != 'si'
     runs-on: ubuntu-latest
     permissions:
       contents: read

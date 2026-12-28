@@ -66,5 +66,5 @@ test('ya publicada, solo se cancela si una Mac sigue en la fila', { skip: !hayBa
   assert.equal(cancela(''), false, 'nada en la fila')
   assert.equal(cancela('otra tarea'), false)
   const tarea = yml.slice(yml.indexOf('  soltar:'))
-  assert.match(tarea, /needs: publicar[\s\S]*actions: write[\s\S]*bash despliegue\/soltar-mac\.sh/, 'solo después de publicar')
+  assert.match(tarea, /needs: \[revisar, publicar\][\s\S]*actions: write[\s\S]*bash despliegue\/soltar-mac\.sh/, 'solo después de publicar')
 })

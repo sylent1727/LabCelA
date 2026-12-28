@@ -11,6 +11,7 @@ import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
 import { guardarConsumo, resumenConsumo, detalleConsumo } from './consumo.js'
 import { pendientesDeAgente, aplicarReportes } from './solicitudes.js'
+import { pedidosDe, marcarPedido, proyectosDe } from './pedidos-ventana.js'
 
 const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex')
 export const PREFIJO = 'vt_'
@@ -277,9 +278,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     if (!v || !mensajes.length) return 0
     // Repetido: solo se cambia si ahora viene más completo (antes se cortaban) o si la ventana cambió de número.
     const poner = db.prepare(
-      `INSERT INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, hora, autor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (agente, sesion, clave) DO UPDATE SET texto = CASE WHEN length(excluded.texto) > length(texto) THEN excluded.texto ELSE texto END, pane = excluded.pane
-       WHERE length(excluded.texto) > length(texto) OR pane <> excluded.pane`,
+      `INSERT INTO chat_ventanas (agente, sesion, pane, clave, quien, texto, hora, autor, fin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (agente, sesion, clave) DO UPDATE SET fin = excluded.fin, texto = CASE WHEN length(excluded.texto) > length(texto) THEN excluded.texto ELSE texto END, pane = excluded.pane
+       WHERE length(excluded.texto) > length(texto) OR pane <> excluded.pane OR fin <> excluded.fin`,
     )
     let cambios = 0
     // Un mensaje sin hora va justo después del anterior.
@@ -302,7 +303,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
             autor = sol ? sol[1].trim() : (e.enviados.get(String(pane)) || []).find((x) => x.texto === limpio(texto))?.autor || ''
           }
         }
-        cambios += Number(poner.run(e.nombre, v.sesion, String(pane), clave, quien, taparSecretos(texto), previa, autor).changes)
+        cambios += Number(poner.run(e.nombre, v.sesion, String(pane), clave, quien, taparSecretos(texto), previa, autor, m.fin || 0).changes)
       }
       db.exec('COMMIT')
     } catch (err) {
@@ -323,6 +324,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     quien: QUIEN.has(m?.quien) ? m.quien : 'claude',
     texto: String(m?.texto || '').slice(0, MAX_TEXTO_CHAT),
     hora: String(m?.hora || '').slice(0, 40),
+    fin: m?.fin === 1 || m?.fin === 2 ? m.fin : 0,
   }))
   // ---------- historial completo (1.41.1) ----------
   // Cada conversación se lee entera una vez, por partes y del principio al final; aquí se lleva la cuenta. Cuando el
@@ -822,7 +824,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const valor = `[LabCel · ${usuario.nombre || usuario.usuario}] ${texto}`
       e.cola.push({ tipo: 'texto', pane: v.pane, valor }, { tipo: 'tecla', pane: v.pane, valor: 'Enter' })
       const lista = e.enviados.get(v.pane) || []
-      lista.unshift({ texto: valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario })
+      lista.unshift({ texto: valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario, cuando: ahora() })
       e.enviados.set(v.pane, lista.slice(0, 40))
       registrar(db, usuario.id, 'asistente_tarea', `${agente} › ${sesion} › ${taparSecretos(texto)}`)
       return { ok: true }
@@ -868,6 +870,38 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       return r
     },
 
+    // Pedidos (1.42): lo que pidieron las personas en esa ventana, en qué va y su respuesta. null si nada cambió.
+    pedidos(agenteId, pane, v0 = '') {
+      const { e, v } = buscar(agenteId, pane)
+      pane = v.pane
+      e.mirando.set(pane, ahora())
+      e.mirandoChat.set(pane, ahora())
+      const texto = e.pantallas.get(pane)?.texto
+      const { trabajando, pregunta } = estadoDePantalla(texto)
+      const decision = trabajando ? null : v.decision || null
+      const marca = [e.chats.get(pane)?.version || 0, trabajando, pregunta ? pregunta.opciones.length + pregunta.texto.length : 0, e.numEnviados || 0, e.pedidosCambios || 0, v.decision?.cuando || 0, v.programa, e.ventanas.length, Math.floor(ahora() / 60e3)].join('.')
+      if (v0 === marca) return null
+      return {
+        v: marca,
+        trabajando,
+        pregunta,
+        programa: v.programa || '',
+        sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''),
+        decision,
+        proyectos: proyectosDe(db, e.nombre, e.ventanas.map((x) => x.carpeta)),
+        pedidos: pedidosDe(db, {
+          agente: e.nombre, sesion: v.sesion, pane, solo: e.ventanas.filter((x) => x.sesion === v.sesion).length <= 1, cuenta: e.cuenta,
+          enviados: e.enviados.get(pane) || [], trabajando, ahora: ahora(),
+        }),
+      }
+    },
+    marcarPedido(usuario, agenteId, pane, { clave, listo } = {}) {
+      const { e, v } = buscar(agenteId, pane)
+      marcarPedido(db, { agente: e.nombre, sesion: v.sesion, clave, listo: listo === true, por: usuario.nombre || usuario.usuario })
+      e.pedidosCambios = (e.pedidosCambios || 0) + 1
+      return { ok: true }
+    },
+
     // Mensajes anteriores del chat de una ventana (botón «Ver mensajes anteriores»).
     anteriores(agenteId, pane, antes) {
       const { e, v } = buscar(agenteId, pane)
@@ -888,7 +922,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       e.mirando.set(v.pane, ahora())
       if (orden.tipo === 'texto' && orden.valor.trim().length > 1) {
         const lista = e.enviados.get(v.pane) || []
-        lista.unshift({ texto: orden.valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario })
+        // cuando: solo lo mandado a Claude (en «Pantalla» se teclea por pedazos y no son pedidos).
+        lista.unshift({ texto: orden.valor.replace(/\s+/g, ' ').trim(), autor: usuario.nombre || usuario.usuario, ...(chat ? { cuando: ahora() } : {}) })
+        e.numEnviados = (e.numEnviados || 0) + 1
         e.enviados.set(v.pane, lista.slice(0, 40))
       }
       registrar(db, usuario.id, 'ventana_escribir', `${e.nombre} › ${v.sesion}:${v.ventana} › ${orden.tipo === 'tecla' ? `[${orden.valor}]` : taparSecretos(orden.valor)}`)

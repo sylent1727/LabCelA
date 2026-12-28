@@ -1,4 +1,5 @@
 {
+  "1.42.0": "Ventanas: nueva pestaña «Pedidos» con lo que le pediste a esa ventana, en qué va cada cosa y qué contestó, sin los avisos de otras ventanas. Puedes elegir el proyecto y manejar todo desde una sola ventana. En el Chat, esos avisos ahora salen en una línea.",
   "1.41.1": "Ventanas: el chat ya no pierde mensajes y trae la conversación completa desde su inicio, con los mensajes largos enteros. También sale lo que se escribe mientras Claude está trabajando. Sube en el chat para ver lo de antes.",
   "1.41.0": "Administración → Puestos: ahora eliges qué ve cada puesto (Bots, Llamadas, WhatsApp, Gastos, Navegador y Mi PC). En Bots puedes dar solo ver, o también contestar y hacer cambios. Ventanas y Administración son solo para administradores.",
   "1.40.6": "Bots: en los perfiles que publican en grupos, los textos y los grupos cambian solos con la ciudad de la semana. El bot pone el nombre de la ciudad que toca y usa solo grupos de ahí: los que marcaste o, si no marcaste ninguno, los de venta donde el perfil ya está. En «Editar» los grupos salen separados por ciudad.",

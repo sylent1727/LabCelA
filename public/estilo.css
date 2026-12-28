@@ -784,3 +784,24 @@ button.chip { background: none; color: inherit; font-family: inherit; line-heigh
 button.chip.si { background: var(--acento-claro); color: var(--acento); }
 #p-bots.solo-ver :is([data-bot-pausa], [data-bot-editar], [data-perfil-abrir], [data-perfil-quitar], [data-perfil-volver], [data-bot-foto], [data-bot-marca], [data-bot-cancelar], [data-platicar], [data-bot-promo], [data-bots-seccion="platica"], #bots-agregar, #bots-general, #bots-cambio, #bots-nota, #bots-lectura, #bots-fotos-agregar, #bots-responder, #bots-responder + p, #bots-sugerir, #bots-aplicar, .tarjeta:has(> #bots-mejora-form)),
 #p-bots.sin-admin :is(#bots-conectar, [data-bots-quitar-pc]) { display: none; }
+
+/* Pedidos de una ventana (1.42) */
+.vt-pedidos { flex: 1; min-height: 280px; overflow: auto; padding: .6rem; border: 1px solid var(--borde); border-radius: var(--radio); }
+.ped-proyectos { flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin-bottom: .6rem; }
+.ped-proyectos select { max-width: min(100%, 22rem); width: auto; }
+.vt-pedidos h4 { margin: .9rem 0 .4rem; font-size: .9rem; }
+.pedido, .ped-decision { border: 1px solid var(--borde); border-radius: var(--radio); padding: .6rem .8rem; margin-bottom: .6rem; overflow-wrap: anywhere; }
+.pedido.trabajando, .ped-decision { border-color: var(--acento); }
+.ped-cabeza, .ped-botones, .ped-decision .fila { flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+.ped-estado { font-size: .78rem; font-weight: 600; }
+.pedido.trabajando .ped-estado { color: var(--acento); }
+.ped-proyecto { font-size: .75rem; border: 1px solid var(--borde); border-radius: 999px; padding: .05rem .5rem; }
+.ped-texto p { margin: .35rem 0; }
+.ped-pasos { display: block; }
+.ped-respuesta { border-left: 2px solid var(--borde); padding-left: .7rem; margin: .4rem 0; }
+.ped-respuesta.avance { opacity: .85; }
+.ped-largo { max-height: 9.5rem; overflow: hidden; }
+.ped-largo.abierto { max-height: none; }
+.ped-botones { margin-top: .4rem; }
+.ped-decision button { text-align: left; }
+.vt-buzon p { white-space: pre-wrap; margin: .3rem 0 0 1rem; }
