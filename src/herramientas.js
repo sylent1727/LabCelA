@@ -14,7 +14,7 @@ import { leerChatImagenes } from './whatsapp.js'
 // A qué chat (1.32.9): por nombre o por número; si una persona y un grupo se llaman igual, «tipo» decide.
 const CHAT_WA = 'nombre del chat como sale en WhatsApp, o el número de teléfono si la persona dio un número (10 dígitos en México)'
 const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si una persona y un grupo se llaman igual: «grupo» SOLO si la persona dijo «al grupo»; si no, persona' }
-const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona (el que abrió en su panel Navegador)'
+const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'
 import { listarTickets, leerTicket } from './tickets.js'
 
 export const MAX_RESULTADO = 4000
@@ -486,7 +486,7 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_chats',
     grupo: 'whatsapp',
-    descripcion: 'Lista los chats recientes del WhatsApp de un puesto (o «mío»: el de la persona, abierto en su panel Navegador): nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
+    descripcion: 'Lista los chats recientes del WhatsApp de un puesto (o «mío»: el de la persona): nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
     parametros: obj({ puesto: s(PUESTO_WA) }),
     ejecutar: async ({ puesto }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
@@ -512,8 +512,10 @@ export const HERRAMIENTAS = [
   {
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
+    // Desde su propio WhatsApp (sin puesto) el sí lo da su dueño.
+    esPropio: ({ puesto }, ctx) => !!ctx.whatsapp.permitido(ctx.usuario, puesto).propio,
     detalleAutorizacion: ({ puesto, chat, tipo }) => `destinatario WhatsApp: ${puesto} / ${chat}${tipo === 'grupo' ? ' (grupo)' : ''}`,
-    descripcion: 'Envía un mensaje por WhatsApp a un chat: el de un puesto o «mío» (el de la persona, abierto en su panel Navegador; úsalo cuando dice «mi WhatsApp»). Busca el chat por su nombre. Siempre pide el sí de la persona antes.',
+    descripcion: 'Envía un mensaje por WhatsApp a un chat: el de un puesto o «mío» (el de la persona; úsalo cuando dice «mi WhatsApp»). Busca el chat por su nombre. Siempre pide el sí de la persona antes.',
     parametros: obj({ puesto: s(PUESTO_WA), chat: s(CHAT_WA), tipo: TIPO_WA, texto: s('mensaje completo') }, ['puesto', 'chat', 'texto']),
     peligro: async ({ chat, texto, tipo }) => `Enviar por WhatsApp a «${chat}»${tipo === 'grupo' ? ' (el grupo)' : ''}:\n${String(texto).slice(0, 500)}`,
     ejecutar: async ({ puesto, chat, texto, tipo }, ctx) => {
@@ -621,7 +623,8 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   const permitidos = new Set(grupos.filter((g) => GRUPOS.includes(g)))
   if (!usuario.puede_navegador) permitidos.delete('navegador')
   if (!usuario.puede_pc) permitidos.delete('pc')
-  if (!extras.whatsapp && !usuario.puede_navegador) permitidos.delete('whatsapp') // con navegador: su propio WhatsApp
+  // Sin puesto con WhatsApp: el suyo (wa_mio lo dice whatsapp.mioDe; si no viene, con navegador lo tiene ahí).
+  if (!extras.whatsapp && !(extras.wa_mio ?? usuario.puede_navegador)) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')

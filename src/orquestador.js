@@ -167,7 +167,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const puestosWa = (usuario) => (whatsapp ? whatsapp.puestosDe(usuario).filter((p) => p.whatsapp) : [])
   const appsDe = (usuario) => (conectores ? conectores.de(usuario) : [])
   const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
-  const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
+  const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
+  const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -211,7 +213,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     'Eres un OBRERO de una mesa de trabajo. Haces UNA tarea con tus herramientas y entregas el resultado.',
     'Español sencillo. Pasos cortos; no repitas herramientas sin necesidad. Lee antes de actuar.',
     'Navegador: usa navegador_ver para ver la página; referencia elementos por [eN]. Nunca escribas contraseñas: si una página pide iniciar sesión, detente y di que la persona debe entrar desde el panel «Navegador» (o ve a su PC: ver «Dónde hacerlo»).',
-    'Dónde hacerlo: todo lo que se hace en una página web (correo, Drive, Excel/Sheets en línea, documentos, cámaras, analizar datos de un sitio…) va PRIMERO en el panel Navegador de LabCel (navegador_*; su WhatsApp ahí es el «mío»), salvo que la persona diga «desde mi PC» o nombre un programa de su computadora (como Opera): entonces usa las herramientas pc_*. Si en el Navegador la página pide iniciar sesión y tienes las herramientas pc_*, no te detengas ni le pidas entrar: ábrela en su PC con pc_abrir SIN «con» (se abre en su navegador predeterminado, donde ya tiene sus sesiones) y sigue ahí (correo: la liga del borrador). Videos, música y videollamadas (YouTube, Spotify, Meet, Zoom, Teams) NO van en el panel Navegador (está en el servidor: sin sonido, sin cámara ni micrófono): ábrelos con pc_abrir en su computadora; sin las herramientas pc_*, dale la liga y dile que use el botón «Abrir en mi computadora» del Navegador. Para hablar entre el equipo con cámara existe la pestaña «Llamadas» de LabCel. Enviar, publicar o borrar siempre pide su sí.',
+    'Dónde hacerlo: todo lo que se hace en una página web (correo, Drive, Excel/Sheets en línea, documentos, cámaras, analizar datos de un sitio…) va PRIMERO en el panel Navegador de LabCel (navegador_*; para WhatsApp usa whatsapp_*, no el navegador), salvo que la persona diga «desde mi PC» o nombre un programa de su computadora (como Opera): entonces usa las herramientas pc_*. Si en el Navegador la página pide iniciar sesión y tienes las herramientas pc_*, no te detengas ni le pidas entrar: ábrela en su PC con pc_abrir SIN «con» (se abre en su navegador predeterminado, donde ya tiene sus sesiones) y sigue ahí (correo: la liga del borrador). Videos, música y videollamadas (YouTube, Spotify, Meet, Zoom, Teams) NO van en el panel Navegador (está en el servidor: sin sonido, sin cámara ni micrófono): ábrelos con pc_abrir en su computadora; sin las herramientas pc_*, dale la liga y dile que use el botón «Abrir en mi computadora» del Navegador. Para hablar entre el equipo con cámara existe la pestaña «Llamadas» de LabCel. Enviar, publicar o borrar siempre pide su sí.',
     'WhatsApp: whatsapp_chats no marca nada como leído; whatsapp_leer sí. Envía (whatsapp_enviar) solo si la tarea lo pide explícitamente; si piden redactar, entrega el borrador sin enviar.',
     'Apps de la empresa: usa api_consultar con las rutas de su documentación; si no sabes la ruta, prueba primero con GET.',
     'Apps de la PC: pc_abrir si hace falta, luego pc_ver_pantalla (elementos [pN]) y pc_clic / pc_teclear / pc_tecla; vuelve a mirar después de cada acción importante. Nunca escribas contraseñas: si la app pide iniciar sesión, detente y pide a la persona que lo haga.',
@@ -263,6 +265,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     if (paquetes.length) partes.push(`Conocimiento disponible: ${paquetes.map((p) => p.nombre).join(', ')}`)
     const wa = puestosWa(usuario)
     if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}`)
+    else if (miWa(usuario) === 'propio') partes.push('WhatsApp: usa el suyo propio («mío»), de la pestaña WhatsApp.')
     const apps = appsDe(usuario)
     if (apps.length) partes.push(`Apps de la empresa conectadas:\n${conectores.indicePara(usuario)}`)
     // Lo que se sabe de las terminales del equipo (sin preguntarles ni usar el modelo).
@@ -318,7 +321,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) {
       const puestos = puestosWa(usuario).map((p) => p.nombre)
-      system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(usuario.puede_navegador ? ['«mío» (su propio WhatsApp, abierto en su panel Navegador; es el de «mi WhatsApp»)'] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
+      system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(miWa(usuario) ? [`«mío» (su propio WhatsApp, ${miWa(usuario) === 'propio' ? 'el que vinculó en la pestaña WhatsApp' : 'abierto en su panel Navegador'}; es el de «mi WhatsApp»)`] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
@@ -387,7 +390,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           }
           const detalle = h.detalleAutorizacion ? h.detalleAutorizacion(c.args) : motivo
           const contenido = motivo && RX_MANDA.test(motivo) && /^(navegador|pc)_(clic|tecla|teclear|escribir)$/.test(c.nombre) ? escrito.slice(-6).join('\n\n').slice(-1500) : ''
-          if (motivo && !(await pedirAprobacion(motivo, { conversacionId, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle: contenido ? `${detalle}\n\n${contenido}` : detalle, contenido }))) {
+          const propio = !!motivo && !!h.esPropio?.(c.args, ctx)
+          if (motivo && !(await pedirAprobacion(motivo, { conversacionId, propio, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle: contenido ? `${detalle}\n\n${contenido}` : detalle, contenido }))) {
             throw new Error('La persona NO aprobó esta acción. No la hagas; informa.')
           }
           salida = recortar(await h.ejecutar(c.args, ctx))

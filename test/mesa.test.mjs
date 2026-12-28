@@ -503,7 +503,7 @@ test('autorizaciones HTTP: aprobar una solicitud no aprueba otra del mismo usuar
     for (const solicitud of visibles) assert.equal(db.prepare('SELECT resultado FROM autorizaciones WHERE id = ?').get(solicitud.id).resultado, 'aprobó')
     const app = await (await fetch(url + '/app.js')).text()
     assert.match(app, /if \(!ev\.puedeAutorizar\)/)
-    assert.match(app, /puedeAutorizar \? `<div class="fila">/)
+    assert.match(app, /puedeAutorizar \|\| a\.propio \? `<div class="fila">/)
   } finally {
     const pendientes = await pedir('GET', '/api/aprobaciones', undefined, omar).then((r) => r.json()).catch(() => [])
     for (const a of pendientes) await pedir('POST', `/api/aprobaciones/${a.id}`, { si: false }, omar).catch(() => {})

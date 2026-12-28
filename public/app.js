@@ -252,7 +252,7 @@ async function actualizarAprobaciones() {
     caja.hidden = !lista.length
     caja.innerHTML = lista.map((a) => `<div class="aprobar"><strong>Autorización pendiente · ${esc(a.solicitante)}</strong>
       <div>${esc(a.detalle)}<br><small class="tenue">Obrero: ${esc(a.obrero)} · conversación ${a.conversacion_id} · vence ${esc(a.vence)}</small></div>
-      ${puedeAutorizar ? `<div class="fila"><button class="primario" data-aprobacion="${a.id}" data-si="1">Aprobar</button><button data-aprobacion="${a.id}" data-si="0">Rechazar</button></div>` : '<small class="tenue">Esperando a una persona autorizada.</small>'}</div>`).join('')
+      ${puedeAutorizar || a.propio ? `<div class="fila"><button class="primario" data-aprobacion="${a.id}" data-si="1">Aprobar</button><button data-aprobacion="${a.id}" data-si="0">Rechazar</button></div>` : '<small class="tenue">Esperando a una persona autorizada.</small>'}</div>`).join('')
     $$('[data-aprobacion]', caja).forEach((b) => b.addEventListener('click', async () => {
       try {
         await api('POST', `/api/aprobaciones/${b.dataset.aprobacion}`, { si: b.dataset.si === '1' })
@@ -2677,7 +2677,7 @@ $('#nav-teclado').addEventListener('compositionend', (e) => {
 // El mismo navegador (.nav-marco) se muda a una columna del Chat: se ve en vivo lo que hace la IA y se puede usar,
 // sin dejar de chatear. Se abre solo cuando la IA usa el navegador (o «mi WhatsApp», que vive ahí).
 const RX_WA_MIO = /"puesto"\s*:\s*"(m[ií]o|mi whatsapp|personal|el m[ií]o|navegador|mi navegador|yo)"/i
-const usaSuNavegador = (ev) => /^navegador_/.test(ev.nombre || '') || (/^whatsapp_/.test(ev.nombre || '') && RX_WA_MIO.test(ev.args || ''))
+const usaSuNavegador = (ev) => /^navegador_/.test(ev.nombre || '') || (!yo?.whatsapp_propio && /^whatsapp_/.test(ev.nombre || '') && RX_WA_MIO.test(ev.args || ''))
 function abrirNavEnChat() {
   if (!yo?.usuario?.puede_navegador) return
   nav.enChat = true
@@ -3896,6 +3896,16 @@ async function mostrarResumenWa(forzar = false) {
 
 let waChat = null
 let relojWa = null
+// Sin puesto (1.45): su propio WhatsApp, sin lista de puestos y con otros textos.
+let waPropio = false
+function pintarWaPropio() {
+  $('#wa-puesto').hidden = waPropio
+  $('#wa-privado').hidden = !waPropio
+  $('#wa-vincular-titulo').textContent = waPropio ? 'Vincular mi WhatsApp' : 'Vincular el WhatsApp de este puesto'
+  $('#wa-vincular-texto').textContent = waPropio ? 'Solo se hace una vez. En tu teléfono:' : 'Solo se hace una vez por puesto. En el teléfono del puesto:'
+  $('#wa-img').alt = waPropio ? 'Código para vincular tu WhatsApp' : 'WhatsApp Web del puesto'
+  $('#wa-pie').textContent = waPropio ? 'Es tu WhatsApp: solo lo usas tú, y la IA cuando se lo pides en el Chat.' : 'Una sola sesión de WhatsApp por puesto, compartida por todo el puesto.'
+}
 const waId = () => $('#wa-puesto').value
 const waEstado = (t) => ($('#wa-estado').textContent = t)
 
@@ -3906,6 +3916,8 @@ async function abrirWhatsApp() {
     const puestos = await api('GET', '/api/whatsapp/puestos')
     sel.innerHTML = puestos.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')
     if (previo && puestos.some((p) => String(p.id) === previo)) sel.value = previo
+    waPropio = !!puestos[0]?.propio
+    pintarWaPropio()
     if (!puestos.length) return waEstado('No perteneces a ningún puesto con WhatsApp. Pídeselo al administrador.')
     await estadoWa()
   } catch (e) {
@@ -3917,15 +3929,17 @@ async function estadoWa() {
   clearInterval(relojWa)
   $('#wa-trabajo').hidden = true
   $('#wa-vincular').hidden = true
+  $('#wa-cerrar').hidden = true
   waEstado('Conectando con WhatsApp…')
   try {
     const { estado } = await api('GET', `/api/whatsapp/${waId()}/estado`)
     if (estado === 'vinculado') {
       waEstado('Vinculado')
       $('#wa-trabajo').hidden = false
+      $('#wa-cerrar').hidden = !waPropio
       return cargarChatsWa()
     }
-    waEstado(estado === 'qr' ? 'Este puesto aún no tiene WhatsApp vinculado.' : 'WhatsApp está cargando…')
+    waEstado(estado === 'qr' ? (waPropio ? 'Aún no vinculas tu WhatsApp.' : 'Este puesto aún no tiene WhatsApp vinculado.') : 'WhatsApp está cargando…')
     $('#wa-vincular').hidden = false
     // 1.32.16: la imagen se pide en cadena (la siguiente cuando llegó la anterior, sin amontonar peticiones que hacían
     // fila en el navegador del puesto) y se revisa sola si ya se escaneó: no hace falta «Ya lo escaneé».
@@ -4003,6 +4017,16 @@ $('#wa-puesto').addEventListener('change', () => {
 })
 $('#wa-actualizar').addEventListener('click', estadoWa)
 $('#wa-ya').addEventListener('click', estadoWa)
+$('#wa-cerrar').addEventListener('click', async () => {
+  if (!confirm('¿Cerrar tu WhatsApp en LabCel? Se borra la sesión guardada en el servidor y para volver a usarlo tendrás que escanear el código otra vez. (Quítalo también en tu teléfono: Dispositivos vinculados.)')) return
+  await api('POST', '/api/whatsapp/mio/cerrar', {}).catch((e) => alert(e.message))
+  waChat = null
+  $('#wa-chats').innerHTML = $('#wa-mensajes').innerHTML = $('#wa-resumen').innerHTML = ''
+  $('#wa-titulo').textContent = 'Elige un chat'
+  $('#wa-borrador').value = ''
+  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = true
+  estadoWa()
+})
 $('#wa-recargar').addEventListener('click', () =>
   api('POST', `/api/whatsapp/${waId()}/recargar`, {})
     .then(estadoWa)
@@ -4037,7 +4061,7 @@ $('#wa-enviar').addEventListener('click', (e) => {
   const texto = $('#wa-borrador').value.trim()
   if (!texto) return alert('Escribe o redacta el mensaje primero.')
   const puesto = $('#wa-puesto').selectedOptions[0]?.textContent
-  if (!confirm(`¿Enviar a «${waChat}» desde el WhatsApp de «${puesto}»?\n\n${texto}`)) return
+  if (!confirm(`¿Enviar a «${waChat}» desde ${waPropio ? 'tu WhatsApp' : `el WhatsApp de «${puesto}»`}?\n\n${texto}`)) return
   ocupadoWa(e.target, 'Enviando…', async () => {
     await api('POST', `/api/whatsapp/${waId()}/enviar`, { chat: waChat, texto })
     $('#wa-res').textContent = 'Enviado'

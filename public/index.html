@@ -161,11 +161,13 @@
           <select id="wa-puesto" title="Puesto"></select>
           <button id="wa-actualizar">Actualizar chats</button>
           <span id="wa-estado" class="tenue"></span>
+          <button type="button" id="wa-cerrar" class="enlace" hidden>Cerrar mi WhatsApp</button>
         </div>
         <div id="wa-vincular" class="tarjeta" hidden>
-          <h3>Vincular el WhatsApp de este puesto</h3>
-          <p>Solo se hace una vez por puesto. En el teléfono del puesto: WhatsApp → <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong> y escanea este código.</p>
+          <h3 id="wa-vincular-titulo">Vincular el WhatsApp de este puesto</h3>
+          <p><span id="wa-vincular-texto">Solo se hace una vez por puesto. En el teléfono del puesto:</span> WhatsApp → <strong>Dispositivos vinculados</strong> → <strong>Vincular un dispositivo</strong> y escanea este código.</p>
           <div class="nav-vista wa-qr"><img id="wa-img" alt="WhatsApp Web del puesto"></div>
+          <p id="wa-privado" class="tenue" hidden>Solo tú puedes abrir tu WhatsApp aquí; nadie más del equipo lo ve. Lo que le pidas a la IA en el Chat sí queda en tu conversación, que un administrador puede revisar.</p>
           <div class="fila"><button id="wa-ya" class="primario">Ya lo escaneé</button><button id="wa-recargar">Recargar WhatsApp</button></div>
         </div>
         <div id="wa-trabajo" class="wa-trabajo" hidden>
@@ -182,7 +184,7 @@
             <div class="fila"><button id="wa-enviar" class="primario" disabled>Enviar por WhatsApp</button><span id="wa-res" class="tenue"></span></div>
           </div>
         </div>
-        <p class="tenue">Una sola sesión de WhatsApp por puesto, compartida por todo el puesto. Leer un chat lo marca como leído en el teléfono. Enviar siempre lo decides tú.</p>
+        <p class="tenue"><span id="wa-pie">Una sola sesión de WhatsApp por puesto, compartida por todo el puesto.</span> Leer un chat lo marca como leído en el teléfono. Enviar siempre lo decides tú.</p>
       </section>
 
       <section id="p-navegador" class="panel" hidden>

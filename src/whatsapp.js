@@ -80,6 +80,12 @@ const ES_GRUPO_ABIERTO = () => {
 export const RX_MIO = /^(|m[ií]o|mi whatsapp|personal|el m[ií]o|navegador|mi navegador|yo)$/i
 const RX_NO_LEIDO = /no le[ií]do|sin leer|unread/i
 
+// WhatsApp PROPIO (1.45): quien no está en ningún puesto vincula el suyo en la pestaña WhatsApp. Va en un navegador aparte
+// (no en el del panel, para no quitarle la página de enfrente) y solo lo usa esa persona. Con puesto, solo el del puesto.
+// La carpeta lleva «+», que un nombre de usuario no puede tener: así nadie puede llamarse igual.
+export const sesionPropia = (usuarioId) => ({ id: `wa+${usuarioId}`, usuario: `wa+${usuarioId}` })
+const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
+
 export function crearWhatsApp({ db, navegador, url = URL_WA }) {
   // Una fila por puesto: si 5 personas piden cosas al mismo tiempo, se atienden en orden (es una sola página).
   const filas = new Map()
@@ -93,9 +99,11 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
 
   // WhatsApp «mío» (1.32.7): el que la persona abrió en su panel Navegador (su propio perfil). Clave 'yo:<id>'.
   const personas = new Map() // 'yo:<id>' -> usuario
-  const esPersonal = (id) => typeof id === 'string' && id.startsWith('yo:')
+  const esPropio = (id) => typeof id === 'string' && id.startsWith('wa:') // el de la pestaña WhatsApp (sin puesto)
+  const esPersonal = (id) => esPropio(id) || (typeof id === 'string' && id.startsWith('yo:'))
   async function paginaDe(id) {
-    if (!esPersonal(id)) return pagina(puesto(id).id)
+    if (!esPersonal(id)) return irAWhatsApp(sesion(puesto(id).id))
+    if (esPropio(id)) return irAWhatsApp(sesionPropia(Number(id.slice(3))))
     const usuario = personas.get(id)
     if (!usuario) throw new Error('Vuelve a pedirlo: no encontré tu navegador.')
     const p = await navegador.pagina(usuario)
@@ -103,8 +111,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     return p
   }
 
-  async function pagina(puestoId) {
-    const p = await navegador.pagina(sesion(puestoId))
+  async function irAWhatsApp(quien) {
+    const p = await navegador.pagina(quien)
     if (!p.url().startsWith(url)) {
       await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
     }
@@ -123,9 +131,10 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     return 'cargando'
   }
 
-  async function asegurarVinculado(p, personal = false) {
+  async function asegurarVinculado(p, id) {
     const e = await estadoDe(p)
-    if (e === 'qr' && personal) throw new Error('Tu WhatsApp no está vinculado en el panel Navegador: ábrelo ahí (web.whatsapp.com) y escanea el QR con tu teléfono.')
+    if (e === 'qr' && esPropio(id)) throw new Error('Tu WhatsApp todavía no está vinculado: ábrelo en la pestaña WhatsApp y escanea el código con tu teléfono.')
+    if (e === 'qr' && esPersonal(id)) throw new Error('Tu WhatsApp no está vinculado en el panel Navegador: ábrelo ahí (web.whatsapp.com) y escanea el QR con tu teléfono.')
     if (e === 'qr') throw new Error('El WhatsApp de este puesto no está vinculado: ábrelo en la pestaña WhatsApp y escanea el QR con el teléfono del puesto.')
     if (e !== 'vinculado') throw new Error('WhatsApp Web no terminó de cargar; intenta de nuevo en un momento.')
   }
@@ -273,10 +282,20 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       if (usuario.rol === 'admin' || usuario.rol === 'dev') return db.prepare('SELECT * FROM puestos ORDER BY nombre').all()
       return db.prepare('SELECT p.* FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(usuario.id)
     },
+    // ¿Tiene WhatsApp «mío»? 'propio' = el que vincula en la pestaña (sin puesto) · 'navegador' = admin/dev, el de su
+    // panel Navegador · '' = no: está en un puesto y usa solo el del puesto.
+    mioDe(usuario) {
+      if (esAdmin(usuario)) return usuario.puede_navegador ? 'navegador' : ''
+      return this.puestosDe(usuario).length ? '' : 'propio'
+    },
     // Comprueba que la persona pertenece al puesto (por id o por nombre). Devuelve el puesto.
     permitido(usuario, idONombre) {
-      // «mío» (o sin puesto): su propio WhatsApp en el panel Navegador, si puede usar el navegador.
       if (RX_MIO.test(String(idONombre ?? '').trim())) {
+        if (!esAdmin(usuario)) {
+          if (this.mioDe(usuario) === 'propio') return { id: `wa:${usuario.id}`, nombre: 'Mi WhatsApp', whatsapp: 1, personal: true, propio: true }
+          const suyos = this.puestosDe(usuario).filter((p) => p.whatsapp).map((p) => `«${p.nombre}»`)
+          throw new Error(suyos.length ? `Está en un puesto, así que usa el WhatsApp del puesto: ${suyos.join(', ')}.` : 'Está en un puesto y ese puesto no usa WhatsApp. Lo cambia un administrador.')
+        }
         if (!usuario.puede_navegador) throw new Error('No tienes permiso para usar el navegador, y tu WhatsApp está ahí.')
         const id = `yo:${usuario.id}`
         personas.set(id, usuario)
@@ -287,26 +306,30 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       if (!p) throw new Error(`No tienes acceso al WhatsApp del puesto «${idONombre}»`)
       return p
     },
-    estado: (id) => enFila(id, async () => estadoDe(await pagina(puesto(id).id), 15000)),
-    captura: (id) => enFila(id, async () => (await pagina(puesto(id).id)).screenshot({ type: 'jpeg', quality: 70 })),
-    clic: (id, x, y) => enFila(id, async () => (await pagina(puesto(id).id)).mouse.click(Number(x), Number(y))),
-    recargar: (id) => enFila(id, async () => (await pagina(puesto(id).id)).goto(url, { waitUntil: 'domcontentloaded' })),
+    estado: (id) => enFila(id, async () => estadoDe(await paginaDe(id), 15000)),
+    captura: (id) => enFila(id, async () => (await paginaDe(id)).screenshot({ type: 'jpeg', quality: 70 })),
+    clic: (id, x, y) => enFila(id, async () => (await paginaDe(id)).mouse.click(Number(x), Number(y))),
+    recargar: (id) => enFila(id, async () => (await paginaDe(id)).goto(url, { waitUntil: 'domcontentloaded' })),
     // Cierra la sesión del puesto y borra su perfil del navegador (la próxima vez pide QR, empezando de cero).
     desvincular: (id) =>
       enFila(id, async () => {
         await navegador.borrarPerfil(sesion(puesto(id).id))
         db.prepare('DELETE FROM wa_resumenes WHERE puesto_id = ?').run(Number(id))
       }),
+    // Lo mismo con el propio (lo cierra su dueño; también al borrar a la persona, porque su número de id se puede repetir).
+    desvincularPropio: (usuarioId) => enFila(`wa:${usuarioId}`, () => navegador.borrarPerfil(sesionPropia(usuarioId))),
+    // Entró a un puesto: su WhatsApp deja de estar abierto en el servidor (sigue guardado por si sale del puesto).
+    cerrarPropio: (usuarioId) => enFila(`wa:${usuarioId}`, () => navegador.cerrar(sesionPropia(usuarioId))),
     chats: (id, max) =>
       enFila(id, async () => {
         const p = await paginaDe(id)
-        await asegurarVinculado(p, esPersonal(id))
+        await asegurarVinculado(p, id)
         return leerLista(p, max)
       }),
     leer: (id, chat, max, tipo = '') =>
       enFila(id, async () => {
         const p = await paginaDe(id)
-        await asegurarVinculado(p, esPersonal(id))
+        await asegurarVinculado(p, id)
         await abrirChat(p, chat, tipo)
         return leerMensajes(p, max)
       }),
@@ -314,7 +337,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     leerConImagenes: (id, chat, max, maxImagenes = 4, tipo = '') =>
       enFila(id, async () => {
         const p = await paginaDe(id)
-        await asegurarVinculado(p, esPersonal(id))
+        await asegurarVinculado(p, id)
         await abrirChat(p, chat, tipo)
         return { mensajes: await leerMensajes(p, max), imagenes: await leerImagenes(p, maxImagenes) }
       }),
@@ -323,7 +346,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         const t = String(texto || '').trim()
         if (!t) throw new Error('El mensaje está vacío')
         const p = await paginaDe(id)
-        await asegurarVinculado(p, esPersonal(id))
+        await asegurarVinculado(p, id)
         const abierto = await abrirChat(p, chat, tipo)
         const caja = p.locator(SELECTORES.cajaEscribir).first()
         await caja.click()
