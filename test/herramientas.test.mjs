@@ -80,6 +80,28 @@ test('esRutaDeCodigo sigue worktrees y configuraciones include e includeIf', () 
   assert.equal(esRutaDeCodigo(path.join(repoIf, 'archivo.txt'), { raizHarness: path.join(base, 'harness') }), true)
 })
 
+test('un repo se reconoce aunque su carpeta diga «key», «token» o «llave»; un include a secretos sigue sin leerse', () => {
+  const pc = createRequire(import.meta.url)('../agente-pc/agente-pc.js')
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'herramientas-monkey-token-llaves-'))
+  const armar = (nombre, include) => {
+    const repo = path.join(base, nombre)
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.git', 'config'), `[include]\n\tpath = ${include}\n`)
+    return path.join(repo, 'archivo.txt')
+  }
+  const github = '[remote "origin"]\n\turl = https://github.com/equipo/x.git\n'
+  fs.writeFileSync(path.join(base, 'remotos'), github)
+  fs.mkdirSync(path.join(base, '.ssh'))
+  fs.writeFileSync(path.join(base, '.ssh', 'config'), github)
+  const normal = armar('normal', '../../remotos')
+  const secreto = armar('secreto', '../../.ssh/config')
+  const ctx = { raizHarness: path.join(base, 'harness') }
+  for (const revisar of [(r) => esRutaDeCodigo(r, ctx), pc.esRutaDeCodigo]) {
+    assert.equal(revisar(normal), true)
+    assert.equal(revisar(secreto), false)
+  }
+})
+
 test('agente de PC bloquea una copia del harness LabCelA sin remoto', () => {
   const require = createRequire(import.meta.url)
   const { esRutaDeCodigo } = require('../agente-pc/agente-pc.js')

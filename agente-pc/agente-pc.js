@@ -75,8 +75,10 @@ function esRutaDeCodigo(ruta) {
       if (paquete.name === 'labcel-ia' || paquete.labcelHarness === true) return true
     } catch {}
     for (const gitdir of directoriosGit(actual)) {
+      let base = gitdir
+      try { base = fs.realpathSync(gitdir) } catch {}
       for (const config of [path.join(gitdir, 'config'), path.join(gitdir, 'config.worktree')]) {
-        for (const candidato of [config, ...rutasIncluidas(config)]) {
+        for (const candidato of [config, ...rutasIncluidas(config, base)]) {
           try {
             if (fs.statSync(candidato).isFile() && remotoGithub(fs.readFileSync(candidato, 'utf8'))) return true
           } catch {}
@@ -91,20 +93,22 @@ function esRutaDeCodigo(ruta) {
 
 const RUTAS_CONFIG_PROHIBIDAS = /(^|[\\/])(secretos?|\.env[^\\/]*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude[\\/]settings|credentials[^\\/]*|[^\\/]*(token|llave|key)[^\\/]*|[^\\/]*\.(pem|p12|pfx|key)|\.password-store|\.config[\\/](gcloud|gh|1password|bitwarden|keepassxc)|keyrings|[^\\/]*vault[^\\/]*|[^\\/]*keychain[^\\/]*|inferno|whatsapp|telegram|session|sesion|auth)($|[\\/])/i
 
-function configPermitido(ruta) {
-  return !RUTAS_CONFIG_PROHIBIDAS.test(path.resolve(ruta))
+// Se mira a dónde lleva desde la configuración del repo, no la ruta completa (1.43.1): con un proyecto en «monkey» o la
+// cuenta «Keyla», «key» en la carpeta de arriba hacía que el repo no se reconociera como código.
+function configPermitido(ruta, base) {
+  return !RUTAS_CONFIG_PROHIBIDAS.test(path.relative(base, path.resolve(ruta)))
 }
 
 function remotoGithub(config) {
   return /(?:^|\s)url\s*=\s*[^\r\n]*github\.com(?:[/:]|\s|$)/im.test(config)
 }
 
-function rutasIncluidas(configPath, vistos = new Set()) {
+function rutasIncluidas(configPath, base, vistos = new Set()) {
   const encontrados = []
   let real
   try {
     real = fs.realpathSync(configPath)
-    if (!configPermitido(real) || vistos.has(real)) return encontrados
+    if (!configPermitido(real, base) || vistos.has(real)) return encontrados
     vistos.add(real)
   } catch {
     return encontrados
@@ -125,8 +129,8 @@ function rutasIncluidas(configPath, vistos = new Set()) {
     if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1).replace(/\\(["\\])/g, '$1')
     if (!valor) continue
     const incluido = path.resolve(path.dirname(real), valor.replace(/^~/, os.homedir()))
-    if (!configPermitido(incluido)) continue
-    encontrados.push(incluido, ...rutasIncluidas(incluido, vistos))
+    if (!configPermitido(incluido, base)) continue
+    encontrados.push(incluido, ...rutasIncluidas(incluido, base, vistos))
   }
   return encontrados
 }
