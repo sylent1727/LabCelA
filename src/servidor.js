@@ -1367,7 +1367,16 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const { id } = conWa(u, p.id)
     const buscar = String(url.searchParams.get('buscar') || '').trim()
     const cuantos = Number(url.searchParams.get('cuantos')) || 0
+    if (url.searchParams.get('guardados')) return json(res, 200, whatsapp.ultimaLista?.(id) || []) // lo último que se vio, sin esperar
     json(res, 200, buscar ? await whatsapp.buscar(id, buscar) : cuantos ? await whatsapp.masChats(id, cuantos) : await whatsapp.chats(id, 40))
+  })
+  // «Avísame cuando cambie algo» (1.53.2): contesta en cuanto llega un mensaje o cambia la lista, o a los 20 s.
+  ruta('GET', '/api/whatsapp/:id/cambios', async (req, res, { u, p, url }) => {
+    const { id } = conWa(u, p.id)
+    let sigue = true
+    res.on('close', () => (sigue = false))
+    const ahora = await whatsapp.cambios(id, String(url.searchParams.get('desde') || '').slice(0, 40), { sigue: () => sigue })
+    if (sigue) json(res, 200, { ahora })
   })
   // La plática como se ve en WhatsApp (1.52).
   ruta('POST', '/api/whatsapp/:id/ver', async (req, res, { u, p, cuerpo }) => {
@@ -1376,6 +1385,47 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!chat) throw error(400, 'Elige un chat')
     const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
     json(res, 200, await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400) }))
+  })
+  // Fotos, stickers, videos, audios y archivos (1.53.2): primero se trae del WhatsApp y luego se abre desde lo guardado.
+  ruta('POST', '/api/whatsapp/:id/medio', async (req, res, { u, p, cuerpo }) => {
+    const { id } = conWa(u, p.id)
+    const [chat, mensaje, tipo] = ['chat', 'mensaje', 'tipo'].map((k) => String(cuerpo[k] || '').slice(0, 500))
+    if (!chat || !mensaje || !['foto', 'sticker', 'video', 'audio', 'archivo'].includes(tipo)) throw error(400, 'Falta decir cuál')
+    try {
+      const m = await whatsapp.medio(id, chat, mensaje, tipo)
+      if (!m) throw error(409, 'Este WhatsApp está abierto en otro chat.')
+      json(res, 200, { nombre: m.nombre, tipo: m.tipo, tam: m.tam, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${m.clave}` })
+    } catch (e) {
+      if (e.codigo) throw e
+      if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${tipo}: ${e.pistas.join(', ')}`.slice(0, 900))
+      throw error(502, /timeout|exceeded|closed/i.test(e.message) ? 'WhatsApp no contestó. Inténtalo otra vez.' : e.message)
+    }
+  })
+  ruta('GET', '/api/whatsapp/:id/medio/:clave', async (req, res, { u, p, url }) => {
+    const m = whatsapp && whatsapp.medioGuardado(conWa(u, p.id).id, p.clave)
+    if (!m) throw error(404, 'Ya no está guardado: ábrelo otra vez desde el chat.')
+    const aqui = /^(image|video|audio)\//.test(m.tipo) && !url.searchParams.has('bajar')
+    const cabeceras = {
+      'content-type': m.tipo,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, max-age=86400',
+      'accept-ranges': 'bytes',
+      'content-disposition': `${aqui ? 'inline' : 'attachment'}; filename="${m.nombre.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(m.nombre).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`,
+    }
+    // Por pedazos: así un video se puede adelantar (y Safari lo exige).
+    const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
+    let [a, b] = [0, m.tam - 1]
+    if (r && (r[1] || r[2])) {
+      if (r[1]) (a = Number(r[1])), (b = r[2] ? Math.min(b, Number(r[2])) : b)
+      else a = Math.max(0, m.tam - Number(r[2]))
+      if (a > b) return res.writeHead(416, { 'content-range': `bytes */${m.tam}` }), res.end()
+      cabeceras['content-range'] = `bytes ${a}-${b}/${m.tam}`
+    }
+    res.writeHead(cabeceras['content-range'] ? 206 : 200, { ...cabeceras, 'content-length': b - a + 1 })
+    const lector = fs.createReadStream(m.archivo, { start: a, end: b })
+    lector.on('error', () => res.destroy())
+    res.on('close', () => lector.destroy())
+    lector.pipe(res)
   })
   ruta('POST', '/api/whatsapp/:id/leer', async (req, res, { u, p, cuerpo }) => {
     json(res, 200, { mensajes: await leerChat(u, conWa(u, p.id), cuerpo.chat) })

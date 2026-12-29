@@ -89,6 +89,16 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       n = { contexto, pagina: p, usado: Date.now(), mantener: !!usuario.mantenerAbierto || visible, visible }
       abiertos.set(usuario.id, n)
       contexto.on('page', (nueva) => {
+        // Las sesiones de WhatsApp trabajan en UNA página (1.53.2): Edge abre sola su pestaña de «Descargas» al bajar algo, y
+        // seguir en ella dejaba al puesto sin WhatsApp hasta que volvía a cargar.
+        const interna = () => /^(edge|chrome):/.test(nueva.url())
+        if (usuario.unaPagina || interna()) return void nueva.close().catch(() => {})
+        const antes = n.pagina
+        nueva.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {}).then(() => {
+          if (!interna()) return
+          if (n.pagina === nueva) n.pagina = antes
+          nueva.close().catch(() => {})
+        })
         n.pagina = nueva // si se abre una pestaña nueva, la IA sigue en ella
         normal(nueva)
         if (!visible && ultimoTamano.has(usuario.id)) nueva.setViewportSize(ultimoTamano.get(usuario.id)).catch(() => {})
@@ -162,6 +172,7 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
       await n?.contexto.close().catch(() => {})
     },
     // Cierra y borra el perfil (sesiones guardadas): la próxima vez empieza de cero.
+    tienePerfil: (usuario) => fs.existsSync(path.join(perfiles, usuario.usuario)),
     async borrarPerfil(usuario) {
       await this.cerrar(usuario)
       fs.rmSync(path.join(perfiles, usuario.usuario), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })

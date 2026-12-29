@@ -6,7 +6,7 @@ const API = 'https://api.github.com'
 const WEB = 'https://github.com'
 const RX_ARCHIVO = /^[\w.-]+$/
 
-export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
+export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3, paradaMs = 90e3 }) {
   let cache = null // { repo, cuando, release }
   // Instaladores bajándose ahorita (1.32.8): el servidor no se reinicia para actualizarse mientras haya alguno, o la
   // descarga queda cortada y la app dice «sha512 checksum mismatch».
@@ -100,10 +100,17 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
         res.emit('drain')
       }
       res.once?.('close', alCerrar)
+      // Una descarga parada (la computadora se durmió) no detiene la actualización del servidor: sin avanzar en `paradaMs` se corta.
+      let avance = Date.now()
+      const vigia = setInterval(() => {
+        if (Date.now() - avance > paradaMs) res.destroy?.()
+      }, Math.min(paradaMs, 10e3))
+      vigia.unref?.()
       try {
         for (;;) {
           const { done, value } = await lector.read()
           if (done || cerrada) break
+          avance = Date.now()
           if (!res.write(value)) await new Promise((ok) => res.once('drain', ok))
         }
         if (!cerrada) res.end()
@@ -113,6 +120,7 @@ export function crearActualizaciones({ ajustes, cacheMs = 10 * 60e3 }) {
         if (res.destroy) res.destroy(e)
         else throw e
       } finally {
+        clearInterval(vigia)
         res.off?.('close', alCerrar)
         if (instalador) descargando--
       }

@@ -3978,10 +3978,11 @@ async function abrirWhatsApp() {
 
 async function estadoWa() {
   clearTimeout(relojWa)
-  $('#wa-trabajo').hidden = true
+  // Al volver a la pestaña, lo que ya se veía sigue ahí mientras se confirma que sigue conectado (1.53.2).
+  $('#wa-trabajo').hidden = !vistaWa.hayLista()
   $('#wa-vincular').hidden = true
   $('#wa-cerrar').hidden = true
-  waEstado('Conectando con WhatsApp…')
+  waEstado(vistaWa.hayLista() ? '' : 'Conectando con WhatsApp…')
   try {
     const { estado } = await api('GET', `/api/whatsapp/${waId()}/estado`)
     if (estado === 'vinculado') {
@@ -3990,6 +3991,7 @@ async function estadoWa() {
       $('#wa-cerrar').hidden = !waPropio
       return vistaWa.mostrar()
     }
+    $('#wa-trabajo').hidden = true
     waEstado(estado === 'qr' ? (waPropio ? 'Aún no vinculas tu WhatsApp.' : 'Este puesto aún no tiene WhatsApp vinculado.') : 'WhatsApp está cargando…')
     $('#wa-vincular').hidden = false
     // 1.32.16: la imagen se pide en cadena (la siguiente cuando llegó la anterior, sin amontonar peticiones que hacían

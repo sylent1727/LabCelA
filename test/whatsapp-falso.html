@@ -2,6 +2,7 @@
 <div style="width:400px"><div id="side"><div contenteditable="true" id="busca" style="border:1px solid"></div></div><div id="pane-side" style="height:360px;overflow-y:auto"><div id="largo" style="position:relative"></div></div></div>
 <div id="donde" style="flex:1;display:flex"></div>
 <div data-wds-dialog-overlay="true" id="nov" style="position:fixed;inset:0;background:#0008"><div role="dialog"><h1>Novedades en WhatsApp Web</h1><button onclick="document.getElementById('nov').remove()">Continuar</button></div></div>
+<div data-wds-dialog-overlay="true" id="avi" style="position:fixed;inset:0;background:#0008"><div role="dialog"><h1>Recibe notificaciones de WhatsApp</h1><button onclick="document.title='MAL'">Continuar</button><button onclick="document.getElementById('avi').remove()">Ahora no</button></div></div>
 <script>
 const hoy = new Date(), f = (d) => { const x = new Date(hoy - d * 864e5); return `${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}` }
 const lienzo = document.createElement('canvas'); lienzo.width = 900; lienzo.height = 600; const c = lienzo.getContext('2d'); c.fillStyle = '#357'; c.fillRect(0, 0, 900, 600); c.fillStyle = '#fc6'; c.fillRect(200, 150, 500, 300)
@@ -16,6 +17,21 @@ const chats = [['+52 1 000 000 0001', '2:45 p.m.', 'Sticker', 0], ['Avisos Redes
 const ocultos = [['Horas Extras labcel', '20/12/2026', 'Carolina : 2 horas', 0], ['Bodega', '19/12/2026', 'ok', 0]]
 for (let i = 1; i <= 90; i++) chats.push(['Sucursal ' + i, 'ayer', 'corte ' + i, 0])
 chats.push(...ocultos.splice(0))
+ocultos.push(['Medios', '18/12/2026', 'Foto', 0]) // foto borrosa sin bajar, sticker, video, audio y archivo
+const bajar = (nombre, bytes) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes])); a.download = nombre; document.body.append(a); a.click(); a.remove() }
+const MP4 = '\0\0\0\x18ftypmp42video', OGG = 'OggS\0audio', DOC = 'PK\x03\x04documento'
+const chica = document.createElement('canvas'); chica.width = 32; chica.height = 22; chica.getContext('2d').fillRect(4, 4, 20, 10)
+const medios = () => { const k = document.querySelector('.caja'); k.innerHTML = ''
+  const fila = (id, dentro, texto) => { const d = document.createElement('div'); d.setAttribute('role', 'row'); d.innerHTML = `<div data-id="false_${id}"><div class="message-in" style="margin:6px;width:320px;position:relative">${dentro}<div>${texto || ''}</div><div>3:0${id} p.m.</div></div></div>`; k.append(d); return d }
+  const conMenu = (d, nombre, bytes) => { const c = d.querySelector('.message-in'); c.onmouseenter = () => { if (c.querySelector('.fl')) return; c.insertAdjacentHTML('beforeend', '<span class="fl" role="button" aria-label="Menú contextual"><span data-icon="ic-chevron-down-menu">v</span></span>'); c.querySelector('.fl').onclick = () => { const m = document.createElement('div'); m.setAttribute('role', 'application'); m.innerHTML = '<ul><li>Responder</li><li>Descargar</li></ul>'; m.style.cssText = 'position:fixed;top:0;right:0;background:#fff'; document.body.append(m); m.querySelectorAll('li')[1].onclick = () => { m.remove(); setTimeout(() => bajar(nombre, bytes), 300) } } } }
+  const f = fila(1, `<img src="${chica.toDataURL()}" style="width:300px;height:200px"><button class="b"><span data-icon="media-download">↓</span></button>`)
+  f.querySelector('.b').onclick = () => setTimeout(() => { f.querySelector('.b')?.remove(); f.querySelector('img').src = foto }, 300)
+  fila(2, `<img alt="Sticker" src="${foto}" style="width:120px;height:120px">`)
+  conMenu(fila(3, `<img src="${foto}" style="width:300px;height:180px"><span data-icon="media-play">▶</span><div>0:34</div>`), 'VID.mp4', MP4)
+  conMenu(fila(4, '<span data-icon="audio-play">▶</span><div>0:12</div>'), 'PTT.ogg', OGG)
+  fila(5, '<div role="button" title="Descargar &quot;Acta administrativa.docx&quot;"><span data-icon="document-DOCX-icon"></span><div>Acta administrativa.docx</div><div>DOCX • 21 kB</div></div>').querySelector('[role=button]').onclick = () => bajar('Acta administrativa.docx', DOC)
+  conMenu(fila(6, '<span data-icon="audio-play">▶</span><div>0:05</div>'), 'x', '') // uno que WhatsApp entrega vacío
+}
 const platicas = {}; let abierto = ''
 let ultima = ''
 const pintarLista = (q = '') => { const l = q ? [...chats, ...ocultos].filter((x) => x[0].toLowerCase().includes(q.toLowerCase())) : chats; const caja = document.getElementById('pane-side'), p = document.getElementById('largo'); p.innerHTML = ''; p.style.height = l.length * 72 + 'px'; ultima = q
@@ -33,6 +49,7 @@ let n = 0
 let ini = 60 // Bodega: 150 mensajes, 10 por día; carga 30, se queda donde estaba, y al subir brinca 45
 const pintarBodega = (donde) => { const k = document.querySelector('.caja'); k.innerHTML = ''; for (let i = ini; i < Math.min(150, ini + 30); i++) k.append(globo({ a: 'Caro', d: 14 - Math.floor(i / 10), h: '9:' + String(i % 60).padStart(2, '0') + ' a.m.', t: 'reporte ' + (i + 1) }, 'b' + i, 'Bodega')); k.scrollTop = donde === 'abajo' ? 1e6 : donde }
 const abrir = async (nombre) => { await lista; abierto = nombre
+  if (nombre === 'Medios') { document.getElementById('donde').innerHTML = '<div id="main" style="flex:1;display:flex;flex-direction:column"><header><span dir="auto">Medios</span></header><div class="caja" style="height:500px;overflow-y:auto"></div></div>'; return medios() }
   if (nombre === 'Bodega') { document.getElementById('donde').innerHTML = '<div id="main" style="flex:1;display:flex;flex-direction:column"><header><span dir="auto">Bodega</span><div>info. del grupo</div></header><div class="caja" style="height:300px;overflow-y:auto"></div></div>'; pintarBodega(300)
     let t = 0; document.querySelector('.caja').addEventListener('scroll', (e) => { const k = e.target; clearTimeout(t); t = setTimeout(() => { if (k.scrollTop < 5 && ini > 0) { ini = Math.max(0, ini - 45); pintarBodega(8) } else if (k.scrollHeight - k.scrollTop - k.clientHeight < 5 && ini < 120) { ini = Math.min(120, ini + 12); pintarBodega(300) } }, 60) }); return }
    platicas[nombre] ||= base(nombre).map((m) => ({ ...m, i: n++ })); const grupo = !nombre.startsWith('+')

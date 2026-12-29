@@ -63,7 +63,8 @@ export function armar(config, sobrescribir = {}) {
     return d
   }
   // WhatsApp por puesto (usa el mismo gestor de navegadores) y apps de la empresa por API.
-  const whatsapp = sobrescribir.whatsapp || crearWhatsApp({ db, navegador })
+  const whatsapp = sobrescribir.whatsapp || crearWhatsApp({ db, navegador, carpetaMedios: path.join(config.datos, 'whatsapp-medios') })
+  if (!sobrescribir.db && !sobrescribir.whatsapp) setTimeout(() => whatsapp.calentar(), 4000).unref()
   const conectores = crearConectores({ db, ajustes, fetchImpl: sobrescribir.fetch })
   // Lector de archivos: PDF/Word/Excel/PowerPoint a texto; imágenes y PDF escaneados con el modelo que ve.
   const lector = crearLector({ db, vision: sobrescribir.vision || proveedores.lector, precios: config.precios })

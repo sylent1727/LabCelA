@@ -81,6 +81,31 @@ test('si GitHub se corta a media descarga, la app recibe un error (no un archivo
   }
 })
 
+test('una descarga parada se corta sola y deja de detener la actualización del servidor', async () => {
+  const original = globalThis.fetch
+  const quitar = githubFalso()
+  const conRelease = globalThis.fetch
+  // un instalador grande que la app deja de recibir a la mitad
+  globalThis.fetch = async (url, o) => String(url).endsWith('/latest.yml') ? new Response('version: 9.9.9\nfiles:\n  - url: App-Setup-9.9.9.exe\n    sha512: x\n    size: 900000000\n') : String(url).endsWith('.exe') ? new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1 << 20)) })) : conRelease(url, o)
+  const act = crearActualizaciones({ ajustes, paradaMs: 300 })
+  const s = await montar(act)
+  try {
+    const u = new URL(s.url)
+    const cliente = http.get({ host: u.hostname, port: u.port, path: '/App-Setup-9.9.9.exe' }, (r) => r.pause())
+    cliente.on('error', () => {})
+    for (let i = 0; i < 100 && !act.descargas(); i++) await dormir(10)
+    await dormir(150)
+    assert.equal(act.descargas(), 1, 'todavía cuenta: puede ser una red lenta')
+    for (let i = 0; i < 300 && act.descargas(); i++) await dormir(10)
+    assert.equal(act.descargas(), 0)
+    cliente.destroy()
+  } finally {
+    s.cerrar()
+    quitar()
+    globalThis.fetch = original
+  }
+})
+
 test('el servidor cuenta las descargas en «ocupado» y la app reintenta directo de GitHub si la descarga falla', () => {
   const servidor = fs.readFileSync(new URL('../src/servidor.js', import.meta.url), 'utf8')
   assert.match(servidor, /ocupado: preguntasEnCurso \+ aprobaciones\.size \+ descargas/)
