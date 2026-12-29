@@ -5,8 +5,10 @@
 # nadie esté a media pregunta. A mano (aunque alguien la esté usando):
 #   sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya
 #
-# Pasos: ¿hay versión nueva? → ¿está libre? → para el servicio → copia la base → cambia a la versión → npm ci →
-# arranca → comprueba /api/version. Si algo falla, regresa a la versión anterior y lo anota.
+# Pasos: ¿hay versión nueva? → la prepara aparte, con sus dependencias, mientras la de ahora sigue trabajando (.nueva/) →
+# espera a que esté libre → para el servicio → copia la base → cambia los archivos → arranca → comprueba /api/version.
+# Así solo está apagado unos segundos (1.50). Las llamadas no se esperan: siguen solas (public/aguante.js).
+# Si algo falla, regresa a la versión anterior, lo anota y no vuelve a intentar esa misma versión (a mano: --ya).
 # El resultado queda en <datos>/actualizacion-servidor.json (se ve en Modo dev → Actualizaciones) y en
 #   journalctl -u labcel-ia-actualizar
 set -uo pipefail
@@ -17,6 +19,7 @@ SERVICIO="${LABCEL_SERVICIO:-labcel-ia}"
 REPO="${LABCEL_REPO:-sylent1727/LabCelA}"
 SYSTEMCTL="${LABCEL_SYSTEMCTL:-systemctl}"
 INSTALAR="${LABCEL_INSTALAR:-npm ci --omit=dev --no-audit --no-fund --loglevel=error}"
+ESPERA_LIBRE="${LABCEL_ESPERA_LIBRE:-150}" # segundos que espera un momento libre en cada turno, ya con todo preparado
 ESPERA="${LABCEL_ESPERA:-60}" # segundos máximos para que arranque la versión nueva
 UNIDADES="${LABCEL_UNIDADES:-/etc/systemd/system}"
 YA=0
@@ -91,15 +94,17 @@ if ! node -e 'const [a, b] = process.argv.slice(1).map((v) => v.split(".").map(N
   exit 0
 fi
 
-# 2) ¿Alguien la está usando? (preguntas en curso o aprobaciones esperando). Si sí, se intenta en 20 minutos.
-OCUPADO=$(curl -fsS --max-time 5 "http://127.0.0.1:$PUERTO/api/servidor/ocupado" 2>/dev/null |
-  node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { try { console.log(Number(JSON.parse(s).ocupado) || 0) } catch { console.log(0) } })')
-if [ "$YA" -eq 0 ] && [ "${OCUPADO:-0}" -gt 0 ]; then
-  log "Hay $OCUPADO pregunta(s) o aprobación(es) en curso: la $NUEVA se instala en el siguiente turno."
+if [ "$YA" -eq 0 ] && [ "$(cat .nueva-fallo 2>/dev/null)" = "$TAG" ]; then
+  [ -t 1 ] && log "La $NUEVA ya falló al arrancar; se espera la siguiente (para intentarla de todos modos: --ya)."
   exit 0
 fi
 
-log "Actualizando de $ACTUAL a ${NUEVA}…"
+ocupado() { # preguntas o aprobaciones en curso, tareas corriendo… (una llamada sigue sola, no cuenta)
+  curl -fsS --max-time 5 "http://127.0.0.1:$PUERTO/api/servidor/ocupado?llamadas=siguen" 2>/dev/null |
+    node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { try { console.log(Number(JSON.parse(s).ocupado) || 0) } catch { console.log(0) } })'
+}
+
+# 2) La versión nueva, lista aparte. Nada de esto toca a la que está corriendo.
 if ! como_usuario git fetch --quiet --tags origin; then
   log "git fetch falló; no se cambió nada."
   anotar "falló" "$ACTUAL" "$NUEVA" "No se pudo bajar la versión (git fetch). No se cambió nada."
@@ -110,18 +115,50 @@ if ! como_usuario git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null
   anotar "falló" "$ACTUAL" "$NUEVA" "No existe la etiqueta $TAG. No se cambió nada."
   exit 1
 fi
+if [ "$(cat .nueva/lista 2>/dev/null)" != "$TAG" ]; then
+  log "Preparando la $NUEVA (la $ACTUAL sigue trabajando)…"
+  como_usuario rm -rf .nueva
+  como_usuario mkdir -p .nueva
+  if ! como_usuario sh -c "git show '$TAG:package.json' > .nueva/package.json && { git show '$TAG:package-lock.json' > .nueva/package-lock.json 2>/dev/null || rm -f .nueva/package-lock.json; } && cd .nueva && $INSTALAR"; then
+    log "No se pudieron preparar las dependencias; no se cambió nada. Se intenta en el siguiente turno."
+    anotar "falló" "$ACTUAL" "$NUEVA" "No se pudieron preparar las dependencias. No se cambió nada."
+    exit 1
+  fi
+  como_usuario sh -c "echo '$TAG' > .nueva/lista"
+fi
+
+# 3) Un momento libre: apenas nadie esté a media pregunta.
+i=0
+while [ "$YA" -eq 0 ]; do
+  OCUPADO=$(ocupado)
+  [ "${OCUPADO:-0}" -gt 0 ] || break
+  if [ "$i" -ge "$ESPERA_LIBRE" ]; then
+    log "Hay $OCUPADO pregunta(s) o aprobación(es) en curso: la $NUEVA se instala en el siguiente turno."
+    exit 0
+  fi
+  sleep 2
+  i=$((i + 2))
+done
+
+log "Actualizando de $ACTUAL a ${NUEVA}…"
 PREVIO=$(como_usuario git rev-parse HEAD)
 
 regresar() { # motivo
   log "Falló: $1. Regresando a ${ACTUAL}…"
   como_usuario git -c advice.detachedHead=false checkout --quiet --force "$PREVIO" || true
-  como_usuario sh -c "$INSTALAR" || true
+  # Las dependencias de antes están guardadas tal cual: regresar tampoco tarda.
+  if [ -d .nueva/node_modules-antes ]; then
+    como_usuario rm -rf node_modules
+    como_usuario mv .nueva/node_modules-antes node_modules || true
+  fi
+  como_usuario rm -rf .nueva
+  como_usuario sh -c "echo '$TAG' > .nueva-fallo"
   $SYSTEMCTL restart "$SERVICIO" || true
   anotar "falló" "$ACTUAL" "$NUEVA" "$1. Se regresó a la $ACTUAL."
   exit 1
 }
 
-# 3) Para el servicio y guarda una copia de la base (la base no cambia mientras está parado).
+# 4) Para el servicio y guarda una copia de la base (la base no cambia mientras está parado).
 $SYSTEMCTL stop "$SERVICIO"
 COPIAS="$DATOS/antes-de-actualizar"
 como_usuario mkdir -p "$COPIAS"
@@ -131,21 +168,25 @@ done
 # Solo las 3 copias más nuevas.
 ls -1t "$COPIAS"/*-mesa.db 2>/dev/null | tail -n +4 | while read -r viejo; do rm -f "$viejo" "$viejo-wal" "$viejo-shm"; done
 
-# 4) Cambia a la versión nueva e instala sus dependencias.
+# 5) Cambia a la versión nueva, con las dependencias que ya estaban preparadas.
 como_usuario git -c advice.detachedHead=false checkout --quiet --force "$TAG" || regresar "no se pudo cambiar a $TAG"
-como_usuario sh -c "$INSTALAR" || regresar "falló la instalación de dependencias"
+if [ -d .nueva/node_modules ]; then
+  if [ -d node_modules ]; then como_usuario mv node_modules .nueva/node_modules-antes || regresar "no se pudieron cambiar las dependencias"; fi
+  como_usuario mv .nueva/node_modules node_modules || regresar "no se pudieron cambiar las dependencias"
+fi
 
-# 5) Arranca y comprueba que de verdad corre la versión nueva.
+# 6) Arranca y comprueba que de verdad corre la versión nueva.
 $SYSTEMCTL start "$SERVICIO" || regresar "el servicio no arrancó"
 i=0
-while [ "$i" -lt "$ESPERA" ]; do
+while [ "$i" -lt $((ESPERA * 2)) ]; do
   if [ "$(version_corriendo)" = "$NUEVA" ]; then
     log "Listo: corre la $NUEVA."
+    como_usuario rm -rf .nueva .nueva-fallo
     anotar "actualizada" "$ACTUAL" "$NUEVA" ""
     $SYSTEMCTL try-restart 'labcel-ventanas@*.service' 2>/dev/null || true
     exit 0
   fi
-  sleep 1
+  sleep 0.5
   i=$((i + 1))
 done
 $SYSTEMCTL stop "$SERVICIO" || true

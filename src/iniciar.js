@@ -119,9 +119,18 @@ export function armar(config, sobrescribir = {}) {
   // Llamadas del equipo con cámara, transcripción (oyente de voz) y la IA (obrero).
   const vozLocal = sobrescribir.vozLocal ?? (sobrescribir.db ? null : crearVozLocal({ carpeta: config.datos }))
   const oido = sobrescribir.oido ?? (sobrescribir.db || config.llamadas?.oido === false || !puedeOir() ? null : crearOido({ carpeta: config.datos }))
-  const llamadas = crearLlamadas({ db, obrero, voz, oido, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms, solosMs: config.llamadas?.solos_ms })
+  const llamadas = crearLlamadas({ db, obrero, voz, oido, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms, solosMs: config.llamadas?.solos_ms, cifrar: ajustes.cifrarTexto, descifrar: ajustes.descifrarTexto })
   const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal, tareas })
   return { tareas, llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+}
+
+// Apagar sin dejar nada a medias (1.50): ya no recibe conexiones nuevas (el proxy contesta 502 y la app espera, public/red.js),
+// pero termina lo que ya le habían pedido. Lo que se queda abierto a propósito (eventos en vivo, sondeos) no se espera.
+export async function apagar(servidor, { maxMs = 5000 } = {}) {
+  servidor.close()
+  servidor.closeIdleConnections()
+  const fin = Date.now() + maxMs
+  while (servidor.aMedias() > 0 && Date.now() < fin) await new Promise((r) => setTimeout(r, 25))
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
@@ -133,7 +142,8 @@ if (esPrincipal) {
     if (instalacion.codigo) console.log(`Primera vez: abre la página y usa este código de instalación: ${instalacion.codigo}`)
   })
   const salir = async () => {
-    await navegador.cerrarTodo?.()
+    await apagar(servidor)
+    await Promise.race([navegador.cerrarTodo?.(), new Promise((r) => setTimeout(r, 5000))])
     process.exit(0)
   }
   process.on('SIGINT', salir)

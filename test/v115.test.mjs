@@ -34,7 +34,7 @@ const conf = JSON.parse(fs.readFileSync('config.json', 'utf8'))
 fs.writeFileSync('.pid', String(process.pid))
 http.createServer((req, res) => {
   if (req.url === '/api/version') return res.end(JSON.stringify({ version: p.romper ? 'rota' : p.version }))
-  if (req.url === '/api/servidor/ocupado') return res.end(JSON.stringify({ ocupado: Number(fs.readFileSync(process.env.OCUPADO_ARCHIVO, 'utf8')) }))
+  if (req.url === '/api/servidor/ocupado?llamadas=siguen') return res.end(JSON.stringify({ ocupado: Number(fs.readFileSync(process.env.OCUPADO_ARCHIVO, 'utf8')) }))
   res.statusCode = 404; res.end()
 }).listen(conf.puerto, '127.0.0.1')
 `
@@ -87,13 +87,17 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     LABCEL_DIR: barras(dir),
     LABCEL_USUARIO: os.userInfo().username,
     LABCEL_SYSTEMCTL: `bash ${barras(path.join(base, 'systemctl.sh'))}`,
-    LABCEL_INSTALAR: 'true',
+    // «Instalar» deja la versión en node_modules y pregunta si la de antes sigue contestando mientras tanto.
+    LABCEL_INSTALAR: `mkdir -p node_modules && cp package.json node_modules/de.json && curl -s http://127.0.0.1:${puerto}/api/version >> ../../mientras.txt`,
     LABCEL_ESPERA: '8',
+    LABCEL_ESPERA_LIBRE: '2',
     SERVIDOR_FALSO: barras(path.join(base, 'servidor-falso.cjs')),
     OCUPADO_ARCHIVO: barras(ocupado),
     LABCEL_UNIDADES: barras(unidades),
   }
   const correr = (tag) => spawnSync(BASH, [barras(path.join(RAIZ, 'despliegue', 'actualizar.sh'))], { env: { ...env, LABCEL_ULTIMA_TAG: tag }, encoding: 'utf8', timeout: 90000 })
+  const mientras = () => fs.readFileSync(path.join(base, 'mientras.txt'), 'utf8')
+  const dependencias = () => JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', 'de.json'), 'utf8')).version
   const version = () => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version
   const corriendo = async () => {
     for (let i = 0; i < 40; i++) {
@@ -122,11 +126,19 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     assert.equal(version(), '1.0.0')
     assert.equal(await corriendo(), '1.0.0')
 
+    // …pero ya la dejó preparada, con la 1.0.0 contestando.
+    assert.equal(mientras(), '{"version":"1.0.0"}')
+    assert.equal(fs.readFileSync(path.join(dir, '.nueva', 'lista'), 'utf8').trim(), 'v1.1.0')
+    assert.equal(fs.existsSync(path.join(dir, 'node_modules')), false)
+
     // Libre: se actualiza, guarda una copia de la base y lo anota.
     fs.writeFileSync(ocupado, '0')
     r = correr('v1.1.0')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /Listo: corre la 1\.1\.0/)
+    assert.equal(mientras(), '{"version":"1.0.0"}', 'no la preparó dos veces')
+    assert.equal(dependencias(), '1.1.0')
+    assert.equal(fs.existsSync(path.join(dir, '.nueva')), false)
     assert.equal(version(), '1.1.0')
     assert.equal(await corriendo(), '1.1.0')
     assert.equal(fs.readFileSync(path.join(dir, 'datos', 'antes-de-actualizar', '1.0.0-mesa.db'), 'utf8'), 'base de prueba')
@@ -146,6 +158,11 @@ test('VPS: se actualiza sola a la última versión, espera si está ocupada y re
     assert.equal(await corriendo(), '1.1.0')
     assert.equal(estado().resultado, 'falló')
     assert.match(estado().detalle, /no respondió .* Se regresó a la 1\.1\.0/)
+    assert.equal(dependencias(), '1.1.0', 'con las dependencias de antes')
+    // Y no la vuelve a intentar cada 3 minutos (cada intento apagaría el servicio).
+    r = correr('v1.2.0')
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout, '')
 
     // Una «versión» rara no hace nada.
     r = correr('v1.3.0; rm -rf /')

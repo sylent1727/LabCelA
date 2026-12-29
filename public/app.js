@@ -1,5 +1,6 @@
 // Interfaz de LabCel IA (sin frameworks). Todo texto se escapa antes de mostrarse.
 // En la app de escritorio existe window.labcel (conectar la PC, leer sesiones de Claude Code de esta compu).
+import './red.js' // primero: que nada enseñe el 502 mientras el servidor se actualiza
 import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'

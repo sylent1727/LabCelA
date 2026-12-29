@@ -2,6 +2,7 @@
 // El enlace va después del # (el navegador no lo manda en la dirección); aquí se manda en una cabecera.
 // Misma conexión que public/llamadas.js: quien entra después les llama a los que ya estaban.
 import { motivoCamara } from './camara.js'
+import { crearAguante, esDeOtra, marcar, nuevaVez } from './aguante.js'
 import { crearMismoLugar } from './mismo-lugar.js'
 import { crearVideoGrande } from './video-grande.js'
 
@@ -84,6 +85,13 @@ async function entrar(nombre, conCamara) {
     silenciar: (id, si) => { const v = $(`[data-id="${id}"] video`); if (v) v.muted = si },
     alCambiar: () => { cambiarPistas(); pintarLugar() },
   })
+  s.vez = nuevaVez()
+  s.aguante = crearAguante({
+    pares: () => s?.pares || new Map(),
+    crear: (o, llamo) => Object.assign(crearPar(o.id, o.nombre, o.estado, llamo), { vez: o.vez }),
+    quitar: (id) => { if (s) { quitarPar(id); info() } },
+    lugares: (l) => s?.lugar.poner(l),
+  })
   pintarLugar()
   s.estado.micro = !!s.mic
   s.estado.camara = !!s.cam
@@ -109,7 +117,7 @@ async function ciclo(mia) {
         s.yo = await api('POST', '/entrar', { nombre: s.nombre })
         s.clave = ''
       }
-      const d = await api('GET', `/sondeo${s.clave ? `?c=${s.clave}` : ''}`)
+      const d = await api('GET', `/sondeo?${s.clave ? `c=${s.clave}` : `vez=${s.vez}${s.entro ? '&sigue=1' : ''}`}`)
       if (s !== mia) return
       if (s.cortada) { s.cortada = false; aviso(s.nota) }
       s.clave = d.clave
@@ -117,11 +125,11 @@ async function ciclo(mia) {
     } catch (e) {
       if (s !== mia) return
       if (e.codigo === 410) { s.yo = s.clave ? s.yo : null; s.clave = ''; await esperar(300); continue }
-      if (e.codigo === 425) { info('Esperando a que entre alguien del equipo…'); await esperar(4000); continue }
+      if (e.codigo === 425) { info('Esperando a que entre alguien del equipo…'); await esperar(s.entro ? 1500 : 4000); continue }
       if ([400, 403, 404].includes(e.codigo)) return terminar('La llamada terminó', 'Ya puedes cerrar esta página.')
       if (e.codigo === 409) return terminar('No se pudo entrar', e.message, true)
       s.cortada = true
-      aviso('Se cortó el internet; reconectando…')
+      aviso(e.codigo >= 500 ? 'Reconectando. La llamada sigue: no cuelgues.' : 'Se cortó el internet; reconectando…')
       await esperar(2000)
     }
   }
@@ -131,6 +139,7 @@ function soltarTodo() {
   if (!s) return
   const x = s
   s = null
+  x.aguante.cerrar()
   x.lugar.cerrar()
   for (const p of x.pares.values()) p.pc.close()
   for (const t of [x.mic, x.cam, x.pantalla]) t?.stop()
@@ -144,21 +153,20 @@ function terminar(titulo, detalle, otraVez = false) {
 async function alEvento(ev) {
   if (ev.tipo === 'hola') {
     s.ice = ev.ice
-    for (const id of [...s.pares.keys()]) quitarPar(id)
-    for (const o of ev.otros) crearPar(o.id, o.nombre, o.estado, true)
-    s.lugar.poner(ev.lugares)
+    s.entro = true
+    s.aguante.hola(ev)
+    for (const [id, p] of s.pares) pintar(id, p.estado)
     mandarEstado()
     info()
   } else if (ev.tipo === 'entro') {
-    quitarPar(ev.id)
-    crearPar(ev.id, ev.nombre, ev.estado, false)
+    s.aguante.entro(ev)
     info()
   } else if (ev.tipo === 'salio') {
-    quitarPar(ev.id)
+    s.aguante.salio(ev.id)
     info()
   } else if (ev.tipo === 'senal') await alSenal(ev.de, ev.datos)
   else if (ev.tipo === 'estado') { const p = s.pares.get(ev.id); if (p) { p.estado = ev.estado; pintar(ev.id, ev.estado); pintarLugar() } }
-  else if (ev.tipo === 'lugares') s.lugar.poner(ev.lugares)
+  else if (ev.tipo === 'lugares') s.aguante.lugares(ev.lugares)
   else if (ev.tipo === 'ia') { $('#ia').hidden = false; $('#ia').textContent = `LabCel IA: ${ev.texto}` }
   else if (ev.tipo === 'transcribir') { s.nota = ev.activo ? 'La llamada se está transcribiendo.' : ''; aviso(s.nota) }
   else if (ev.tipo === 'fin') terminar('La llamada terminó', 'Ya puedes cerrar esta página.')
@@ -175,13 +183,14 @@ const vistaPropia = () => new MediaStream([videoActual()].filter(Boolean))
 function crearPar(id, nombre, estado, llamo) {
   const pc = new RTCPeerConnection({ iceServers: s.ice || [] })
   const par = { pc, nombre, estado: estado || {}, stream: new MediaStream(), llamo, pendientes: [] }
+  marcar(par)
   par.canal = s.lugar.abrirCanal(pc, id)
   s.pares.set(id, par)
   mosaico(id, nombre, par.stream, false)
   s.lugar.acomodar()
   pintar(id, par.estado)
   conexion(id, 'new')
-  pc.onicecandidate = (e) => { if (e.candidate) senal(id, { tipo: 'ice', candidato: e.candidate.toJSON() }) }
+  pc.onicecandidate = (e) => { if (e.candidate) senal(id, { tipo: 'ice', candidato: e.candidate.toJSON(), serie: par.serie }) }
   pc.ontrack = (e) => {
     if (!par.stream.getTracks().includes(e.track)) par.stream.addTrack(e.track)
     $(`[data-id="${id}"] video`)?.play().catch(() => aviso('Toca la pantalla para oír la llamada.'))
@@ -203,12 +212,21 @@ function crearPar(id, nombre, estado, llamo) {
 async function ofrecer(id, par, reinicio) {
   try {
     await par.pc.setLocalDescription(await par.pc.createOffer(reinicio ? { iceRestart: true } : undefined))
-    senal(id, { tipo: 'oferta', sdp: par.pc.localDescription })
+    senal(id, { tipo: 'oferta', sdp: par.pc.localDescription, serie: par.serie })
   } catch (e) { console.error('oferta', e) }
 }
 
 async function alSenal(de, d) {
-  const par = s.pares.get(de) || crearPar(de, '…', {}, false)
+  let par = s.pares.get(de) || crearPar(de, '…', {}, false)
+  if (esDeOtra(par, d)) {
+    if (d.tipo === 'ice') return void par.futuros.push(d.candidato)
+    if (d.tipo === 'oferta') {
+      const antes = par
+      quitarPar(de)
+      par = Object.assign(crearPar(de, antes.nombre, antes.estado, false), { vez: antes.vez, pendientes: antes.futuros })
+    }
+  }
+  if (d.serie) par.remota = d.serie
   const pc = par.pc
   try {
     if (d.tipo === 'oferta') {
@@ -218,7 +236,7 @@ async function alSenal(de, d) {
         await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? audioActual() : videoActual())
       }
       await pc.setLocalDescription(await pc.createAnswer())
-      senal(de, { tipo: 'respuesta', sdp: pc.localDescription })
+      senal(de, { tipo: 'respuesta', sdp: pc.localDescription, serie: par.serie })
     } else if (d.tipo === 'respuesta') await pc.setRemoteDescription(d.sdp)
     else if (d.tipo === 'ice') {
       if (pc.remoteDescription) await pc.addIceCandidate(d.candidato)

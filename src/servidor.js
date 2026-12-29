@@ -1054,13 +1054,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { version: VERSION, ...(desde ? { novedades: novedadesDesde(desde) } : {}) })
   }, { publica: true })
   // ¿Alguien la está usando? Solo desde la misma computadora: lo pregunta el actualizador automático (VPS o app).
-  ruta('GET', '/api/servidor/ocupado', async (req, res) => {
+  // El VPS pregunta con ?llamadas=siguen (1.50): solo cuenta las que se cortarían al reiniciar. La app de escritorio no: al
+  // actualizarse se cierra su ventana.
+  ruta('GET', '/api/servidor/ocupado', async (req, res, { url }) => {
     if (!esLocal(req)) throw error(403, 'Solo desde el mismo servidor')
     // 1.32.8: también las descargas de la actualización de la app (si el servidor se reinicia a media descarga, falla).
     const descargas = actualizaciones?.descargas?.() || 0
     // 1.34: llamadas con gente adentro (reiniciar el servidor cortaría la transcripción y las señales).
     const enLlamada = llamadas?.enCurso?.() || 0
-    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size + descargas + enLlamada + (tareas?.corriendo() || 0), preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size, descargas, llamadas: enLlamada })
+    const cortarian = url.searchParams.get('llamadas') === 'siguen' ? llamadas?.seCortarian?.() || 0 : enLlamada
+    const abriendo = ventanas?.abriendo?.() || 0 // ventanas que esperan su primer mensaje: solo está en memoria
+    json(res, 200, { ocupado: preguntasEnCurso + aprobaciones.size + descargas + cortarian + abriendo + (tareas?.corriendo() || 0), preguntas: preguntasEnCurso, aprobaciones: aprobaciones.size, descargas, llamadas: enLlamada })
   }, { publica: true })
 
   // ---------- primera instalación (sin terminal) ----------
@@ -1470,9 +1474,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('PUT', '/api/llamadas/palabras', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().guardarPalabras(u, cuerpo.texto)), { max: 32 * 1024 })
   ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
   ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
-  ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res, redDe(req)))
+  const pagina = (url) => ({ vez: url.searchParams.get('vez') || '', sigue: url.searchParams.get('sigue') === '1' })
+  ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p, url }) => conLlamadas().conectar(u, p.id, req, res, redDe(req), pagina(url)))
   // Respaldo cuando un proxy retiene los eventos en vivo: la página pregunta cada momento.
-  ruta('GET', '/api/llamadas/:id/sondeo', async (req, res, { u, p, url }) => json(res, 200, await conLlamadas().sondeo(u, p.id, (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req))))
+  ruta('GET', '/api/llamadas/:id/sondeo', async (req, res, { u, p, url }) => json(res, 200, await conLlamadas().sondeo(u, p.id, (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req), pagina(url))))
   // Audio combinado (1.38): quiénes están en el mismo lugar.
   ruta('POST', '/api/llamadas/:id/lugar', async (req, res, { u, p, cuerpo }) => json(res, 200, conLlamadas().juntar(u, p.id, cuerpo)))
   ruta('DELETE', '/api/llamadas/:id/lugar', async (req, res, { u, p }) => json(res, 200, conLlamadas().separar(u, p.id)))
@@ -1504,7 +1509,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const conInvitado = () => conLlamadas().invitado
   ruta('GET', '/api/invitado', async (req, res) => json(res, 200, conInvitado().info(deInvitado(req)[0])), { publica: true })
   ruta('POST', '/api/invitado/entrar', async (req, res, { cuerpo }) => json(res, 200, conInvitado().entrar(deInvitado(req)[0], cuerpo.nombre)), { publica: true, max: 4096 })
-  ruta('GET', '/api/invitado/sondeo', async (req, res, { url }) => json(res, 200, await conInvitado().sondeo(...deInvitado(req), (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req))), { publica: true })
+  ruta('GET', '/api/invitado/sondeo', async (req, res, { url }) => json(res, 200, await conInvitado().sondeo(...deInvitado(req), (url.searchParams.get('c') || '').slice(0, 64), res, redDe(req), pagina(url))), { publica: true })
   ruta('POST', '/api/invitado/separar', async (req, res) => json(res, 200, conInvitado().separar(...deInvitado(req))), { publica: true, max: 4096 })
   ruta('POST', '/api/invitado/senal', async (req, res, { cuerpo }) => json(res, 200, conInvitado().senal(...deInvitado(req), cuerpo)), { publica: true, max: 128 * 1024 })
   ruta('POST', '/api/invitado/estado', async (req, res, { cuerpo }) => json(res, 200, conInvitado().estado(...deInvitado(req), cuerpo)), { publica: true, max: 4096 })
@@ -1638,7 +1643,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
 
   // ---------- despachador ----------
+  let aMedias = 0 // peticiones que cambian algo y todavía no terminan (para apagarse sin cortarlas: src/iniciar.js)
   async function manejar(req, res) {
+    if (req.method === 'GET') return atender(req, res)
+    aMedias++
+    try { await atender(req, res) } finally { aMedias-- }
+  }
+  async function atender(req, res) {
     const url = new URL(req.url, 'http://x')
     if (!url.pathname.startsWith('/api/')) return servirEstatico(url.pathname === '/unirse' ? '/unirse.html' : url.pathname, res)
     const r = rutas.find((x) => x.metodo === req.method && x.rx.test(url.pathname))
@@ -1694,6 +1705,6 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     fs.createReadStream(archivo).pipe(res)
   }
 
-  return http.createServer(manejar)
+  return Object.assign(http.createServer(manejar), { aMedias: () => aMedias })
 }
 

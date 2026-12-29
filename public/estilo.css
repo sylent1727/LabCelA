@@ -62,6 +62,7 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .lista-conv li .x:hover, .lista-conv li .x:focus-visible { color: var(--mal); background: var(--panel); }
 .pie-lateral { display: grid; gap: .2rem; border-top: 1px solid var(--borde); padding-top: .6rem; }
 /* Aviso de versión nueva del servidor (1.32.16) */
+.aviso-actualizando { position: fixed; z-index: 60; left: 50%; top: .6rem; transform: translateX(-50%); width: max-content; max-width: min(34rem, calc(100vw - 2rem)); padding: .6rem 1rem; border: 1px solid var(--acento); border-radius: 8px; background: var(--panel); font-size: .9rem; line-height: 1.35; }
 .aviso-version { display: flex; align-items: flex-start; gap: .8rem; padding: .55rem .9rem; border-bottom: 1px solid var(--borde); background: var(--panel); font-size: .86rem; }
 .aviso-version .av-texto { flex: 1; min-width: 0; line-height: 1.35; }
 .aviso-version ul { margin: .2rem 0 0; padding-left: 1.1rem; color: var(--tenue); }

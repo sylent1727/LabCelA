@@ -1011,6 +1011,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       return { ok: true, nombre }
     },
 
+    // Mensajes que esperan a que su ventana abra (solo en memoria): la actualización del servidor se espera.
+    abriendo: () => [...agentes.values()].reduce((s, e) => s + (e.porAbrir?.size || 0) + [...(e.primeros?.values() || [])].filter((n) => !n.regresa).length, 0),
+
     // Cerrar una ventana que se abrió desde LabCel (las demás se cierran en su terminal).
     cerrarVentana(usuario, agenteId, pane) {
       const { e, v } = buscar(agenteId, pane)

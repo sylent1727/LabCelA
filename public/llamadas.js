@@ -4,6 +4,7 @@
 import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { crearTranscriptor, puedeAqui } from './voz-local.js'
 import { abrirCamaraConReintento, motivoCamara } from './camara.js'
+import { crearAguante, esDeOtra, marcar, nuevaVez } from './aguante.js'
 import { crearMismoLugar } from './mismo-lugar.js'
 import { crearVideoGrande } from './video-grande.js'
 
@@ -195,6 +196,13 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       silenciar: (id, si) => { const v = document.querySelector(`[data-ll-mosaico="${id}"] video`); if (v) v.muted = si },
       alCambiar: () => { if (ll.sala === s) { s.cerca = null; cambiarPistas(s); pintarLugar(s) } },
     })
+    s.vez = nuevaVez()
+    s.aguante = crearAguante({
+      pares: () => s.pares,
+      crear: (o, llamo) => Object.assign(crearPar(s, o.id, o.nombre, o.estado, llamo), { vez: o.vez }),
+      quitar: (id) => { quitarPar(s, id); pintarInfo(s) },
+      lugares: (l) => { s.lugares = l; s.lugar.poner(l) },
+    })
     ll.sala = s
     pintarLugar(s)
     pintarEntrante(null)
@@ -242,7 +250,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   // Primero eventos en vivo (SSE). Si en 6 s no llega el «hola» (un proxy que los retiene, como Caddy comprimiendo)
   // o fallan antes de llegar, la página pregunta cada momento (/sondeo). Lo de la llamada funciona igual.
   function conectarEventos(s) {
-    s.eventos = new EventSource(`/api/llamadas/${s.id}/eventos`)
+    s.eventos?.close()
+    s.eventos = new EventSource(`/api/llamadas/${s.id}/eventos?${pagina(s)}`)
     s.eventos.onmessage = (m) => {
       s.vivo = true
       clearTimeout(s.esperaHola)
@@ -251,10 +260,36 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     s.eventos.onerror = () => {
       if (ll.sala !== s) return
       if (!s.vivo) return usarSondeo(s)
+      s.eventos.close()
       s.reconectando = true
-      aviso('Se cortó la conexión con el servidor; reconectando…')
+      aviso(SIN_SERVIDOR)
+      volverAEntrar(s)
     }
     s.esperaHola = setTimeout(() => { if (ll.sala === s && !s.vivo) usarSondeo(s) }, 6000)
+  }
+
+  const SIN_SERVIDOR = 'LabCel se está reconectando. La llamada sigue: no cuelgues.'
+  const pagina = (s) => `vez=${s.vez}${s.entro ? '&sigue=1' : ''}`
+
+  // El navegador no reintenta solo si le contestan un error (el 502 de cuando el servidor se actualiza): se espera a que
+  // conteste y se entra otra vez, con la misma marca, sin tocar el video ni la voz.
+  async function volverAEntrar(s) {
+    if (s.volviendo) return
+    s.volviendo = true
+    for (let i = 0; ll.sala === s; i++) {
+      await new Promise((r) => setTimeout(r, i ? 1000 : 300))
+      let r
+      try { r = await fetch(`/api/llamadas/${s.id}`, { credentials: 'same-origin', cache: 'no-store' }) } catch { continue }
+      if (ll.sala !== s) return
+      const d = await r.json().catch(() => ({}))
+      if (r.ok && !d.terminada) break
+      if (r.ok || [401, 403, 404].includes(r.status)) {
+        await salir()
+        return alert(r.ok ? 'La llamada ya terminó.' : d.error || 'Ya no puedes estar en esta llamada.')
+      }
+    }
+    s.volviendo = false
+    if (ll.sala === s) conectarEventos(s)
   }
 
   async function usarSondeo(s) {
@@ -266,7 +301,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     let clave = ''
     while (ll.sala === s) {
       try {
-        const r = await fetch(`/api/llamadas/${s.id}/sondeo${clave ? `?c=${clave}` : ''}`, { credentials: 'same-origin', cache: 'no-store' })
+        const r = await fetch(`/api/llamadas/${s.id}/sondeo?${clave ? `c=${clave}` : pagina(s)}`, { credentials: 'same-origin', cache: 'no-store' })
         if (ll.sala !== s) break
         if (r.status === 410) { clave = ''; continue }
         const d = await r.json().catch(() => ({}))
@@ -284,7 +319,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       } catch {
         if (ll.sala !== s) break
         s.reconectando = true
-        aviso('Se cortó la conexión con el servidor; reconectando…')
+        aviso(SIN_SERVIDOR)
         await new Promise((r) => setTimeout(r, 2000))
       }
     }
@@ -398,11 +433,12 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       s.llamada = { ...s.llamada, ...ev.llamada }
       s.esCreador = ev.llamada.creador_id === yo().usuario.id
       $('#ll-terminar').hidden = !(s.esCreador || ['admin', 'dev'].includes(yo().usuario.rol))
-      // (Re)conexión: lo anterior ya no sirve; se llama de nuevo a todos los que están.
-      for (const id of [...s.pares.keys()]) quitarPar(s, id)
-      for (const o of ev.otros) crearPar(s, o.id, o.nombre, o.estado, true)
-      s.lugares = ev.lugares
-      s.lugar.poner(ev.lugares)
+      // Si el servidor se reinició, las conexiones vivas se conservan; en lo demás se llama de nuevo a todos los que están.
+      // Al reconectarse: lo que se dijo mientras tanto.
+      if (s.entro) api('GET', `/api/llamadas/${s.id}`).then((d) => { if (ll.sala === s) for (const l of d.lineas) agregarLinea(l) }).catch(() => {})
+      s.entro = true
+      s.aguante.hola(ev)
+      for (const [id, p] of s.pares) pintarMosaico(id, p.estado)
       ponerTranscribir(s, ev.llamada.transcribir, null)
       s.ia = !!ev.llamada.ia
       pintarControles()
@@ -411,11 +447,10 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       enviarEstado(s)
       pintarInfo(s)
     } else if (ev.tipo === 'entro') {
-      if (s.pares.has(ev.id)) quitarPar(s, ev.id)
-      crearPar(s, ev.id, ev.nombre, ev.estado, false)
+      s.aguante.entro(ev)
       pintarInfo(s)
     } else if (ev.tipo === 'salio') {
-      quitarPar(s, ev.id)
+      s.aguante.salio(ev.id)
       pintarInfo(s)
     } else if (ev.tipo === 'senal') {
       await alSenal(s, ev.de, ev.datos)
@@ -423,8 +458,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       const p = s.pares.get(ev.id)
       if (p) { p.estado = ev.estado; pintarMosaico(ev.id, p.estado); pintarLugar(s) }
     } else if (ev.tipo === 'lugares') {
-      s.lugar.poner(ev.lugares)
-      s.lugares = ev.lugares
+      s.aguante.lugares(ev.lugares)
     } else if (ev.tipo === 'cerca') {
       s.cerca = ev.personas.filter((p) => !s.noCerca?.has(p.id))
       pintarLugar(s)
@@ -462,13 +496,14 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   function crearPar(s, id, nombre, estado, llamo) {
     const pc = new RTCPeerConnection({ iceServers: s.ice || [] })
     const par = { pc, nombre, estado: estado || {}, stream: new MediaStream(), llamo, pendientes: [], listo: false }
+    marcar(par)
     par.canal = s.lugar.abrirCanal(pc, id)
     s.pares.set(id, par)
     ponerMosaico(id, nombre, par.stream, false)
     s.lugar.acomodar()
     pintarMosaico(id, par.estado)
     pintarConexion(id, 'new')
-    pc.onicecandidate = (e) => { if (e.candidate) senal(s, id, { tipo: 'ice', candidato: e.candidate.toJSON() }) }
+    pc.onicecandidate = (e) => { if (e.candidate) senal(s, id, { tipo: 'ice', candidato: e.candidate.toJSON(), serie: par.serie }) }
     pc.ontrack = (e) => {
       if (!par.stream.getTracks().includes(e.track)) par.stream.addTrack(e.track)
       const v = document.querySelector(`[data-ll-mosaico="${id}"] video`)
@@ -493,7 +528,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     try {
       const oferta = await par.pc.createOffer(reinicio ? { iceRestart: true } : undefined)
       await par.pc.setLocalDescription(oferta)
-      senal(s, id, { tipo: 'oferta', sdp: par.pc.localDescription })
+      senal(s, id, { tipo: 'oferta', sdp: par.pc.localDescription, serie: par.serie })
     } catch (e) {
       console.error('oferta', e)
     }
@@ -502,6 +537,16 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
   async function alSenal(s, de, d) {
     let par = s.pares.get(de)
     if (!par) par = crearPar(s, de, '…', {}, false)
+    // De una conexión nueva suya: la que se había conservado ya no sirve.
+    if (esDeOtra(par, d)) {
+      if (d.tipo === 'ice') return void par.futuros.push(d.candidato)
+      if (d.tipo === 'oferta') {
+        const antes = par
+        quitarPar(s, de)
+        par = Object.assign(crearPar(s, de, antes.nombre, antes.estado, false), { vez: antes.vez, pendientes: antes.futuros })
+      }
+    }
+    if (d.serie) par.remota = d.serie
     const pc = par.pc
     try {
       if (d.tipo === 'oferta') {
@@ -512,7 +557,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
           await t.sender.replaceTrack(t.receiver.track.kind === 'audio' ? audioActual(s) : videoActual(s))
         }
         await pc.setLocalDescription(await pc.createAnswer())
-        senal(s, de, { tipo: 'respuesta', sdp: pc.localDescription })
+        senal(s, de, { tipo: 'respuesta', sdp: pc.localDescription, serie: par.serie })
         par.listo = true
       } else if (d.tipo === 'respuesta') {
         await pc.setRemoteDescription(d.sdp)
@@ -1001,6 +1046,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     ll.sala = null
     clearTimeout(s.esperaHola)
     s.eventos?.close()
+    s.aguante.cerrar()
     if (s.sondeo && s.clave) api('POST', `/api/llamadas/${s.id}/soltar`, { clave: s.clave }).catch(() => {})
     $('#ll-dispositivos').hidden = true
     $('#ll-dispositivos-boton').classList.remove('activo')

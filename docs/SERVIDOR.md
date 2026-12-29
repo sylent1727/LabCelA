@@ -67,7 +67,7 @@ journalctl -u labcel-ia -n 20                          # aquí sale el código d
 
 Abre `https://ia.tuempresa.com`, crea la cuenta dev con el código y pasa esa dirección al equipo.
 
-**Actualizaciones:** automáticas en cuanto sale una versión nueva (revisa cada 3 minutos y espera a que nadie esté a media pregunta), con copia de la base y regreso solo a la versión anterior si la nueva no arranca (detalles y cómo activarlo en un VPS que ya tenías: [VPS.md](VPS.md), paso 8). Ya, sin esperar: `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`.
+**Actualizaciones:** automáticas en cuanto sale una versión nueva (revisa cada 3 minutos, prepara la versión nueva sin apagar la de ahora y espera a que nadie esté a media pregunta; se apaga unos segundos y las llamadas siguen), con copia de la base y regreso solo a la versión anterior si la nueva no arranca (detalles y cómo activarlo en un VPS que ya tenías: [VPS.md](VPS.md), paso 8). Ya, sin esperar: `sudo bash /opt/labcel-ia/despliegue/actualizar.sh --ya`.
 
 **Opción A (la app en una computadora de la oficina):** cuando baja una versión nueva pregunta «Reiniciar y actualizar» o «Esta noche»; aunque nadie conteste, se instala sola de madrugada (2 a 5) si nadie la está usando y vuelve a abrirse. La computadora debe quedarse prendida (sin suspender).
 

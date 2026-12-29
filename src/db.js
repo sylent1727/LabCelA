@@ -411,6 +411,8 @@ CREATE TABLE IF NOT EXISTS llamada_invitados (llamada_id INTEGER NOT NULL, usuar
 CREATE TABLE IF NOT EXISTS llamada_textos (id INTEGER PRIMARY KEY, llamada_id INTEGER NOT NULL, usuario_id INTEGER NOT NULL, nombre TEXT NOT NULL, texto TEXT NOT NULL, creado TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS llamada_textos_llamada ON llamada_textos (llamada_id, id);
 -- Palabras de la empresa que la transcripción debe conocer, como se escribieron (1.48, src/nombres.js). Un solo renglón.
+-- Quien está en una llamada con el enlace (1.50): su lugar sigue siendo suyo si el servidor se reinicia. Solo mientras dura.
+CREATE TABLE IF NOT EXISTS llamada_fuera (id INTEGER PRIMARY KEY, llamada_id INTEGER NOT NULL, nombre TEXT NOT NULL, llave TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS llamada_palabras (id INTEGER PRIMARY KEY CHECK (id = 1), texto TEXT NOT NULL);
 -- Bots: banco de fotos, mensajes de los perfiles, respuestas escritas aquí y rendimiento por PC (1.34, src/bots-mejora.js).
 CREATE TABLE IF NOT EXISTS bots_fotos (sha TEXT PRIMARY KEY, nombre TEXT NOT NULL, tam INTEGER NOT NULL DEFAULT 0, origen TEXT NOT NULL DEFAULT 'repo', archivo TEXT, quitada INTEGER NOT NULL DEFAULT 0, por TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (datetime('now')));
@@ -515,6 +517,8 @@ export const COLUMNAS_NUEVAS = [
   ['usuarios', 'whatsapp', "TEXT NOT NULL DEFAULT ''"], // número con lada, solo dígitos (recordatorios, 1.24)
   ['bots_mejora', 'clics', "TEXT NOT NULL DEFAULT ''"], // 1.37: clics y personas por publicación (src/bots-publicaciones.js)
   ['bots_mejora', 'clics_en', 'TEXT'],
+  ['llamadas', 'grupos', "TEXT NOT NULL DEFAULT ''"], // 1.50: audio combinado, por si el servidor se reinicia a media llamada
+  ['llamadas', 'enlace_cifrado', "TEXT NOT NULL DEFAULT ''"], // 1.50: para volver a copiar el mismo enlace tras reiniciar
   ['llamadas', 'enlace_hash', "TEXT NOT NULL DEFAULT ''"], // 1.37: enlace para entrar sin cuenta (solo el hash)
   ['llamadas', 'enlace_vence', 'TEXT'],
   ['puestos', 'secciones', `TEXT NOT NULL DEFAULT '["llamadas","navegador","pc"]'`], // 1.41: qué ve el puesto (src/secciones.js)
