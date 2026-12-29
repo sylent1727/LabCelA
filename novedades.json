@@ -1,4 +1,5 @@
 {
+  "1.54.4": "Ventanas: si una ventana se cierra y se vuelve a abrir, LabCel la sigue sola (ya no sale «Esa ventana ya no existe»), y al reabrirse conserva su modelo y sus opciones. Ya no salen avisos técnicos en el chat.",
   "1.54.3": "Ventanas: si el servidor se reinicia, las ventanas que se abrieron desde LabCel vuelven solas y siguen su conversación. Las demás salen arriba del mapa con un botón «Abrir» (o «Abrir todas»).",
   "1.54.2": "WhatsApp: si hay un grupo y una persona que se llaman igual (por ejemplo «Oficina»), cada uno abre el suyo. Y antes de leer o mandar algo se comprueba que el chat abierto sea el que tocaste: si no, no se manda nada.",
   "1.54.1": "Chat: un solo renglón mientras trabaja, baja solo y contesta más rápido lo de ventas y cortes. WhatsApp: los chats abren casi al instante, el mensaje contestado te lleva a él, se etiqueta con @ y se descargan los archivos. Punto de venta: se le puede dar a una sola persona.",

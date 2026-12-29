@@ -13,7 +13,7 @@ import { crearAgenteVentanas } from '../src/ventanas.js'
 
 const pedirCjs = createRequire(import.meta.url)
 const { crearAgente } = pedirCjs('../agente-ventanas/ventanas.js')
-const { crearAbiertas } = pedirCjs('../agente-ventanas/abiertas.js')
+const { crearAbiertas, opcionesDe, ordenDe } = pedirCjs('../agente-ventanas/abiertas.js')
 const temporal = () => fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-1543-'))
 
 test('qué se recuerda: aguanta el apagado, olvida lo cerrado a propósito y solo cuenta un reinicio de verdad', () => {
@@ -43,6 +43,19 @@ test('qué se recuerda: aguanta el apagado, olvida lo cerrado a propósito y sol
   a.ver([], new Set())
   assert.deepEqual(a.cerradas(), [])
   assert.equal(crearAbiertas({ archivo, arranque: () => '' }).activo, false)
+})
+
+test('vuelve a abrir con sus opciones, sin guardar llaves ni el primer mensaje (1.54.4)', () => {
+  const partes = {
+    cmdline: ['/x/2.1.358', '--mcp-config', '/x/mcp.json', '--name', 'Mesa ñ', '--remote-control=Mesa', '--model', 'claude-sonnet-5-6', '--session-id', 'zzz', '--dangerously-skip-permissions', '--advisor', "a'; rm -rf /", 'hola, haz esto', ''].join('\0'),
+    environ: ['HOME=/x', 'ANTHROPIC_API_KEY=no-guardar', 'CLAUDE_NOTA_VENTANA=Infra', 'CERROJO_REAL_BIN=/x/2.1.358', ''].join('\0'),
+  }
+  const o = opcionesDe(1, (que) => partes[que])
+  assert.deepEqual(o.args, ['--mcp-config', '/x/mcp.json', '--name', 'Mesa ñ', '--remote-control', 'Mesa', '--model', 'claude-sonnet-5-6'])
+  assert.ok(!/no-guardar|hola|rm -rf|dangerously|zzz/.test(JSON.stringify(o)))
+  assert.equal(ordenDe({ conversacion: 'abc', opciones: o }), "env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_NOTA_VENTANA='Infra' CERROJO_REAL_BIN='/x/2.1.358' claude --mcp-config '/x/mcp.json' --name 'Mesa ñ' --remote-control 'Mesa' --model 'claude-sonnet-5-6' --resume abc")
+  assert.equal(ordenDe({ conversacion: 'abc' }), 'claude --resume abc')
+  assert.equal(opcionesDe(1, () => { throw new Error('ya no existe') }), null)
 })
 
 test('del reinicio a la pantalla: una se abre sola con su conversación y la otra con el botón', async (t) => {
@@ -82,7 +95,7 @@ test('del reinicio a la pantalla: una se abre sola con su conversación y la otr
   const { token } = crearAgenteVentanas(db, { nombre: 'mesa', usuarioId: david })
   let arranque = 'uno'
   const padres = new Map([[100, 50], [200, 60], [50, 1], [60, 1]])
-  const agente = () => crearAgente({ servidor: url, llave: token, tmux, git: async () => { throw new Error('no') }, equipo: 'vps', cuenta: 'mesa', casa, procesos: () => padres, vivo: (p) => padres.has(p), ritmo: { info: 0, reabrir: 0 }, abiertasEn: path.join(casa, 'abiertas.json'), arranque: () => arranque })
+  const agente = () => crearAgente({ servidor: url, llave: token, tmux, git: async () => { throw new Error('no') }, equipo: 'vps', cuenta: 'mesa', casa, procesos: () => padres, opciones: (pid) => (pid === 100 ? { args: ['--model', 'claude-sonnet-5-6'], entorno: {}, sinToken: true } : null), vivo: (p) => padres.has(p), ritmo: { info: 0, reabrir: 0 }, abiertasEn: path.join(casa, 'abiertas.json'), arranque: () => arranque })
   await agente().ciclo()
   // Se reinicia la máquina.
   panes = []
@@ -108,8 +121,24 @@ test('del reinicio a la pantalla: una se abre sola con su conversación y la otr
   assert.equal((await pedir(jefe, 'POST', ruta, { sesiones: ['t-infra'] })).status, 200)
   assert.equal((await cerradas())[0].abriendo, true)
   await nuevo.ciclo()
-  assert.ok(abiertas[1].some((x) => x.includes('claude --resume aaaa-1111-infra;')))
+  assert.ok(abiertas[1].some((x) => x.includes("env -u CLAUDE_CODE_OAUTH_TOKEN claude --model 'claude-sonnet-5-6' --resume aaaa-1111-infra;")))
   assert.ok(!abiertas[1].includes('@labcel'), 'no se hace pasar por una de LabCel')
   await nuevo.ciclo()
   assert.deepEqual(await cerradas(), [])
+
+  // El número de una ventana se puede repetir tras un reinicio: con otro nombre no se escribe (1.54.4).
+  const v = (await pedir(jefe, 'GET', '/api/ventanas')).cuerpo[0].ventanas.find((x) => x.sesion === 't-infra')
+  const teclas = (sesion) => pedir(jefe, 'POST', `/api/ventanas/${c.agenteId}/${v.pane}/teclas`, { tecla: 'Enter', sesion })
+  assert.equal((await teclas('tema')).status, 404)
+  assert.equal((await teclas('t-infra')).status, 200)
+  assert.equal((await teclas()).status, 200, 'una pantalla de antes sigue sirviendo')
+  for (const que of ['conversacion-nueva', 'conversacion-aparte'])
+    assert.equal((await pedir(jefe, 'POST', `/api/ventanas/${c.agenteId}/${v.pane}/${que}`, { titulo: 'x', pedido: 'y', sesion: 'tema' })).status, 404)
+})
+
+test('los avisos internos de Claude Code no salen como mensaje de una persona (1.54.4)', () => {
+  const { mensajesDeLinea } = pedirCjs('../agente-ventanas/ventanas.js')
+  const linea = (content) => JSON.stringify({ type: 'user', uuid: 'u', timestamp: '2026-12-29T00:00:00Z', message: { role: 'user', content } })
+  assert.deepEqual(mensajesDeLinea(linea('<task-notification>\n<task-id>b</task-id></task-notification>')), [])
+  assert.equal(mensajesDeLinea(linea('hola'))[0].texto, 'hola')
 })

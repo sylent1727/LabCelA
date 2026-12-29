@@ -419,6 +419,10 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     if (pane !== undefined && !v) throw Object.assign(new Error('Esa ventana ya no existe'), { codigo: 404 })
     return { e, v }
   }
+  // tmux vuelve a contar desde 0 al reiniciarse: el número que tiene la pantalla puede ser ya el de otra ventana (1.54.4).
+  const misma = (v, sesion) => {
+    if (sesion && sesion !== v.sesion) throw Object.assign(new Error('Esa ventana ya no existe'), { codigo: 404 })
+  }
 
   const api = {
     // Lado agente: entrega lo que ve y recoge lo pendiente.
@@ -908,7 +912,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       if (!ch) return { c: 0, p: 0, cargando: true }
       const pv = pa?.version || 0
       if (Number(c) === ch.version && Number(p) === pv) return null
-      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''), cerrable: v.labcel }
+      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''), cerrable: v.labcel, sesion: v.sesion }
       // La abrió LabCel y Claude no arrancó: lo que dijo la terminal (p. ej. que en ese servidor solo se permite una ventana).
       if (r.sinClaude && v.labcel) r.dijo = loQueDijo(pa?.texto)
       const n = e.primeros?.get(pane)
@@ -973,7 +977,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       return { texto: lineas.join('\n\n'), ficha, ultimo: lineas.filter((l) => l.startsWith('Claude: ')).at(-1)?.slice(8) || '' }
     },
     // Abre una conversación limpia en la misma ventana y carpeta: con Claude cerrado lo abre; abierto y libre, /clear.
-    conversacionNueva(usuario, agenteId, pane, { resumen = '', pedido = '' } = {}) {
+    conversacionNueva(usuario, agenteId, pane, { resumen = '', pedido = '', sesion } = {}) {
+      misma(buscar(agenteId, pane).v, sesion)
       const { e, v } = buscar(agenteId, pane)
       const cerrado = ES_TERMINAL_SOLA.test(v.programa || '')
       if (e.primeros?.has(v.pane)) throw Object.assign(new Error('Ya se está abriendo una conversación nueva aquí'), { codigo: 409 })
@@ -1001,7 +1006,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     },
 
     // Lo mismo, pero en OTRA ventana con su propio título (1.49): la de antes no se toca y puede seguir trabajando.
-    conversacionAparte(usuario, agenteId, pane, { titulo = '', resumen = '', pedido = '' } = {}) {
+    conversacionAparte(usuario, agenteId, pane, { titulo = '', resumen = '', pedido = '', sesion } = {}) {
+      misma(buscar(agenteId, pane).v, sesion)
       const { e, v } = buscar(agenteId, pane)
       const base = nombreDeTitulo(titulo)
       if (!base) throw Object.assign(new Error('Ponle un título a la conversación, para distinguirla en la lista.'), { codigo: 400 })
@@ -1060,8 +1066,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     },
 
     // Lado app: escribir texto o mandar una tecla especial. Queda en la bitácora.
-    teclear(usuario, agenteId, pane, { texto, tecla, chat } = {}) {
+    teclear(usuario, agenteId, pane, { texto, tecla, chat, sesion } = {}) {
       const { e, v } = buscar(agenteId, pane)
+      misma(v, sesion)
       // Desde el Chat solo se le escribe a Claude: con la terminal sola se rechaza (en «Pantalla» sí se teclea directo).
       if (chat && ES_TERMINAL_SOLA.test(v.programa || ''))
         throw Object.assign(new Error(`Claude Code no está abierto en esta ventana (está la terminal sola, «${v.programa}»): el mensaje no se mandó. Ábrelo con «Abrir Claude» o escribe directo en «Pantalla».`), { codigo: 409 })

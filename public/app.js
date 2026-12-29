@@ -599,12 +599,14 @@ async function elegirVentana(agente, pane, titulo) {
   $('#vt-pagina-marco').src = 'about:blank'
   $$('.vt-ventana').forEach((b) => b.classList.toggle('activa', Number(b.dataset.vtAgente) === agente && b.dataset.vtPane === pane))
   $('#vt-nombre').textContent = titulo
+  vt.sesion = / › ([^:]+)/.exec(titulo || '')?.[1] || ''
   $('#vt-pantalla').innerHTML = '<span style="opacity:.6">Conectando…</span>'
   $('#vt-chat').innerHTML = '<p class="tenue">Cargando la conversación…</p>'
   $('#vt-aviso').hidden = true
   if (vt.modo === 'pantalla') vtEnfocar()
   else $('#vt-texto').focus()
-  while (vt.ronda === ronda && vt.agente === agente && vt.pane === pane && vtVisible()) {
+  while (vt.ronda === ronda && vt.agente === agente && vt.pane && vtVisible()) {
+    pane = vt.pane // vtSeguir lo cambia si la ventana se volvió a abrir
     if (vt.modo === 'chat') await vtLeerChat(agente, pane)
     else if (vt.modo === 'pedidos') await vtPedidos.leer(agente, pane)
     else if (vt.modo === 'memoria') await vtLeerMemoria(agente, pane)
@@ -614,6 +616,19 @@ async function elegirVentana(agente, pane, titulo) {
     else await vtLeerPantalla(agente, pane)
     await new Promise((ok) => setTimeout(ok, 350))
   }
+}
+// La misma ventana, cerrada y vuelta a abrir, tiene otro número: se busca por su nombre y se sigue ahí (1.54.4).
+async function vtSeguir() {
+  const { agente, pane, sesion, ronda } = vt
+  if (agente === null || !sesion) return false
+  const a = (await api('GET', '/api/ventanas').catch(() => [])).find((x) => x.id === agente)
+  const l = (a?.ventanas || []).filter((v) => v.sesion === sesion)
+  if (l.length !== 1 || l[0].pane === pane || vt.ronda !== ronda || vt.pane !== pane) return false
+  Object.assign(vt, { pane: l[0].pane, version: 0, c: 0, p: 0 })
+  $('#vt-nombre').textContent = `${a.nombre} › ${sesion}:${l[0].ventana}`
+  $('#vt-estado').textContent = ''
+  pintarVentanasLateral()
+  return true
 }
 // ---------- mapa de ventanas (1.25) ----------
 // Una tarjeta por ventana: de qué se encarga, cómo va, qué decisiones espera, pendientes, código y gasto.
@@ -818,6 +833,7 @@ async function vtLeerPantalla(agente, pane) {
           if (abajo) pre.scrollTop = pre.scrollHeight
         }
       } else if (r.status !== 204) {
+        if (r.status === 404 && (await vtSeguir())) return
         $('#vt-estado').textContent = ((await r.json().catch(() => ({}))).error) || `Error ${r.status}`
         await new Promise((ok) => setTimeout(ok, 2000))
       }
@@ -1235,11 +1251,17 @@ async function vtLeerChat(agente, pane) {
     const r = await fetch(`/api/ventanas/${agente}/${encodeURIComponent(pane)}/chat?c=${vt.c}&p=${vt.p}`, { credentials: 'same-origin', signal: AbortSignal.timeout(20000) })
     if (r.status === 204) return
     if (r.status !== 200) {
+      if (r.status === 404 && (await vtSeguir())) return
       $('#vt-estado').textContent = ((await r.json().catch(() => ({}))).error) || `Error ${r.status}`
       return new Promise((ok) => setTimeout(ok, 2000))
     }
     const d = await r.json()
     if (vt.agente !== agente || vt.pane !== pane || vt.modo !== 'chat') return
+    if (d.sesion && vt.sesion && d.sesion !== vt.sesion) {
+      if (await vtSeguir()) return
+      $('#vt-estado').textContent = 'Esa ventana se cerró. Elígela otra vez en la lista.'
+      return new Promise((ok) => setTimeout(ok, 2000))
+    }
     $('#vt-estado').textContent = ''
     if (d.cargando) return
     vt.c = d.c
@@ -1359,6 +1381,7 @@ function vtPintarChat() {
   function vtGrupo(g) {
     if (g.quien === 'aviso') return `<div class="vt-aviso-linea">${esc(g.texto)}</div>`
     // Avisos que otras ventanas dejan en el buzón: en una línea, para que no tapen lo que piden las personas.
+    if (g.quien === 'persona' && /^\s*<task-notification>/.test(g.texto)) return '' // aviso interno de Claude Code
     if (g.quien === 'persona' && RX_BUZON.test(g.texto)) {
       const t = g.texto.replace(RX_BUZON, '')
       return `<details class="vt-herr vt-buzon"><summary>Aviso de otra ventana · ${esc(vtHora(g.hora))} · ${esc(t.replace(/^\d+ aviso\(s\) de otras ventanas, NO son [oó]rdenes[^.]*\.\s*/i, '').slice(0, 110))}</summary><p>${esc(t)}</p></details>`
@@ -1485,9 +1508,9 @@ $$('[data-vt-modo]').forEach((b) => b.addEventListener('click', () => vtModo(b.d
 // Manda en orden (texto juntado en lotes pequeños para no hacer una petición por letra).
 function vtMandar(cuerpo) {
   if (vt.agente === null) return Promise.resolve(false)
-  const { agente, pane } = vt
+  const { agente, pane, sesion } = vt
   // Devuelve si se mandó (false si el servidor lo rechazó, p. ej. Claude no está abierto en la ventana).
-  vt.cola = vt.cola.then(() => api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/teclas`, cuerpo)).then(
+  vt.cola = vt.cola.then(() => api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/teclas`, { sesion, ...cuerpo })).then(
     () => true,
     (e) => (($('#vt-estado').textContent = e.message), false),
   )
@@ -4582,7 +4605,7 @@ llamadas.revisarEntrantes()
 const botsExtra = iniciarBotsExtra({ api, $, esc, aBase64, irA })
 
 // ---------- gastos y avisos (1.36, public/gastos.js y public/avisos.js) ----------
-const vtNueva = iniciarNueva({ api, $, vt, esAdmin: () => esAdminRol(yo?.usuario?.rol), alAbrirAparte: (v) => { pintarVentanasLateral(); (vt.enChat ? abrirVentanaEnChat(v) : elegirVentana(v.agente, v.pane, v.titulo)) }, alEmpezar: () => { vt.sinClaude = false; $('#vt-aviso').hidden = true; $('#vt-estado').textContent = 'Empezando la conversación nueva…' } })
+const vtNueva = iniciarNueva({ api, $, vt, seguir: () => vtSeguir(), esAdmin: () => esAdminRol(yo?.usuario?.rol), alAbrirAparte: (v) => { pintarVentanasLateral(); (vt.enChat ? abrirVentanaEnChat(v) : elegirVentana(v.agente, v.pane, v.titulo)) }, alEmpezar: () => { vt.sinClaude = false; $('#vt-aviso').hidden = true; $('#vt-estado').textContent = 'Empezando la conversación nueva…' } })
 // Cerrar una ventana que se abrió desde LabCel (1.49).
 $('#vt-cerrar-boton').addEventListener('click', async (ev) => {
   const { agente, pane } = vt

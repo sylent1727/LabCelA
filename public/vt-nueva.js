@@ -1,7 +1,7 @@
 // Empezar una conversación nueva en la carpeta de una ventana (1.46): Claude no vuelve a leer toda la plática de antes;
 // solo recibe un resumen corto (que la persona ve y puede cambiar o quitar) y lo que se le pide ahora. Desde la 1.49 puede
 // ser en OTRA ventana de la misma carpeta, con su título, mientras la de antes sigue trabajando.
-export function iniciarNueva({ api, $, vt, esAdmin, alEmpezar, alAbrirAparte }) {
+export function iniciarNueva({ api, $, vt, esAdmin, alEmpezar, alAbrirAparte, seguir = async () => false }) {
   const caja = $('#vt-nueva-conv')
   let ronda = 0
   const ruta = (que) => `/api/ventanas/${vt.agente}/${encodeURIComponent(vt.pane)}/${que}`
@@ -46,6 +46,17 @@ export function iniciarNueva({ api, $, vt, esAdmin, alEmpezar, alAbrirAparte }) 
     pedido.value = $('#vt-texto').value.trim()
     ;(aparte() ? titulo : pedido).focus()
     $('[data-cancelar]', caja).addEventListener('click', cerrar)
+    // Si la ventana se cerró y se volvió a abrir mientras se llenaba el cuadro, se manda a la de ahora (1.54.4). El 404 llega
+    // antes de hacer nada, así que repetirlo no abre dos.
+    const pedir = async (que, cuerpo) => {
+      const mandar = () => api('POST', ruta(que), { ...cuerpo, sesion: vt.sesion })
+      try {
+        return await mandar()
+      } catch (e) {
+        if (!/ya no existe/.test(e.message) || !(await seguir())) throw e
+        return mandar()
+      }
+    }
     boton.addEventListener('click', async () => {
       boton.disabled = true
       mal.hidden = true
@@ -53,7 +64,7 @@ export function iniciarNueva({ api, $, vt, esAdmin, alEmpezar, alAbrirAparte }) 
         if (aparte()) {
           const agente = vt.agente
           if (!titulo.value.trim()) { titulo.focus(); throw new Error('Ponle un título a la conversación, para distinguirla en la lista.') }
-          const { nombre } = await api('POST', ruta('conversacion-aparte'), { titulo: titulo.value, resumen: resumen.value, pedido: pedido.value })
+          const { nombre } = await pedir('conversacion-aparte', { titulo: titulo.value, resumen: resumen.value, pedido: pedido.value })
           boton.textContent = 'Abriendo la ventana…'
           const v = await esperar(agente, nombre, () => mia === ronda)
           if (mia !== ronda) return
@@ -61,7 +72,7 @@ export function iniciarNueva({ api, $, vt, esAdmin, alEmpezar, alAbrirAparte }) 
           cerrar()
           return alAbrirAparte(v)
         }
-        await api('POST', ruta('conversacion-nueva'), { resumen: resumen.value, pedido: pedido.value })
+        await pedir('conversacion-nueva', { resumen: resumen.value, pedido: pedido.value })
         if (mia !== ronda) return
         $('#vt-texto').value = ''
         cerrar()

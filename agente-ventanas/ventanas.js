@@ -15,7 +15,7 @@ const os = require('os')
 const path = require('path')
 const { execFile, spawn } = require('child_process')
 
-const { crearAbiertas } = require('./abiertas.js')
+const { crearAbiertas, opcionesDe: opcionesDeClaude, ordenDe } = require('./abiertas.js')
 const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
 const LINEAS_HISTORIA = 300
@@ -235,7 +235,7 @@ function mensajesDeLinea(linea) {
       let t = b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
       const comando = t.match(/<command-name>([^<]*)<\/command-name>/)
       if (comando) t = [comando[1], (t.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1]].filter(Boolean).join(' ').trim()
-      else if (/^<(local-command|command-|bash-|user-memory)/.test(t)) return
+      else if (/^<(local-command|command-|bash-|user-memory|task-notification)/.test(t)) return
       if (t) salida.push({ id, quien: 'persona', texto: corto(t), hora })
     } else if (d.type === 'assistant' && b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
       // fin (1.42): 1 = con esto terminó su turno (es la respuesta); 2 = un avance, sigue trabajando.
@@ -1031,7 +1031,7 @@ const TERMINAL_SOLA = /^-?(bash|zsh|sh|fish|dash|ksh|tcsh|csh)$/
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}', '#{@labcel}', '#{@labcel_de}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo, abiertasEn = '', arranque }) {
+function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo, abiertasEn = '', arranque, opciones = opcionesDeClaude }) {
   const abiertas = crearAbiertas({ archivo: abiertasEn, ...(arranque && { arranque }) }) // para volver a abrirlas tras un reinicio (1.54.3)
   let revisoAbiertas = 0
   let reabrio = 0
@@ -1346,7 +1346,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
   function recordarAbiertas() {
     if (!abiertas.activo || Date.now() - revisoAbiertas < CADA_INFO) return
     revisoAbiertas = Date.now()
-    const carpetas = new Map(sesionesClaude(casa, vivo).map((s) => [s.sesion, s.cwd]))
+    const vivas = new Map(sesionesClaude(casa, vivo).map((s) => [s.sesion, s]))
     const con = []
     for (const v of ventanas) {
       if (v.terminalSola) continue
@@ -1354,7 +1354,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       const archivo = enlaces.activo && enlaces.porPane.get(v.pane)
       if (!archivo) continue
       const conversacion = path.basename(archivo, '.jsonl')
-      con.push({ sesion: v.sesion, carpeta: carpetas.get(conversacion) || v.carpeta, conversacion, labcel: v.labcel, de: v.de })
+      con.push({ sesion: v.sesion, carpeta: vivas.get(conversacion)?.cwd || v.carpeta, conversacion, labcel: v.labcel, de: v.de, opciones: opciones(vivas.get(conversacion)?.pid) })
     }
     abiertas.ver(con, new Set(ventanas.map((v) => v.sesion)))
   }
@@ -1364,7 +1364,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
     if (!fs.existsSync(c.carpeta)) throw new Error(`Ya no existe la carpeta de «${c.sesion}»`)
     if (!archivoPorSesion(casa, c.carpeta, c.conversacion)) throw new Error(`No encontré la conversación de «${c.sesion}»`)
     await tmux([
-      'new-session', '-d', '-s', c.sesion, '-x', '200', '-y', '50', '-c', c.carpeta, 'bash', '-lc', `set -m; claude --resume ${c.conversacion}; exec bash -l`,
+      'new-session', '-d', '-s', c.sesion, '-x', '200', '-y', '50', '-c', c.carpeta, 'bash', '-lc', `set -m; ${ordenDe(c)}; exec bash -l`,
       ...(c.labcel ? [';', 'set-option', '-t', c.sesion, '@labcel', '1'] : []),
       ...(c.labcel && c.de ? [';', 'set-option', '-t', c.sesion, '@labcel_de', c.de] : []),
     ])

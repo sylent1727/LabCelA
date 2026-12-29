@@ -9,6 +9,38 @@ const GUARDA_MS = 7 * 24 * 3600000 // lo que se ofrece después de un reinicio
 const MAXIMO = 40
 const ID = /^[\w-]{8,80}$/
 
+// Con qué opciones estaba abierto Claude (1.54.4), para abrirlo igual: su modelo, su nombre, sus conectores. Lista CERRADA: ni
+// el primer mensaje ni una llave del entorno se guardan. pid = el proceso de Claude; leer se puede cambiar (pruebas).
+const CON_VALOR = new Set(['--model', '--advisor', '--name', '--remote-control', '--mcp-config', '--permission-mode'])
+const ENTORNO = ['CLAUDE_NOTA_VENTANA', 'CERROJO_REAL_BIN', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW']
+const SEGURO = /^[\p{L}\p{N} ._\/@:+-]{1,300}$/u
+function opcionesDe(pid, leer = (que) => fs.readFileSync(`/proc/${pid}/${que}`, 'utf8')) {
+  try {
+    const argv = leer('cmdline').split('\0').filter(Boolean)
+    const args = []
+    for (let i = 1; i < argv.length; i++) {
+      const [k, pegado] = argv[i].split(/=(.*)/s)
+      if (!CON_VALOR.has(k)) continue
+      const v = pegado ?? argv[i + 1]
+      if (v && !v.startsWith('-') && SEGURO.test(v)) args.push(k, v)
+    }
+    const pares = leer('environ').split('\0').map((x) => x.split(/=(.*)/s))
+    const entorno = Object.fromEntries(pares.filter(([k, v]) => ENTORNO.includes(k) && SEGURO.test(v || '')).map(([k, v]) => [k, v]))
+    return { args, entorno, sinToken: !pares.some(([k]) => k === 'CLAUDE_CODE_OAUTH_TOKEN') }
+  } catch {
+    return null
+  }
+}
+const comillas = (t) => `'${String(t).replace(/'/g, `'\\''`)}'`
+function ordenDe(c) {
+  const o = c.opciones || {}
+  const entorno = Object.entries(o.entorno || {}).filter(([k, v]) => ENTORNO.includes(k) && SEGURO.test(v)).map(([k, v]) => `${k}=${comillas(v)}`)
+  const args = []
+  for (let i = 0; i + 1 < (o.args || []).length; i += 2) if (CON_VALOR.has(o.args[i]) && SEGURO.test(o.args[i + 1])) args.push(o.args[i], comillas(o.args[i + 1]))
+  const antes = [...(o.sinToken ? ['-u CLAUDE_CODE_OAUTH_TOKEN'] : []), ...entorno]
+  return [...(antes.length ? ['env', ...antes] : []), 'claude', ...args, '--resume', c.conversacion].join(' ')
+}
+
 // Cambia cada vez que arranca la máquina. '' = no se sabe (Mac o Windows): entonces no se hace nada.
 function arranqueReal() {
   try {
@@ -54,7 +86,7 @@ function crearAbiertas({ archivo = '', arranque = arranqueReal, ahora = () => Da
       const antes = JSON.stringify([d.ventanas, d.cerradas])
       for (const v of conClaude.filter(buena)) {
         vistas.set(v.sesion, ahora())
-        const limpia = { sesion: v.sesion, carpeta: v.carpeta, conversacion: v.conversacion, labcel: !!v.labcel, de: v.de || '' }
+        const limpia = { sesion: v.sesion, carpeta: v.carpeta, conversacion: v.conversacion, labcel: !!v.labcel, de: v.de || '', ...(v.opciones && { opciones: v.opciones }) }
         const i = d.ventanas.findIndex((x) => x.sesion === v.sesion)
         if (i < 0) d.ventanas.push(limpia)
         else d.ventanas[i] = limpia
@@ -82,4 +114,4 @@ function crearAbiertas({ archivo = '', arranque = arranqueReal, ahora = () => Da
   }
 }
 
-module.exports = { crearAbiertas, arranqueReal }
+module.exports = { crearAbiertas, opcionesDe, ordenDe, arranqueReal }

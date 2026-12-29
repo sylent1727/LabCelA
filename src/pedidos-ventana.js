@@ -7,7 +7,7 @@ export const MAX_PEDIDOS = 30
 const FILA_MS = 12 * 3600e3 // un mensaje mandado que todavía no aparece en la conversación
 const PARADO_MS = 2 * 60e3
 export const RX_BUZON = /^\s*\[buz[oó]n\]/i
-const RX_AUTOMATICO = /^\s*\[LabCel · (relevo|página)\]/i
+const RX_AUTOMATICO = /^\s*(\[LabCel · (relevo|página)\]|<task-notification>)/i
 const RX_INTERRUMPIDO = /^\s*\[Request interrupted/i
 export const RX_PROYECTO = /^\[Proyecto ([^\]·]+) · ([^\]]+)\]\s*/
 const junto = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 300)
