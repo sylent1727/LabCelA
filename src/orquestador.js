@@ -21,6 +21,7 @@ import { campoEnVivo } from './vivo.js'
 import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
 import { registrar } from './db.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
+import { puedeSeccion } from './secciones.js'
 
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
@@ -36,6 +37,7 @@ export const DESCRIPCION_GRUPOS = [
   '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos, abrir programas, y ver la pantalla y usar sus apps con clic y teclado.',
   '- whatsapp: chats de WhatsApp: los de su puesto o el suyo propio («mi WhatsApp», abierto en su panel Navegador). Ver chats, leer y enviar (enviar pide su sí).',
   '- apis: apps de la empresa por API.',
+  '- tareas: SUS TAREAS PROGRAMADAS («Mis tareas»): ver, crear o cambiar lo que LabCel hace solo ciertos días a cierta hora.',
   '- asistentes: preguntarle a un asistente o a una ventana del servidor (Claude Code que lleva un proyecto o área: pendientes, avances, lo que hizo, por qué su sistema hizo algo, p. ej. un CRM) o PROPONER mandar a su terminal algo para revisar, construir o cambiar (la persona lo confirma).',
   'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
 ].join('\n')
@@ -61,6 +63,18 @@ const MAX_ENTREGA_OBRERO = 2500
 const RX_PIDE_PERMISO = /¿(?![^?]*(qu[eé] (correo|texto|n[uú]mero|asunto|mensaje|direcci|cuenta|chat|dice|le )|qui[eé]n|cu[aá]l|cu[aá]ndo|d[oó]nde))[^?¿]{0,120}\b(me autorizas?|autorizas?|autoriza que|me das (tu |el |la )?(permiso|autorizaci[oó]n|visto bueno|s[ií])|procedo|confirmas?|(quieres|deseas) que (lo|la|te lo|le)? ?(env[ií]e|mande|publique)|(lo|la) (env[ií]o|mando|publico))(?![\wáéíóúñ])[^?¿]{0,120}\?\s*$/i
 const RX_PIDE_ENVIAR = /(^|[^\wáéíóúñ])(m[aá]nda(le|les|lo|la|me|selo|sela|r|rle|rles|rlo|rla)?|mandes|env[ií]a(le|les|lo|la|me|selo|sela|r|rle|rles|rlo|rla)?|env[ií]es|publ[ií]ca(lo|la|r|rlo|rla)?|autorizo|autorizado|s[ií])(?![\wáéíóúñ])/i
 const RX_SOLO_BORRADOR = /\b(borrador|sin (enviar|mandar|publicar)|no (lo |la |le )?(env[ií]es|mandes|publiques)|antes de (enviar|mandar|publicar)|primero (ens[eé][nñ]ame|mu[eé]strame|p[aá]same))/i
+// «Mis tareas» (1.46): la tarea corre sola. La última línea dice cómo terminó; se quita de lo que ve la persona.
+const NOTA_TAREA = [
+  '(Es una tarea programada de esta persona y corre sola: no hay nadie contestando. No hagas preguntas; haz todo lo que puedas y di qué faltó.',
+  'Si hay que mandar, publicar o borrar algo que las instrucciones piden, inténtalo: LabCel espera el sí de la persona.',
+  'Si una página pide iniciar sesión, no escribas usuario ni contraseña aunque vengan en las instrucciones: detente y di en qué página falta entrar.',
+  'Al final de tu entrega pon UNA línea sola: «RESULTADO: bien», «RESULTADO: falta_sesion» o «RESULTADO: incompleto».)',
+].join('\n')
+const RX_RESULTADO = /^[ \t*_>«"]*RESULTADO[*_]*:[ \t*_]*(bien|falta[_ ]sesi[oó]n|incompleto)\b.*$/gim
+export function estadoDeTarea(texto) {
+  const dicho = [...String(texto).matchAll(RX_RESULTADO)].at(-1)?.[1].toLowerCase()
+  return { texto: String(texto).replace(RX_RESULTADO, '').trim(), estado: !dicho ? 'revisar' : dicho === 'incompleto' ? 'incompleto' : dicho === 'bien' ? 'bien' : 'falta_sesion' }
+}
 export const pidePermisoPorEscrito = (respuesta, peticion) =>
   RX_PIDE_PERMISO.test(String(respuesta || '').trim()) && RX_PIDE_ENVIAR.test(String(peticion || '')) && !RX_SOLO_BORRADOR.test(String(peticion || ''))
 const AVISO_USA_EL_BOTON =
@@ -155,6 +169,7 @@ export const SYSTEM_ASISTENTE = [
 const MARCA_NO_SE = /^\s*NO_SE\b/
 
 export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSkills, navegador, puente, espacioDe, whatsapp = null, conectores = null, lector = null, ventanas = null, config = {} }) {
+  let tareas = null // «Mis tareas» (src/tareas.js); se pone después porque ellas usan este orquestador
   const instrucciones = (config.instrucciones || '').trim()
   const skillsUsuario = (usuario) => {
     const propias = skillsDe(db, usuario, obtenerSkills())
@@ -169,7 +184,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
   // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
   const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
-  const extrasDe = (usuario) => ({ whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  const extrasDe = (usuario) => ({ tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -248,10 +263,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   }
 
   // ---------- contexto compacto ----------
-  function contexto(usuario, conversacion, texto, ahorro = false) {
+  // sinPlatica: una tarea programada empieza siempre limpia, sin lo que pasó las veces anteriores.
+  function contexto(usuario, conversacion, texto, ahorro = false, sinPlatica = false) {
     const recientes = db
       .prepare('SELECT id, rol, texto FROM mensajes WHERE conversacion_id = ? ORDER BY id DESC LIMIT ?')
-      .all(conversacion.id, ahorro ? AHORRO.turnos : TURNOS_RECIENTES)
+      .all(conversacion.id, sinPlatica ? 0 : ahorro ? AHORRO.turnos : TURNOS_RECIENTES)
       .reverse()
     const ultimoUsuario = recientes.filter((m) => m.rol === 'user').at(-1)?.texto || ''
     const k = config.trozos ?? 5
@@ -266,12 +282,14 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const wa = puestosWa(usuario)
     if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}`)
     else if (miWa(usuario) === 'propio') partes.push('WhatsApp: usa el suyo propio («mío»), de la pestaña WhatsApp.')
+    const suyas = !sinPlatica && extrasDe(usuario).tareas ? tareas.nombres(usuario) : []
+    if (suyas.length) partes.push(`Sus tareas programadas: ${suyas.join(', ')}`)
     const apps = appsDe(usuario)
     if (apps.length) partes.push(`Apps de la empresa conectadas:\n${conectores.indicePara(usuario)}`)
     // Lo que se sabe de las terminales del equipo (sin preguntarles ni usar el modelo).
     const proyectos = textoProyectos(db, usuario, { max: ahorro ? 1500 : 3000 })
     if (proyectos) partes.push(proyectos)
-    if (conversacion.resumen) partes.push(`Resumen de la plática hasta ahora:\n${conversacion.resumen}`)
+    if (conversacion.resumen && !sinPlatica) partes.push(`Resumen de la plática hasta ahora:\n${conversacion.resumen}`)
     if (recientes.length) {
       partes.push(
         'Últimos mensajes:\n' +
@@ -305,7 +323,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   // ---------- obrero con herramientas ----------
   // alTexto (opcional): la entrega final se va mostrando mientras se escribe. Si en un paso el obrero decide usar
   // herramientas, lo que alcanzó a escribir se borra (alTexto(null)).
-  async function correrObrero({ usuario, conversacionId, tarea, emitir, pedirAprobacion, etiqueta, maxPasos = MAX_PASOS_OBRERO, alTexto }) {
+  async function correrObrero({ usuario, conversacionId, tarea, emitir, pedirAprobacion, etiqueta, maxPasos = MAX_PASOS_OBRERO, alTexto, programada = null }) {
     const disponibles = skillsUsuario(usuario)
     const textosSkills = (tarea.skills || [])
       .map((n) => disponibles.find((s) => s.nombre === n))
@@ -316,13 +334,15 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const grupos = [...(tarea.grupos || [])]
     if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo) || HABLA_DE_WEB.test(tarea.objetivo))) grupos.push('pc')
     if (!grupos.includes('navegador') && usuario.puede_navegador && HABLA_DE_WEB.test(tarea.objetivo) && !HABLA_DE_SU_PC.test(tarea.objetivo)) grupos.push('navegador')
-    const herramientas = herramientasPara(usuario, grupos, extrasDe(usuario))
+    // Una tarea programada no puede crear ni cambiar tareas: lo que lea en una página no debe poder dejar algo corriendo.
+    const herramientas = herramientasPara(usuario, grupos, { ...extrasDe(usuario), ...(programada ? { tareas: 0 } : {}) })
     const usa = (g) => herramientas.some((h) => h.grupo === g)
     let system = SYSTEM_OBRERO + (textosSkills.length ? `\n\n${textosSkills.join('\n\n')}` : '')
     if (usa('whatsapp')) {
       const puestos = puestosWa(usuario).map((p) => p.nombre)
       system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(miWa(usuario) ? [`«mío» (su propio WhatsApp, ${miWa(usuario) === 'propio' ? 'el que vinculó en la pestaña WhatsApp' : 'abierto en su panel Navegador'}; es el de «mi WhatsApp»)`] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
+    if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
       const propios = asistentesDe(db, usuario)
@@ -334,7 +354,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const conFecha = tarea.objetivo.includes('FECHA: hoy es') ? '' : `\n\n${fechaHora()}`
     const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}${conFecha}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
     const ctx = {
-      db, usuario, navegador, puente, espacio: espacioDe(usuario), carpetaTickets: config.obtenerCarpetaTickets?.() || config.carpeta_tickets, carpetasSkills, whatsapp, conectores, lector,
+      db, usuario, navegador, puente, tareas, espacio: espacioDe(usuario), carpetaTickets: config.obtenerCarpetaTickets?.() || config.carpeta_tickets, carpetasSkills, whatsapp, conectores, lector,
       consultarAsistente: async (nombre, pregunta, aFondo) => {
         const a = asistenteOVentana(db, usuario, nombre, ventanas ? ventanas.lista() : [])
         const r = await responderAsistente({ usuario, conversacionId, asistente: a, pregunta, fondo: !!aFondo, emitir: (ev) => ev.tipo === 'estado' && emitir(ev) })
@@ -342,6 +362,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       },
       // No manda nada: deja en el chat un botón para que la persona revise y confirme (1.27).
       proponerSolicitud: (nombre, texto) => {
+        if (programada) return 'En una tarea programada no se pueden mandar solicitudes a una terminal: ponlo en tu entrega para que la persona lo decida.'
         const a = asistenteOVentana(db, usuario, nombre, ventanas ? ventanas.lista() : [])
         if (!a.tareas) return `«${a.nombre}» no acepta solicitudes desde LabCel. Dile a la persona que se lo pida a un administrador.`
         texto = String(texto || '').trim().slice(0, 8000)
@@ -356,7 +377,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     // Usar una app de la PC (abrir, mirar, clic, escribir, volver a mirar) lleva más pasos que el tope de ahorro.
     if (usa('pc')) maxPasos = Math.max(maxPasos, MAX_PASOS_OBRERO)
+    let motivoFin = 'Se acabaron tus pasos'
     for (let paso = 0; paso < maxPasos; paso++) {
+      if (programada?.parar()) { motivoFin = 'La persona detuvo la tarea'; break }
+      if (programada && gasto >= programada.tope) { motivoFin = 'Se llegó al tope de gasto de esta tarea'; break }
+      if (programada) emitir({ tipo: 'estado', texto: `Paso ${paso + 1}…` })
       const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000, alTexto })
       gasto += anotar(usuario, conversacionId, 'obrero', r)
       if (!r.llamadas.length && !avisado && paso + 1 < maxPasos && (usa('navegador') || usa('pc') || usa('whatsapp')) && pidePermisoPorEscrito(r.texto, tarea.peticion || tarea.objetivo)) {
@@ -391,7 +416,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           const detalle = h.detalleAutorizacion ? h.detalleAutorizacion(c.args) : motivo
           const contenido = motivo && RX_MANDA.test(motivo) && /^(navegador|pc)_(clic|tecla|teclear|escribir)$/.test(c.nombre) ? escrito.slice(-6).join('\n\n').slice(-1500) : ''
           const propio = !!motivo && !!h.esPropio?.(c.args, ctx)
-          if (motivo && !(await pedirAprobacion(motivo, { conversacionId, propio, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle: contenido ? `${detalle}\n\n${contenido}` : detalle, contenido }))) {
+          if (motivo && !(await pedirAprobacion(motivo, { conversacionId, propio, detallePropio: h.detallePropio, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle: contenido ? `${detalle}\n\n${contenido}` : detalle, contenido }))) {
             throw new Error('La persona NO aprobó esta acción. No la hagas; informa.')
           }
           salida = recortar(await h.ejecutar(c.args, ctx))
@@ -405,7 +430,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       }
     }
     // Se acabaron los pasos: pide la entrega con lo que haya.
-    mensajes.push({ rol: 'user', texto: 'Se acabaron tus pasos. Entrega ya lo que tengas y di qué faltó.' })
+    mensajes.push({ rol: 'user', texto: `${motivoFin}. Entrega ya lo que tengas y di qué faltó.${programada ? ' Termina con la línea «RESULTADO: incompleto».' : ''}` })
     const r = await obrero.chat({ system, mensajes, herramientas, sinHerramientas: true, maxTokens: 1500, alTexto })
     gasto += anotar(usuario, conversacionId, 'obrero', r)
     return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
@@ -445,7 +470,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       if (puente?.usadaDesde?.(args.usuario.id, desde)) puente.enviar(args.usuario.id, { tipo: 'fin_tanda' }).catch(() => {})
     }
   }
-  async function preguntarSinAviso({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, sinGuardadas = false, emitir = () => {}, pedirAprobacion = async () => false }) {
+  async function preguntarSinAviso({ usuario, conversacionId, texto, adjuntos = [], voz = false, fondo = false, sinGuardadas = false, tarea = null, emitir = () => {}, pedirAprobacion = async () => false }) {
     const tope = usuario.tope_diario_usd
     if (tope > 0 && gastoHoy(usuario.id) >= tope) {
       const aviso = `Llegaste a tu tope de hoy (${tope} USD). Pídele al administrador que lo suba o espera a mañana.`
@@ -467,7 +492,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
 
     // 0) Respuesta guardada por la empresa (precios, horarios, políticas): sin modelo, no gasta, siempre igual.
-    const guardadas = fondo || sinGuardadas || !guardadasActivas() ? { directa: null, parecidas: [] } : buscarGuardadas(db, usuario, texto)
+    const guardadas = fondo || sinGuardadas || tarea || !guardadasActivas() ? { directa: null, parecidas: [] } : buscarGuardadas(db, usuario, texto)
     if (guardadas.directa && !adjuntos.length) {
       const g = guardadas.directa
       guardarPregunta()
@@ -480,7 +505,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
 
     // Saludos, gracias, «ok»: sin modelo, no gasta.
-    const trivial = ahorro && !adjuntos.length ? respuestaTrivial(texto, usuario.nombre) : null
+    const trivial = ahorro && !tarea && !adjuntos.length ? respuestaTrivial(texto, usuario.nombre) : null
     if (trivial) {
       guardarPregunta()
       db.prepare('INSERT INTO mensajes (conversacion_id, rol, texto) VALUES (?, ?, ?)').run(conv.id, 'assistant', trivial)
@@ -491,10 +516,10 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
 
     const oficiales = bloqueGuardadas(guardadas.parecidas)
-    const ctxTexto = [oficiales, contexto(usuario, conv, texto, ahorro)].filter(Boolean).join('\n\n')
+    const ctxTexto = [oficiales, contexto(usuario, conv, texto, ahorro, !!tarea)].filter(Boolean).join('\n\n')
     guardarPregunta()
     const listaSkills = skillsUsuario(usuario)
-    const nota = voz ? NOTA_VOZ : ahorro ? `\n\n(${NOTA_BREVE})` : ''
+    const nota = tarea ? `\n\n${NOTA_TAREA}` : voz ? NOTA_VOZ : ahorro ? `\n\n(${NOTA_BREVE})` : ''
     const entrada = `${ctxTexto ? `CONTEXTO\n${ctxTexto}\n\n` : ''}${fechaHora()}\n\nPETICIÓN DE ${usuario.nombre.toUpperCase()}:\n${texto}${bloqueAdjuntos(adjuntos, ahorro ? AHORRO.maxAdjuntos : MAX_ADJUNTOS)}${nota}`
     let gasto = 0
     let final = ''
@@ -515,7 +540,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     let ruta = { ruta: 'cabeza', grupos: [], skills: [] }
     let respuestaTriaje = ''
-    if (modoActual() !== 'siempre_cabeza' && !fondo) {
+    if (tarea || (modoActual() !== 'siempre_cabeza' && !fondo)) {
       emitir({ tipo: 'estado', texto: ahorro ? 'Pensando…' : 'Clasificando…' })
       try {
         const t = await obrero.chat({
@@ -541,7 +566,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         // si el triaje falla, decide la cabeza (en ahorro, un obrero)
       }
       // En ahorro, Claude solo con «A fondo»: lo que iría a la cabeza lo hace un obrero con herramientas.
-      if (ahorro && ruta.ruta === 'cabeza') {
+      // Una tarea programada siempre la hace un obrero: corre todos los días y tiene que salir barata.
+      if (tarea) {
+        ruta = { ruta: 'herramientas', grupos: ruta.grupos.filter((g) => g !== 'tareas'), skills: ruta.skills }
+        respuestaTriaje = ''
+      } else if (ahorro && ruta.ruta === 'cabeza') {
         ruta = { ruta: 'herramientas', grupos: ruta.grupos, skills: ruta.skills }
         emitir({ tipo: 'estado', texto: `Modo ahorro: lo resuelve ${nombreObrero()}. Para Claude, usa «A fondo».` })
       }
@@ -571,13 +600,15 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           peticion: texto,
           grupos: ruta.grupos.length ? ruta.grupos : ['conocimiento'],
           skills: ruta.skills,
-          entrega: ahorro ? 'respuesta directa y corta para la persona' : 'respuesta directa para la persona',
+          entrega: tarea ? 'el resultado de la tarea para la persona, y al final la línea RESULTADO' : ahorro ? 'respuesta directa y corta para la persona' : 'respuesta directa para la persona',
         },
         emitir,
         pedirAprobacion,
         etiqueta: 1,
-        maxPasos: ahorro ? AHORRO.maxPasos : MAX_PASOS_OBRERO,
+        maxPasos: tarea ? tarea.pasos : ahorro ? AHORRO.maxPasos : MAX_PASOS_OBRERO,
         alTexto: vivo,
+        // Su tope por vez, o lo que le quede del día si es menos.
+        programada: tarea && { parar: tarea.parar, tope: tope > 0 ? Math.min(tarea.tope, Math.max(0, tope - gastoHoy(usuario.id))) : tarea.tope },
       })
       gasto += r.gasto
       final = r.texto
@@ -642,13 +673,15 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       }
     }
 
+    let estado
+    if (tarea) ({ texto: final, estado } = estadoDeTarea(final))
     final = final || '(sin respuesta)'
     db.prepare('INSERT INTO mensajes (conversacion_id, rol, texto) VALUES (?, ?, ?)').run(conv.id, 'assistant', final)
     emitir({ tipo: 'respuesta', texto: final })
     emitir({ tipo: 'uso', usd: Number(gasto.toFixed(5)), hoy: Number(gastoHoy(usuario.id).toFixed(4)), ruta: ruta.ruta })
     conv = db.prepare('SELECT * FROM conversaciones WHERE id = ?').get(conv.id)
     comprimirSiHaceFalta(usuario, conv).catch(() => {})
-    return { texto: final, gasto, ruta: ruta.ruta }
+    return { texto: final, gasto, ruta: ruta.ruta, ...(tarea ? { estado } : {}) }
   }
 
   // Una sola llamada barata al obrero, sin herramientas (resúmenes y borradores de WhatsApp). Cuenta en el consumo.
@@ -736,7 +769,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     return { ...r, ruta: 'asistente' }
   }
 
-  return { preguntar, gastoHoy, correrObrero, llamadaSimple, responderAsistente, preguntarAsistente }
+  return { ponerTareas: (t) => (tareas = t), preguntar, gastoHoy, correrObrero, llamadaSimple, responderAsistente, preguntarAsistente }
 }
 
 // Algunos modelos (p. ej. por OpenRouter) envuelven el JSON en ```json o le ponen texto alrededor.

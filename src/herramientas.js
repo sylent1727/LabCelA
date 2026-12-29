@@ -16,6 +16,7 @@ const CHAT_WA = 'nombre del chat como sale en WhatsApp, o el número de teléfon
 const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si una persona y un grupo se llaman igual: «grupo» SOLO si la persona dijo «al grupo»; si no, persona' }
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'
 import { listarTickets, leerTicket } from './tickets.js'
+import { textoCuando } from './tareas.js'
 
 export const MAX_RESULTADO = 4000
 
@@ -569,6 +570,44 @@ export const HERRAMIENTAS = [
     parametros: obj({ asistente: s('nombre del asistente'), texto: s('la solicitud completa') }, ['asistente', 'texto']),
     ejecutar: async ({ asistente, texto }, ctx) => ctx.proponerSolicitud(asistente, texto),
   },
+  // ---------- tareas programadas de la persona (src/tareas.js) ----------
+  {
+    nombre: 'tareas_ver',
+    grupo: 'tareas',
+    descripcion: 'Las tareas programadas de la persona: id, cuándo corren, sus instrucciones completas y cómo salió la última vez.',
+    parametros: { type: 'object', properties: {} },
+    ejecutar: async (_a, ctx) => {
+      const { tareas } = ctx.tareas.lista(ctx.usuario)
+      if (!tareas.length) return 'No tiene tareas programadas.'
+      return recortar(tareas.map((t) => `#${t.id} «${t.nombre}» · ${t.cuando}${t.activa ? '' : ' · EN PAUSA'}${t.corridas[0] ? ` · última vez: ${t.corridas[0].estado_txt}: ${t.corridas[0].resumen.slice(0, 300)}` : ' · no ha corrido'}\nInstrucciones:\n${t.texto}`).join('\n\n'), 14000)
+    },
+  },
+  {
+    nombre: 'tarea_guardar',
+    grupo: 'tareas',
+    descripcion: 'Crea una tarea programada, o cambia una si pones su id (lo que no mandes se queda igual). Le pide el sí a la persona.',
+    parametros: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'Solo para cambiar una que ya existe (de tareas_ver)' },
+        nombre: { type: 'string' },
+        instrucciones: { type: 'string', description: 'Completas: qué hacer, en qué páginas, qué entregar. Sin contraseñas.' },
+        dias: { type: 'array', items: { type: 'string', enum: ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'] } },
+        horas: { type: 'array', items: { type: 'string' }, description: 'De 24 horas, p. ej. ["08:30"]' },
+        activa: { type: 'boolean', description: 'false = en pausa' },
+      },
+    },
+    peligro: ({ id, instrucciones, ...a }, ctx) => {
+      const t = ctx.tareas.revisar(ctx.usuario, { ...a, texto: instrucciones }, id)
+      return `${id ? 'Cambiar' : 'Crear'} la tarea programada «${t.nombre}» (${textoCuando(t)}${t.activa ? '' : ', en pausa'}).\n\n${t.texto.slice(0, 1500)}${t.texto.length > 1500 ? '…' : ''}`
+    },
+    esPropio: () => true, // es suya: el sí lo da ella aunque no pueda autorizar otras cosas
+    detallePropio: 'Guardar una de sus tareas programadas',
+    ejecutar: async ({ id, instrucciones, ...a }, ctx) => {
+      const t = ctx.tareas.guardar(ctx.usuario, { ...a, texto: instrucciones }, id)
+      return `Guardada «${t.nombre}»: ${t.cuando}. Está en «Mis tareas».${t.tapado ? ' Se quitó algo que parecía contraseña: díselo.' : ''}`
+    },
+  },
 ]
 
 // ---------- pantalla de la PC ----------
@@ -616,7 +655,7 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes']
+export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes', 'tareas']
 
 // extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar, asistentes: nº de asistentes }
 export function herramientasPara(usuario, grupos, extras = {}) {
@@ -628,5 +667,6 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!extras.apis) permitidos.delete('apis')
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')
+  if (!extras.tareas) permitidos.delete('tareas')
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

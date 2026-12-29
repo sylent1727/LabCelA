@@ -4,11 +4,13 @@ import { leerZip, chatsDeClaudeAi } from './zip.js'
 import { ansiAHtml, teclaDeEvento } from './ansi.js'
 import { abrirMicrofono, escucharTurno, crearVozAlta, abrirCamara, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
 import { iniciarLlamadas } from './llamadas.js'
-import { chipsSecciones, elegidasDe, menuDe } from './puestos-secciones.js'
+import { chipsPersona, chipsSecciones, elegidasDe, menuDe } from './puestos-secciones.js'
 import { iniciarBotsExtra } from './bots-extra.js'
 import { iniciarPedidos, RX_BUZON } from './vt-pedidos.js'
 import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupos.js'
 import { botonesPerfil, campoCiudades, campoPc, leerCiudades, lineaCiudad, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
+import { iniciarNueva } from './vt-nueva.js'
+import { iniciarTareas } from './tareas.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
 const escritorio = window.labcel || null
@@ -43,6 +45,7 @@ Object.assign(ICONOS, {
   whatsapp: '<path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.6-4.3a8.5 8.5 0 1 1 15.4-4.7z"/><path d="M9 9c0 3.5 2.5 6 6 6"/>',
   gastos: '<circle cx="12" cy="12" r="9"/><path d="M15 9.2c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2.1 0 3 6 1.4 6 4.4 0 1.3-1.3 2.1-3 2.1-1.5 0-2.6-.6-3.1-1.6M12 6v12"/>',
   engrane: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/><circle cx="12" cy="12" r="4"/>',
+  reloj: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   codigo: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
 })
 const icono = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS[n] || ''}</svg>`
@@ -179,7 +182,7 @@ function pintarGastoHoy(usd, tope) {
     <span class="medidor${parte >= 1 ? ' mal' : ''}"><span style="width:${Math.min(100, Math.round(parte * 100))}%"></span></span>${parte >= 1 ? '<span>Se reinicia a medianoche.</span>' : ''}`
 }
 
-// Cada quien ve las secciones de su puesto (1.41). Si le quitaron la que tenía abierta, regresa al Chat.
+// Cada quien ve las secciones de su puesto (1.41) o las que se eligieron para esa persona (1.46). Si le quitaron la que tenía abierta, regresa al Chat.
 function pintarMenu() {
   const menu = menuDe(yo)
   for (const [p, si] of Object.entries(menu)) $(`.pestanas button[data-pestana="${p}"]`).hidden = !si
@@ -241,6 +244,7 @@ async function arrancar() {
   relojAprobaciones = setInterval(actualizarAprobaciones, 10000)
   mostrarResumenWa() // no bloquea: aparece cuando esté listo
   avisos.revisar()
+  if (conMisTareas()) tareas.vigilar()
 }
 
 async function actualizarAprobaciones() {
@@ -265,7 +269,7 @@ async function actualizarAprobaciones() {
 // ---------- pestañas ----------
 const irA = (pestana) => $(`.pestanas button[data-pestana="${pestana}"]:not([hidden])`)?.click()
 // Menú de la izquierda (1.36): cada sección con su icono; lo que se usa menos va en «Más», que recuerda si quedó abierto.
-for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
+for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', tareas: 'reloj', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
   const b = $(`.pestanas button[data-pestana="${p}"]`)
   b.innerHTML = `${icono(i)}<span>${b.textContent}</span>`
 }
@@ -305,6 +309,7 @@ $$('.pestanas button[data-pestana]').forEach((b) =>
     if (b.dataset.pestana === 'dev') abrirDev()
     if (b.dataset.pestana === 'pc') refrescarYo()
     if (b.dataset.pestana === 'bots') { abrirBots(); botsExtra.abrir() }
+    if (b.dataset.pestana === 'tareas') tareas.abrir()
     if (b.dataset.pestana === 'gastos') gastosEquipo.abrir()
     if (['bots', 'gastos'].includes(b.dataset.pestana)) avisos.cerrar()
     if (b.dataset.pestana === 'llamadas') llamadas.abrir()
@@ -570,6 +575,7 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
+  if (vt.agente !== agente || vt.pane !== pane) vtNueva.cerrar()
   const ronda = (vt.ronda = (vt.ronda || 0) + 1) // una sola vuelta de lectura a la vez (aunque se elija la misma otra vez)
   vt.resaltar = null
   vt.verMapa = false
@@ -1376,12 +1382,23 @@ function vtResaltar(caja) {
   return true
 }
 // Abajo del chat: si Claude está trabajando (con botón para detenerlo) o si pregunta algo con opciones (permiso, elegir).
-function vtPintarAviso({ trabajando, pregunta, sinClaude, programa }) {
+function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, regresa }) {
   const caja = $('#vt-aviso')
+  if (regresa) {
+    if (!$('#vt-texto').value.trim()) $('#vt-texto').value = regresa
+    $('#vt-estado').textContent = 'No pude mandar el primer mensaje: revisa «Pantalla» y mándalo tú. Te lo dejé abajo.'
+  }
+  if (empezando && !pregunta) {
+    if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
+    caja.innerHTML = 'Abriendo la conversación nueva… en cuanto Claude esté listo se manda tu mensaje.'
+    caja.hidden = false
+    return
+  }
   if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
   if (vt.sinClaude) {
-    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> Está la terminal sola («${esc(programa || 'bash')}»): lo que ves abajo es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude.<div class="fila"><button type="button" class="primario" data-vt-abrir-claude>Abrir Claude y seguir la conversación</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
+    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> Está la terminal sola («${esc(programa || 'bash')}»): lo que ves arriba es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude. Una nueva gasta menos: Claude solo lee un resumen; seguir la de antes le hace leer toda la plática.<div class="fila"><button type="button" class="primario" data-vt-abrir-nueva>Empezar una conversación nueva</button><button type="button" data-vt-abrir-claude>Seguir la de antes</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
     caja.hidden = false
+    $('[data-vt-abrir-nueva]', caja).addEventListener('click', vtNueva.abrir)
     $('[data-vt-abrir-claude]', caja).addEventListener('click', () => {
       // claude --continue = abre Claude Code en la carpeta de la ventana con su conversación más reciente.
       vtMandar({ texto: 'claude --continue' })
@@ -2811,8 +2828,8 @@ async function adminUsuarios(c) {
         <label><input type="checkbox" name="puede_autorizar"> puede autorizar</label>
         <button class="primario">Crear</button>
       </form></div>
-    <div class="tarjeta"><h3>Usuarios</h3><p class="tenue">Clic en un paquete o skill para darlo/quitarlo.</p>
-      <table><thead><tr><th>Usuario</th><th>Tope/día</th><th>Hoy</th><th>Permisos</th><th>Paquetes de conocimiento</th><th>Skills</th></tr></thead>
+    <div class="tarjeta"><h3>Usuarios</h3><p class="tenue">En «Puede ver» elige qué partes de LabCel usa cada quien: lo que elijas aquí manda sobre su puesto. Ventanas y Administración son solo de administradores. El WhatsApp no se elige aquí: es el de su puesto o, sin puesto, el suyo. Clic en un paquete o skill para darlo o quitarlo.</p>
+      <table><thead><tr><th>Usuario</th><th>Tope/día</th><th>Hoy</th><th>Puede ver</th><th>Paquetes de conocimiento</th><th>Skills</th></tr></thead>
       <tbody>${usuarios
         .map(
           (u) => `<tr data-id="${u.id}">
@@ -2823,9 +2840,8 @@ async function adminUsuarios(c) {
             <form data-f-clave class="fila" hidden><input name="clave" type="password" minlength="8" required placeholder="Nueva (8+)" autocomplete="new-password" style="width:11rem"><button>Guardar</button></form></td>
           <td><input type="number" step="0.5" value="${u.tope_diario_usd}" data-tope style="width:5rem"></td>
           <td>${u.gasto_hoy}</td>
-          <td><label><input type="checkbox" data-nav ${u.puede_navegador ? 'checked' : ''}> navegador</label><br>
-              <label><input type="checkbox" data-pc ${u.puede_pc ? 'checked' : ''}> PC${u.pc_conectada ? ' (conectada)' : ''}</label><br>
-              <label><input type="checkbox" data-autorizar ${u.puede_autorizar ? 'checked' : ''}> puede autorizar</label></td>
+          <td class="u-ve">${chipsPersona(u, esc)}
+              <label title="Dar el sí cuando la IA va a mandar, publicar o borrar algo"><input type="checkbox" data-autorizar ${u.puede_autorizar ? 'checked' : ''}> puede autorizar</label></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todos</span>' : paquetes.map((p) => `<span class="chip ${u.paquetes.includes(p.id) ? 'si' : ''}" data-paq="${p.id}">${esc(p.nombre)}</span>`).join('')}</div></td>
           <td><div class="chips">${esAdminRol(u.rol) ? '<span class="tenue">todas</span>' : [`<span class="chip ${u.skills.includes('*') ? 'si' : ''}" data-skill="*">todas</span>`, ...skills.map((s) => `<span class="chip ${u.skills.includes(s.nombre) ? 'si' : ''}" data-skill="${esc(s.nombre)}">${esc(s.nombre)}</span>`)].join('')}</div></td>
         </tr>`,
@@ -2849,8 +2865,20 @@ async function adminUsuarios(c) {
     })
     $('[data-tope]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { tope: e.target.value }))
     $('[data-wa]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { whatsapp: e.target.value }).catch((er) => alert(er.message)))
-    $('[data-nav]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { navegador: e.target.checked }))
-    $('[data-pc]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { pc: e.target.checked }))
+    $('.u-ve', tr).addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-ver], [data-ve-puesto]')
+      if (!b || b.disabled) return
+      b.disabled = true
+      try {
+        const persona = usuarios.find((x) => String(x.id) === id)
+        persona.vista = await api('POST', `/api/admin/usuarios/${id}/seccion`, b.dataset.ver ? { seccion: b.dataset.ver, dar: !b.classList.contains('si') } : { seccion: null })
+        $('[data-ve]', tr).outerHTML = chipsPersona(persona, esc)
+        if (Number(id) === yo.usuario.id) refrescarYo()
+      } catch (er) {
+        b.disabled = false
+        alert(er.message)
+      }
+    })
     $('[data-autorizar]', tr).addEventListener('change', (e) => api('PATCH', `/api/admin/usuarios/${id}`, { autorizar: e.target.checked }))
     $('[data-clave]', tr)?.addEventListener('click', () => {
       const f = $('[data-f-clave]', tr)
@@ -4504,5 +4532,24 @@ llamadas.revisarEntrantes()
 const botsExtra = iniciarBotsExtra({ api, $, esc, aBase64, irA })
 
 // ---------- gastos y avisos (1.36, public/gastos.js y public/avisos.js) ----------
+const vtNueva = iniciarNueva({ api, $, vt, alEmpezar: () => { vt.sinClaude = false; $('#vt-aviso').hidden = true; $('#vt-estado').textContent = 'Empezando la conversación nueva…' } })
 const gastosEquipo = iniciarGastos({ api, $, esc, esAdmin: () => esAdminRol(yo?.usuario?.rol) })
+// ---------- «Mis tareas» (1.46, public/tareas.js) ----------
+const conMisTareas = () => !!yo && yo.tareas !== null && yo.tareas !== undefined && !$('#vista-app').hidden
+const tareas = iniciarTareas({
+  api, $, esc, irA, activas: conMisTareas,
+  abrirConv: (id) => { irA('chat'); cargarConversaciones(); abrirConv(id) },
+  async pedirleALaIA(texto) {
+    irA('chat')
+    if (vt.enChat) devolverVistaVentana()
+    convActual = (await api('POST', '/api/conversaciones', {})).id
+    ponerModoAsistente(null)
+    $('#mensajes').innerHTML = '<div class="vacio">Escribe qué cambio quieres y mándalo. Antes de guardar te pregunta.</div>'
+    cargarConversaciones()
+    const e = $('#entrada')
+    e.value = texto
+    e.focus()
+    e.setSelectionRange(texto.length, texto.length)
+  },
+})
 const avisos = iniciarAvisos({ api, $, esc, esAdmin: () => !!yo && esAdminRol(yo.usuario.rol), ir: (p) => { irA(p); if (p === 'bots') botsExtra.mostrar('resumen') } })

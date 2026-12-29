@@ -32,6 +32,11 @@ export function diaDe(ms) {
   const p = partes(ms)
   return `${p.year}-${dos(p.month)}-${dos(p.day)}`
 }
+// Hora local «08:30» de un instante.
+export function horaDe(ms) {
+  const p = partes(ms)
+  return `${dos(p.hour)}:${dos(p.minute)}`
+}
 // Instante (ms) en que empieza un día local.
 export function inicioDeDia(dia) {
   const [a, m, d] = dia.split('-').map(Number)

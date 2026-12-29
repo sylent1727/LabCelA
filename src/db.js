@@ -502,6 +502,7 @@ export const COLUMNAS_NUEVAS = [
   ['llamadas', 'enlace_hash', "TEXT NOT NULL DEFAULT ''"], // 1.37: enlace para entrar sin cuenta (solo el hash)
   ['llamadas', 'enlace_vence', 'TEXT'],
   ['puestos', 'secciones', `TEXT NOT NULL DEFAULT '["llamadas","navegador","pc"]'`], // 1.41: qué ve el puesto (src/secciones.js)
+  ['usuarios', 'secciones', "TEXT NOT NULL DEFAULT ''"], // 1.46: qué ve ESTA persona ('' = lo de su puesto; src/secciones.js)
   ['usuarios', 'pc_automatico', 'INTEGER NOT NULL DEFAULT 0'], // abrir programas/páginas en su PC sin pedir el sí (1.31)
 ]
 
@@ -531,6 +532,8 @@ export const MIGRACIONES = [
   (db) => db.exec("UPDATE chat_ventanas SET hora = strftime('%Y-%m-%dT%H:%M:%fZ', creado) WHERE hora = ''"),
   // 3) Para saber cuáles mensajes de Claude son la respuesta final (1.42), cada conversación se vuelve a leer una vez.
   (db) => db.exec('DELETE FROM chat_historial'),
+  // 4) «Mis tareas» (1.46): los puestos que seguían como venían también la ven; los que alguien ya ajustó, no cambian.
+  (db) => db.exec(`UPDATE puestos SET secciones = '["llamadas","tareas","navegador","pc"]' WHERE secciones = '["llamadas","navegador","pc"]'`),
 ]
 
 export function registrar(db, usuarioId, accion, detalle = '') {

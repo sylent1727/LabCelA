@@ -136,7 +136,7 @@ test('menú y botones del puesto', () => {
   const visibles = (y) => Object.entries(menuDe(y)).filter(([, si]) => si).map(([k]) => k)
   assert.deepEqual(visibles(yo('miembro', ['bots', 'llamadas'])), ['chat', 'bots', 'llamadas'])
   assert.deepEqual(visibles(yo('miembro', [], { ventanas: true })), ['chat'])
-  assert.deepEqual(visibles(yo('admin', SECCIONES)), ['chat', 'bots', 'llamadas', 'gastos', 'navegador', 'pc', 'ventanas', 'admin'])
+  assert.deepEqual(visibles(yo('admin', SECCIONES)), ['chat', 'bots', 'llamadas', 'tareas', 'gastos', 'navegador', 'pc', 'ventanas', 'admin'])
   const html = chipsSecciones({ secciones: ['llamadas'], whatsapp: true }, (t) => t)
   assert.match(html, /class="chip si" data-seccion="whatsapp"/)
   assert.match(html, /data-seccion="bots_cambiar" aria-pressed="false" hidden/)

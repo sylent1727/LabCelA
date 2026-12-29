@@ -62,6 +62,7 @@
         <button data-pestana="chat" class="activa">Chat</button>
         <button data-pestana="bots" id="pestana-bots" hidden>Bots</button>
         <button data-pestana="llamadas">Llamadas</button>
+        <button data-pestana="tareas" id="pestana-tareas" hidden>Mis tareas</button>
         <button data-pestana="whatsapp" id="pestana-wa" hidden>WhatsApp</button>
         <button data-pestana="gastos" id="pestana-gastos" hidden>Gastos</button>
         <details id="nav-mas" class="nav-mas"><summary>Más</summary>
@@ -260,6 +261,7 @@
           <div class="vt-vista">
             <div class="fila vt-titulo"><strong id="vt-nombre">Elige una ventana</strong>
               <span class="vt-modos"><button type="button" data-vt-modo="chat" class="activa">Chat</button><button type="button" data-vt-modo="pedidos" title="Lo que le pidieron las personas, en qué va y qué contestó (sin los avisos de otras ventanas)">Pedidos</button><button type="button" data-vt-modo="pantalla">Pantalla</button><button type="button" data-vt-modo="memoria" title="Las notas que esta ventana guarda de su proyecto, y el relevo automático">Memoria</button><button type="button" data-vt-modo="pagina" title="La página de esta ventana: consúltala sin preguntarle (no gasta)">Página</button><button type="button" data-vt-modo="pendientes" title="Quién trabaja en esta ventana y qué tiene pendiente, en vivo">Pendientes</button><button type="button" data-vt-modo="consumo" title="Cuánto consume esta ventana (costo equivalente en la API)" hidden>Consumo</button></span>
+              <button type="button" id="vt-nueva-boton" title="Empezar limpio en esta misma carpeta, con un resumen corto de lo que ves aquí. Gasta menos que seguir una plática larga.">Conversación nueva</button>
               <span id="vt-estado" class="tenue"></span></div>
             <div id="vt-chat" class="vt-chat"><p class="tenue">Elige una ventana de la lista para ver su conversación.</p></div>
             <div id="vt-aviso" class="vt-aviso" hidden></div>
@@ -345,6 +347,7 @@
       </section>
 
       <section id="p-gastos" class="panel" hidden></section>
+      <section id="p-tareas" class="panel" hidden></section>
 
       <section id="p-llamadas" class="panel" hidden>
         <div id="ll-inicio" class="llamadas">
@@ -424,6 +427,7 @@
   <div id="ll-entrante" class="ll-entrante" hidden role="alert"></div>
   <dialog id="ll-dialogo" class="pagina-dialogo ajustado ll-dialogo"><form id="ll-form" method="dialog"></form></dialog>
   <dialog id="bots-dialogo" class="pagina-dialogo ajustado bots-dialogo"><form id="bots-form" method="dialog"></form></dialog>
+  <dialog id="vt-nueva-conv" class="pagina-dialogo ajustado"></dialog>
   <dialog id="pagina-dialogo" class="pagina-dialogo">
     <div class="fila pagina-barra"><strong id="pagina-dialogo-titulo"></strong><span id="pagina-dialogo-info" class="tenue"></span><button type="button" id="pagina-dialogo-cerrar">Cerrar ✕</button></div>
     <div id="pagina-dialogo-cuerpo" class="tablero" hidden></div>

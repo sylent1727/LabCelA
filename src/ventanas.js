@@ -162,6 +162,14 @@ export const TEXTO_COMPACTADO = 'Claude resumió la conversación para seguir tr
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][\w]|\x1b[=>]/g
 const BORDES = /[│┃|╭╮╰╯─━┌┐└┘]/g
 const OPCION = /^\s*(❯|›|>)?\s*(\d)\.\s+(.+)$/
+// Lo que hay escrito en la caja de Claude Code (null = no se ve la caja). Lo tenue es sugerencia suya, no texto de alguien.
+export function escritoEnCaja(texto) {
+  const lineas = String(texto || '').replace(/\x1b\[(?:\d+;)*2m[^\x1b\n]*/g, '').replace(ANSI, '').split('\n').map((l) => l.replace(/[│┃|]/g, ' ').trimEnd()).filter((l) => l.trim())
+  const caja = lineas.slice(-12).reverse().find((l) => /^\s*[>❯](\s|$)/.test(l))
+  if (!caja) return null
+  const escrito = caja.replace(/^\s*[>❯]\s?/, '').trim()
+  return escrito.length < 2 || /^Try "/.test(escrito) ? '' : escrito
+}
 export function estadoDePantalla(texto) {
   const lineas = String(texto || '')
     .replace(ANSI, '')
@@ -372,6 +380,29 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     return { mensajes, mas, primera }
   }
 
+  // Conversación nueva (1.46): el primer mensaje espera a que Claude ya esté abierto y libre. Si en minuto y medio no se
+  // pudo (p. ej. pregunta algo al abrir), se regresa a la caja de quien lo escribió, para no perderlo.
+  function soltarPrimeros(e) {
+    for (const [pane, n] of e.primeros || []) {
+      const v = e.ventanas.find((x) => x.pane === pane)
+      if (!v || ahora() - n.desde > 5 * 60000) { e.primeros.delete(pane); continue }
+      if (n.regresa) continue
+      e.mirando.set(pane, ahora())
+      const pantalla = e.pantallas.get(pane)?.texto
+      const { trabajando, pregunta } = estadoDePantalla(pantalla)
+      const libre = !ES_TERMINAL_SOLA.test(v.programa || '') && !trabajando && !pregunta && escritoEnCaja(pantalla) !== null
+      n.libre = libre ? n.libre || ahora() : 0
+      if (n.libre && ahora() - n.libre >= (n.cerrado ? 5000 : 3000)) {
+        e.primeros.delete(pane)
+        try {
+          api.teclear(n.usuario, e.id, pane, { texto: n.texto, chat: true })
+          api.teclear(n.usuario, e.id, pane, { tecla: 'Enter', chat: true })
+        } catch {}
+      } else if (ahora() - n.desde > 90000) n.regresa = true
+      if (e.chats.get(pane)) e.chats.get(pane).version++
+    }
+  }
+
   const buscar = (agenteId, pane) => {
     const e = agentes.get(Number(agenteId))
     if (!e || !vivo(e)) throw Object.assign(new Error('Ese agente de ventanas no está conectado'), { codigo: 404 })
@@ -380,7 +411,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
     return { e, v }
   }
 
-  return {
+  const api = {
     // Lado agente: entrega lo que ve y recoge lo pendiente.
     sync(agente, cuerpo = {}) {
       const e = de(agente)
@@ -554,6 +585,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       // solo se releía el final): así el historial guardado no tiene huecos. Solo llega lo nuevo de cada una.
       const chat = [...existen]
       const reiniciarChat = chat.filter((pane) => !e.chats.has(pane) && !falloReciente(e, pane))
+      soltarPrimeros(e)
       const ordenes = e.cola.splice(0)
       // Ventanas con relevo automático encendido (por sesión de tmux).
       const reglas = new Map(db.prepare('SELECT sesion, umbral FROM relevos WHERE agente = ? AND activo = 1').all(e.nombre).map((r) => [r.sesion, r.umbral]))
@@ -847,7 +879,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
 
     // Lado app: la ventana como chat. c = versión del chat que ya se tiene, p = versión de la pantalla (de ella sale si
     // Claude está trabajando o pregunta algo). null si nada cambió. Pedirla la marca como «mirando» (pantalla y chat).
-    chat(agenteId, pane, { c = 0, p = 0 } = {}) {
+    chat(agenteId, pane, { c = 0, p = 0, usuarioId = 0 } = {}) {
       const { e, v } = buscar(agenteId, pane)
       pane = String(pane)
       e.mirando.set(pane, ahora())
@@ -858,6 +890,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const pv = pa?.version || 0
       if (Number(c) === ch.version && Number(p) === pv) return null
       const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || '') }
+      const n = e.primeros?.get(pane)
+      if (n && !n.regresa) r.empezando = true
+      if (n?.regresa && n.usuario.id === usuarioId) { r.regresa = n.texto; e.primeros.delete(pane) }
       if (Number(c) !== ch.version) {
         // 1.32.27: del historial guardado (con el autor de cada mensaje ya anotado al guardarlo).
         const h = historial(e, v)
@@ -899,6 +934,48 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const { e, v } = buscar(agenteId, pane)
       marcarPedido(db, { agente: e.nombre, sesion: v.sesion, clave, listo: listo === true, por: usuario.nombre || usuario.usuario })
       e.pedidosCambios = (e.pedidosCambios || 0) + 1
+      return { ok: true }
+    },
+
+    // Lo último que se platicó en esa ventana, para resumirlo (sin avisos de otras ventanas ni pasos de herramientas).
+    recienteDe(agenteId, pane, max = 16000) {
+      const { e, v } = buscar(agenteId, pane)
+      const lineas = []
+      let largo = 0
+      for (const m of historial(e, v, { limite: 150 }).mensajes.reverse()) {
+        if (!['persona', 'claude'].includes(m.quien) || /^\s*\[(Buzon|LabCel · relevo)/i.test(m.texto)) continue
+        const l = `${m.quien === 'persona' ? m.autor : 'Claude'}: ${m.texto.slice(0, 2500)}`
+        if ((largo += l.length) > max) break
+        lineas.unshift(l)
+      }
+      const ficha = db.prepare('SELECT resumen FROM fichas_ventanas WHERE agente = ? AND carpeta = ? AND sesion = ?').get(e.nombre, v.carpeta, v.sesion)?.resumen || ''
+      return { texto: lineas.join('\n\n'), ficha, ultimo: lineas.filter((l) => l.startsWith('Claude: ')).at(-1)?.slice(8) || '' }
+    },
+    // Abre una conversación limpia en la misma ventana y carpeta: con Claude cerrado lo abre; abierto y libre, /clear.
+    conversacionNueva(usuario, agenteId, pane, { resumen = '', pedido = '' } = {}) {
+      const { e, v } = buscar(agenteId, pane)
+      const cerrado = ES_TERMINAL_SOLA.test(v.programa || '')
+      if (e.primeros?.has(v.pane)) throw Object.assign(new Error('Ya se está abriendo una conversación nueva aquí'), { codigo: 409 })
+      if (!cerrado) {
+        const pantalla = e.pantallas.get(v.pane)?.texto
+        const { trabajando, pregunta } = estadoDePantalla(pantalla)
+        if (!pantalla) throw Object.assign(new Error('Todavía no veo la pantalla de esa ventana. Intenta en unos segundos.'), { codigo: 409 })
+        if (trabajando) throw Object.assign(new Error('Claude está trabajando. Espera a que termine o detenlo, y luego empieza la nueva.'), { codigo: 409 })
+        if (pregunta) throw Object.assign(new Error('Claude está preguntando algo. Contéstale o cancela, y luego empieza la nueva.'), { codigo: 409 })
+        if (escritoEnCaja(pantalla)) throw Object.assign(new Error('Alguien dejó algo escrito sin mandar en esa ventana. Mándalo o bórralo en «Pantalla», y luego empieza la nueva.'), { codigo: 409 })
+      }
+      resumen = String(resumen).trim().slice(0, 6000)
+      pedido = String(pedido).trim().slice(0, 12000)
+      const texto = [
+        resumen && `Conversación nueva. De la anterior solo necesitas saber esto:\n${resumen}`,
+        pedido ? (resumen ? `Lo que quiero ahora:\n${pedido}` : pedido) : resumen && 'Todavía no hagas nada: contesta solo «Listo» y espera mi siguiente mensaje.',
+      ].filter(Boolean).join('\n\n')
+      this.teclear(usuario, agenteId, pane, { texto: cerrado ? 'claude' : '/clear' })
+      this.teclear(usuario, agenteId, pane, { tecla: 'Enter' })
+      if (texto) (e.primeros ||= new Map()).set(v.pane, { usuario, texto, desde: ahora(), cerrado, libre: 0 })
+      guardarChat(e, v.pane, [{ id: `nueva:${ahora()}`, quien: 'aviso', texto: `${usuario.nombre || usuario.usuario} empezó una conversación nueva. Claude ya no lee lo de arriba.`, hora: new Date(ahora()).toISOString() }])
+      if (e.chats.get(v.pane)) e.chats.get(v.pane).version++
+      registrar(db, usuario.id, 'ventana_conversacion_nueva', `${e.nombre} › ${v.sesion}:${v.ventana}`)
       return { ok: true }
     },
 
@@ -963,4 +1040,5 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       return { ok: true }
     },
   }
+  return api
 }

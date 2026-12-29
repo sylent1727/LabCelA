@@ -114,12 +114,16 @@ const CON_NOMBRE =
 const LARGO = /\b(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export function taparSecretos(texto) {
+// Solo llaves y contraseñas reconocibles. Lo usan las instrucciones de «Mis tareas»: la dirección de una hoja de Google
+// lleva un código largo que sí se necesita.
+export function taparClaves(texto) {
   let t = String(texto || '')
   for (const rx of SECRETOS) t = t.replace(rx, OCULTO)
   // Solo si el valor parece llave (lleva números o símbolos): «la clave es importante» se queda igual.
-  t = t.replace(CON_NOMBRE, (todo, antes, valor) => (/^\[dato/.test(valor) || !/[\d_\-+/=.!@#$%&*]/.test(valor) ? todo : antes + OCULTO))
-  return t.replace(LARGO, (m) => (UUID.test(m) ? m : OCULTO))
+  return t.replace(CON_NOMBRE, (todo, antes, valor) => (/^\[dato/.test(valor) || !/[\d_\-+/=.!@#$%&*]/.test(valor) ? todo : antes + OCULTO))
+}
+export function taparSecretos(texto) {
+  return taparClaves(texto).replace(LARGO, (m) => (UUID.test(m) ? m : OCULTO))
 }
 
 export function agregarDocumento(db, paqueteId, { origen, titulo, texto }) {

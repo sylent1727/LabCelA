@@ -23,6 +23,7 @@ import { crearLlamadas } from './llamadas.js'
 import { crearVozLocal } from './voz-local.js'
 import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
+import { crearTareas } from './tareas.js'
 import { crearRecordatorios } from './recordatorios.js'
 import { crearMapa } from './mapa.js'
 import { crearGestor } from './gestor.js'
@@ -103,13 +104,17 @@ export function armar(config, sobrescribir = {}) {
   // Recordatorios por WhatsApp: se preparan solos a la hora del ajuste (con modelos falsos, solo si config.recordatorios).
   const recordatorios = crearRecordatorios({ db, ventanas })
   if (sobrescribir.cabeza ? config.recordatorios : true) recordatorios.iniciar()
+  // Tareas programadas de cada persona. Con modelos falsos, el reloj solo si config.tareas.
+  const tareas = crearTareas({ db, orquestador, ...(sobrescribir.tareas || {}) })
+  orquestador.ponerTareas(tareas)
+  if (sobrescribir.cabeza ? config.tareas : true) tareas.iniciar()
   // Mapa de ventanas (fichas, decisiones que esperan, código y preguntas a todas a la vez).
   const mapa = crearMapa({ db, ventanas, obrero, precios: config.precios })
   // Llamadas del equipo con cámara, transcripción (oyente de voz) y la IA (obrero).
   const vozLocal = sobrescribir.vozLocal ?? (sobrescribir.db ? null : crearVozLocal({ carpeta: config.datos }))
   const llamadas = crearLlamadas({ db, obrero, voz, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms, solosMs: config.llamadas?.solos_ms })
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal })
-  return { llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
+  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal, tareas })
+  return { tareas, llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
