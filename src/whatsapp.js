@@ -577,11 +577,13 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   const subir = (p) => mover(p, 'arriba')
 
   // Hasta lo más reciente (1.53.1): WhatsApp abre el chat donde se quedó o en el primer mensaje sin leer, no al final.
+  // veces = 1 (la pantalla, que vuelve a preguntar): si ya estaba abajo no espera nada.
   async function alFinal(p, veces = 2) {
+    if ((await mover(p, 'final')) && veces === 1) return
     let quieto = 0
-    for (let i = 0; i < (veces === 1 ? 6 : 40) && quieto < veces; i++) {
+    for (let i = 0; i < (veces === 1 ? 12 : 40) && quieto < 2; i++) {
+      await p.waitForTimeout(veces === 1 ? 70 : 150)
       quieto = (await mover(p, 'final')) ? quieto + 1 : 0
-      if (quieto < veces) await p.waitForTimeout(veces === 1 ? 60 : 150)
     }
   }
 
@@ -918,6 +920,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           const i = primero ? l.findIndex((m) => m.id === primero) : -1
           return primero ? i < 15 : vueltas++ < 2
         }, { maximoMs: 25000 })
+        await alFinal(p) // de regreso a lo más reciente: lo siguiente que se lee es lo nuevo
         return { mensajes: r.todos.map(({ clave, ...m }) => m), grupo, hueco: r.hueco }
       }),
     // Una foto, sticker, video, audio o archivo de la plática (1.53.2). Regresa { clave, nombre, tipo, tam }.
