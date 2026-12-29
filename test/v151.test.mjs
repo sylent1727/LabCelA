@@ -102,7 +102,9 @@ test('preguntar varias veces si ya cargó no hace fila', async () => {
   const wa = crearWhatsApp({ db, navegador: { pagina: async () => (veces++, await new Promise((r) => setTimeout(r, 40)), pagina) } })
   assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map(() => wa.estado(id))), Array(5).fill('vinculado'))
   assert.equal(veces, 1)
-  await wa.estado(id)
+  // Desde 1.53.2 la siguiente contesta de memoria, pero igual vuelve a preguntar por detrás.
+  assert.equal(await wa.estado(id), 'vinculado')
+  await new Promise((r) => setTimeout(r, 80))
   assert.equal(veces, 2, 'la siguiente vez sí vuelve a preguntar')
   // Un clic atrasado no se da: la página ya pudo ser otra.
   const clics = []
