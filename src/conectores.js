@@ -4,6 +4,17 @@
 // escribir (POST/PUT/PATCH/DELETE) solo si la app lo permite y siempre con el «sí» de la persona.
 import { recortar } from './herramientas.js'
 
+const plano = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+// «total», «sucursal.nombre» o «productos.precio» (una lista dentro del registro): siempre regresa una lista de valores.
+const valores = (o, campo) => String(campo).split('.').reduce((l, k) => l.flatMap((x) => (x && typeof x === 'object' ? (Array.isArray(x[k]) ? x[k] : [x[k]]) : [])), [o]).filter((x) => x !== undefined && x !== null)
+const numero = (x) => (typeof x === 'number' ? x : typeof x === 'string' && /^-?\$?\s?-?[\d,]*\.?\d+$/.test(x.trim()) ? Number(x.replace(/[$,\s]/g, '')) : NaN)
+const camposDe = (o, antes = '', nivel = 0) => Object.entries(o || {}).flatMap(([k, v]) => {
+  const x = Array.isArray(v) ? v[0] : v
+  return x && typeof x === 'object' && nivel < 2 ? camposDe(x, `${antes}${k}.`, nivel + 1) : [antes + k]
+})
+// La lista de registros de una respuesta: la respuesta misma o su lista más larga.
+const listaDe = (j) => (Array.isArray(j) ? j : Object.values(j || {}).filter((v) => Array.isArray(v) && (!v.length || typeof v[0] === 'object')).sort((a, b) => b.length - a.length)[0])
+
 const METODOS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a) }) {
@@ -108,6 +119,66 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
       if (!c) throw new Error(`No tienes la app «${conector}». Apps disponibles: ${de(usuario).map((x) => x.nombre).join(', ') || 'ninguna'}`)
       const r = await llamar(c, { metodo, ruta, cuerpo })
       return `HTTP ${r.estado}\n${recortar(r.texto, 6000)}`
+    },
+    // Prueba una dirección con su llave sin guardar nada.
+    verificar: (d, ruta) => llamar({ ...d, credencial: ajustes.cifrarTexto(d.credencial), escritura: 0 }, { ruta }),
+    // Cuenta, suma y agrupa TODOS los registros de una consulta (1.54): la IA no puede sumar bien una lista recortada.
+    async sumar(usuario, { conector, ruta, sumar = '', agrupar = '', filtro }, { maxPaginas = 40, maxMs = 60000 } = {}) {
+      const c = de(usuario).find((x) => x.nombre.toLowerCase() === String(conector || '').toLowerCase())
+      if (!c) throw new Error(`No tienes la app «${conector}». Apps disponibles: ${de(usuario).map((x) => x.nombre).join(', ') || 'ninguna'}`)
+      const lista = (x) => (Array.isArray(x) ? x : String(x || '').split(',')).map((y) => String(y).trim()).filter(Boolean)
+      const [campos, grupos] = [lista(sumar), lista(agrupar).slice(0, 2)]
+      if (typeof filtro === 'string' && filtro.trim()) {
+        try { filtro = JSON.parse(filtro) } catch { throw new Error('El filtro debe ser JSON, p. ej. {"sucursal":"Centro"}') }
+      }
+      const filtros = Object.entries(filtro && typeof filtro === 'object' ? filtro : {})
+      const fin = Date.now() + maxMs
+      const [todos, vistas] = [[], new Set()]
+      let [sigue, total, faltan] = ['', null, false]
+      for (let i = 0; ; i++) {
+        const u = new URL(String(ruta || '').replace(/^\/+/, ''), 'http://x/')
+        if (sigue) u.searchParams.set('after', sigue)
+        const r = await llamar(c, { ruta: (u.pathname + u.search).slice(1) })
+        if (r.estado !== 200) {
+          if (!i) return `HTTP ${r.estado}\n${recortar(r.texto, 1500)}`
+          faltan = true
+          break
+        }
+        let j
+        try { j = JSON.parse(r.texto) } catch { throw new Error('Esa ruta no regresa datos que se puedan sumar.') }
+        const l = listaDe(j)
+        if (!l) throw new Error(`Esa ruta no regresa una lista. Trae: ${Object.keys(j || {}).slice(0, 20).join(', ')}`)
+        todos.push(...l)
+        total ??= [j.total, j.count, j.totalCount].find((x) => Number.isFinite(x)) ?? null
+        const n = j.nextAfter ? String(j.nextAfter) : ''
+        if (!n || !l.length || vistas.has(n)) break
+        vistas.add((sigue = n))
+        if (i + 1 >= maxPaginas || Date.now() > fin || todos.length > 50000) { faltan = true; break }
+      }
+      if (total !== null && todos.length < total) faltan = true
+      const cuadran = todos.filter((o) => filtros.every(([k, v]) => valores(o, k).some((x) => (typeof x === 'object' ? plano(JSON.stringify(x)) : plano(x)).includes(plano(v)))))
+      const suma = (l) => campos.map((k) => {
+        const n = l.flatMap((o) => valores(o, k).map(numero)).filter(Number.isFinite)
+        return `${k} = ${n.length ? (Math.round(n.reduce((a, b) => a + b, 0) * 100) / 100).toLocaleString('en-US') : 'sin números'}`
+      })
+      const partes = [
+        faltan
+          ? `INCOMPLETO: solo revisé ${todos.length}${total !== null ? ` de ${total}` : ''} registros. Agrega limit más grande o pide menos días, y no des estos totales como definitivos.`
+          : `Completo: ${todos.length} registros revisados.`,
+        ...(filtros.length ? [`Con el filtro ${JSON.stringify(Object.fromEntries(filtros))}: ${cuadran.length}`] : []),
+        ...(campos.length ? [`SUMA: ${suma(cuadran).join(' · ')}`] : []),
+      ]
+      if (grupos.length) {
+        const g = new Map()
+        for (const o of cuadran) {
+          const k = grupos.map((x) => valores(o, x).map((y) => (typeof y === 'object' ? JSON.stringify(y).slice(0, 60) : String(y))).join('/') || '(vacío)').join(' · ')
+          g.set(k, [...(g.get(k) || []), o])
+        }
+        const orden = [...g].sort((a, b) => b[1].length - a[1].length)
+        partes.push(`POR ${grupos.join(' y ')}:`, ...orden.slice(0, 60).map(([k, l]) => `- ${k}: ${l.length} registros${campos.length ? ` · ${suma(l).join(' · ')}` : ''}`), ...(orden.length > 60 ? [`(y ${orden.length - 60} grupos más)`] : []))
+      }
+      if (todos.length) partes.push(`Campos de cada registro: ${[...new Set(camposDe(todos[0]))].slice(0, 90).join(', ')}`)
+      return partes.join('\n')
     },
     esEscritura: (metodo) => String(metodo || 'GET').toUpperCase() !== 'GET',
     // Para el system del obrero cuando su tarea usa el grupo «apis».

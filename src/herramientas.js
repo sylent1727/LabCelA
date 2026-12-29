@@ -579,6 +579,23 @@ export const HERRAMIENTAS = [
       return ctx.conectores.consultar(ctx.usuario, { ...a, cuerpo })
     },
   },
+  {
+    nombre: 'api_sumar',
+    grupo: 'apis',
+    maximo: 9000,
+    descripcion: 'Cuenta, suma y agrupa TODOS los registros de una consulta GET de una app de la empresa (ventas del día, por sucursal, por vendedor). Úsala siempre que haya que contar o sumar: api_consultar recorta las listas largas y la suma saldría mal. También dice qué campos trae cada registro.',
+    parametros: obj(
+      {
+        conector: s('nombre de la app'),
+        ruta: s('ruta relativa con sus fechas, p. ej. /sale?desde=2026-09-01&hasta=2026-09-01&limit=200&contar=1'),
+        sumar: s('campos a sumar separados por coma, p. ej. total o productos.precio (vacío = solo contar)'),
+        agrupar: s('campo para separar los totales, p. ej. sucursal (opcional; máximo dos, con coma)'),
+        filtro: s('JSON con lo que debe cumplir cada registro, p. ej. {"sucursal":"Centro"} (opcional)'),
+      },
+      ['conector', 'ruta'],
+    ),
+    ejecutar: (a, ctx) => ctx.conectores.sumar(ctx.usuario, a),
+  },
 
   // ---------- asistentes del servidor (solo consulta: nunca escribe en su ventana) ----------
   {

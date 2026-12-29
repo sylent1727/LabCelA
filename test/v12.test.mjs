@@ -162,7 +162,7 @@ test('apps de la empresa: credencial cifrada, solo rutas dentro de la base, escr
     await pedir('POST', `/api/admin/puestos/${puesto.id}/asignar`, { tipo: 'conector', valor: appId, dar: true }, cDev)
     assert.match(await conectores.consultar(luis, { conector: 'inventario', ruta: '/productos?buscar=A15' }), /HTTP 200[\s\S]*Pantalla A15/)
     assert.equal(recibido.url, '/api/productos?buscar=A15')
-    assert.deepEqual(herramientasPara(luis, ['apis'], { apis: 1 }).map((h) => h.nombre), ['api_consultar'])
+    assert.deepEqual(herramientasPara(luis, ['apis'], { apis: 1 }).map((h) => h.nombre), ['api_consultar', 'api_sumar'])
 
     await assert.rejects(conectores.consultar(luis, { conector: 'Inventario', ruta: '/../secreto' }), /sale de la dirección/)
     await assert.rejects(conectores.consultar(luis, { conector: 'Inventario', ruta: 'http://otro.ejemplo/x' }), /sale de la dirección/)

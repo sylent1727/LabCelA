@@ -10,6 +10,7 @@ import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } f
 import { DIAS_SESION, crearUsuario, iniciarSesion, usuarioDeToken, renovarSesion, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, ponerClave } from './auth.js'
 import { crearRecuperar } from './recuperar.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
+import { crearPuntoVenta } from './punto-venta.js'
 import { hayNuevo, leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
@@ -1568,6 +1569,21 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       json(res, 200, { ok: false, error: e.message })
     }
   }, { dev: true })
+
+  // El punto de venta (1.54): un administrador pega la llave de lectura; la dirección ya viene puesta y nunca se escribe en él.
+  const puntoVenta = conectores && crearPuntoVenta({ conectores })
+  ruta('GET', '/api/admin/punto-venta', async (req, res) => {
+    if (!puntoVenta) throw error(400, 'No disponible')
+    json(res, 200, puntoVenta.estado())
+  }, { admin: true })
+  ruta('POST', '/api/admin/punto-venta', async (req, res, { u, cuerpo }) => {
+    if (!puntoVenta) throw error(400, 'No disponible')
+    const r = await puntoVenta.conectar(cuerpo.llave).catch((e) => {
+      throw error(400, e.message)
+    })
+    registrar(db, u.id, 'app_guardada', r.nombre)
+    json(res, 200, r)
+  }, { admin: true })
 
   // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
   const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()

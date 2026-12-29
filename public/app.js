@@ -4108,7 +4108,7 @@ $('#wa-img').addEventListener('click', (e) => {
 })
 // ---------- admin: puestos ----------
 async function adminPuestos(c) {
-  const d = await api('GET', '/api/admin/puestos')
+  const [d, pv] = await Promise.all([api('GET', '/api/admin/puestos'), api('GET', '/api/admin/punto-venta').catch(() => null)])
   const grupo = (titulo, tipo, opciones, elegidos, vacio) => `
     <div class="puesto-grupo"><small class="tenue">${titulo}</small>
       <div class="chips">${
@@ -4123,6 +4123,9 @@ async function adminPuestos(c) {
       <p class="tenue">Los administradores ven todo, y solo ellos ven Ventanas y Administración. Quien no tiene puesto ve Chat, Llamadas, Navegador y Mi PC.</p>
       <form id="f-puesto" class="fila"><input name="nombre" placeholder="Nombre del puesto" required><input name="descripcion" placeholder="Descripción">
         <label><input type="checkbox" name="whatsapp" checked> usa WhatsApp</label><button class="primario">Crear</button></form></div>
+    ${pv ? `<div class="tarjeta" id="tarjeta-pv"><h3>Punto de venta <span class="etiqueta">${pv.conectado ? 'Conectado' : 'Sin conectar'}</span></h3>
+      <p class="tenue">Para que la IA pueda contestar de ventas, cortes e inventario. Solo lee: nunca cambia nada. ${pv.conectado ? `Marca «${esc(pv.nombre)}» en «Apps de la empresa» de cada puesto que deba verlo.` : 'Pega aquí la llave de lectura; se guarda cifrada en el servidor.'}</p>
+      <form id="f-pv" class="fila"><input name="llave" type="password" autocomplete="off" placeholder="${pv.conectado ? 'Cambiar la llave' : 'Llave de lectura'}" aria-label="Llave de lectura del punto de venta" required><button class="${pv.conectado ? '' : 'primario'}">${pv.conectado ? 'Cambiar' : 'Conectar'}</button></form><p id="pv-nota" class="tenue" role="status"></p></div>` : ''}
     ${
       d.puestos
         .map(
@@ -4137,11 +4140,24 @@ async function adminPuestos(c) {
       ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, esAdminRol(u.rol) ? `${u.nombre} (admin)` : u.nombre]), p.miembros, 'Sin usuarios')}
       ${grupo('Conocimiento', 'paquete', d.paquetes.map((x) => [x.id, x.nombre]), p.paquetes, 'Sin paquetes')}
       ${grupo('Skills', 'skill', d.skills.map((s) => [s, s]), p.skills, 'Sin skills')}
-      ${grupo('Apps de la empresa', 'conector', d.conectores.map((x) => [x.id, x.nombre]), p.conectores, 'Sin apps (se dan de alta en Modo dev)')}
+      ${grupo('Apps de la empresa', 'conector', d.conectores.map((x) => [x.id, x.nombre]), p.conectores, 'Sin apps: conecta el punto de venta arriba, u otra desde Modo dev')}
     </div>`,
         )
         .join('') || '<p class="tenue">Aún no hay puestos.</p>'
     }`
+  $('#f-pv', c)?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const b = $('button', e.target)
+    b.disabled = true
+    $('#pv-nota', c).textContent = 'Probando la llave…'
+    try {
+      await api('POST', '/api/admin/punto-venta', { llave: new FormData(e.target).get('llave') })
+      abrirAdmin('puestos')
+    } catch (err) {
+      $('#pv-nota', c).textContent = err.message
+      b.disabled = false
+    }
+  })
   $('#f-puesto', c).addEventListener('submit', async (e) => {
     e.preventDefault()
     const f = new FormData(e.target)
