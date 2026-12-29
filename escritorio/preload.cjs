@@ -21,5 +21,8 @@ if (location.protocol === 'file:') {
     alCambiarPC: (fn) => ipcRenderer.on('labcel:estadoPC', (_e, texto) => fn(String(texto))),
     alProgresoActualizacion: (fn) => ipcRenderer.on('labcel:progresoActualizacion', (_e, p) => fn(p && typeof p === 'object' ? p : {})),
     cambiarServidor: () => ipcRenderer.invoke('labcel:cambiarServidor'),
+    // «Te están llamando» encima de todo (1.53). null = ya no suena.
+    llamadaEntrante: (datos) => ipcRenderer.invoke('labcel:llamadaEntrante', datos),
+    alResponderLlamada: (fn) => ipcRenderer.on('labcel:respuestaLlamada', (_e, r) => fn({ id: Number(r?.id), contestar: r?.contestar === true })),
   })
 }

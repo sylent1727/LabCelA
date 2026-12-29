@@ -1,6 +1,6 @@
 {
   "name": "labcel-ia",
-  "version": "1.52.2",
+  "version": "1.53.0",
   "description": "LabCel IA: asistente para el equipo. DeepSeek (vía OpenRouter) hace el trabajo; Claude decide solo lo difícil.",
   "main": "escritorio/main.cjs",
   "scripts": {
@@ -86,6 +86,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
+        "NSAppSleepDisabled": true,
         "NSMicrophoneUsageDescription": "LabCel IA usa el micrófono para que le hables al asistente (dictar y conversación por voz).",
         "NSCameraUsageDescription": "LabCel IA usa la cámara para mostrarle cosas al asistente (fotos de equipos, tickets o documentos).",
         "NSAppleEventsUsageDescription": "LabCel IA controla «System Events» para saber qué app está al frente y escribir en ella cuando le pides algo en tu Mac.",

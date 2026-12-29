@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Llamada de LabCel IA</title>
+<style>
+  :root { color-scheme: light dark; --panel: #fff; --borde: #e3e0d8; --texto: #1f1d1a; --tenue: #6d6a63; --si: #1f7a45; }
+  @media (prefers-color-scheme: dark) { :root { --panel: #201f1c; --borde: #45423b; --texto: #ece9e2; --tenue: #a09c93; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; font: 14px/1.4 system-ui, sans-serif; background: var(--panel); color: var(--texto); border: 1px solid var(--borde); overflow: hidden; -webkit-app-region: drag; user-select: none; }
+  .quien { display: flex; gap: 12px; align-items: center; min-width: 0; }
+  .icono { flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--si); color: #fff; display: grid; place-items: center; animation: suena 1.2s ease-in-out infinite; }
+  .datos { min-width: 0; }
+  small, p { color: var(--tenue); }
+  strong, p { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  strong { font-size: 17px; }
+  .fila { display: flex; gap: 10px; -webkit-app-region: no-drag; }
+  button { flex: 1; font: inherit; font-weight: 600; color: inherit; background: transparent; border: 1px solid var(--borde); border-radius: 9px; padding: 10px 12px; cursor: pointer; }
+  button.si { background: var(--si); border-color: var(--si); color: #fff; }
+  button:hover { filter: brightness(1.12); }
+  button:focus-visible { outline: 2px solid var(--si); outline-offset: 2px; }
+  @keyframes suena { 50% { box-shadow: 0 0 0 9px rgb(31 122 69 / .25); } }
+  @media (prefers-reduced-motion: reduce) { .icono { animation: none; } }
+</style>
+</head>
+<body role="alertdialog" aria-labelledby="quien" aria-describedby="titulo">
+  <div class="quien">
+    <span class="icono" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></span>
+    <span class="datos"><small>Te están llamando en LabCel IA</small><strong id="quien"></strong><p id="titulo"></p></span>
+  </div>
+  <div class="fila"><button type="button" id="no">Ahora no</button><button type="button" id="si" class="si">Contestar</button></div>
+<script>
+  const $ = (s) => document.querySelector(s)
+  window.llamada.datos().then((d) => {
+    $('#quien').textContent = d.quien
+    $('#titulo').textContent = d.titulo
+  })
+  $('#si').addEventListener('click', () => window.llamada.responder(true))
+  $('#no').addEventListener('click', () => window.llamada.responder(false))
+</script>
+</body>
+</html>

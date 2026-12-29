@@ -8,18 +8,27 @@ import { crearAguante, esDeOtra, marcar, nuevaVez } from './aguante.js'
 import { crearMismoLugar } from './mismo-lugar.js'
 import { crearVideoGrande } from './video-grande.js'
 
-export const INTERVALO_ENTRANTES_MS = 10000
+export const INTERVALO_ENTRANTES_MS = 4000
+export const SUENA_MS = 45000 // igual que en src/llamadas.js
 export const GUIA_SOLA_MS = 5 * 60 * 1000
 
 export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestana }) {
   const fechaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(0, 16) : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }
-  const ll = { sala: null, entrantesVistos: new Set(), descartadas: new Set(), reloj: null }
+  const ll = { sala: null, descartadas: new Map(), sonando: null, revisando: false, vuelta: 0 }
   try { ll.disp = JSON.parse(localStorage.getItem('ll-dispositivos') || '{}') || {} } catch { ll.disp = {} }
 
   // ---------- pestaña: lista, nueva llamada, anteriores ----------
+  // En el navegador, el aviso fuera de la página necesita permiso; en la app no hace falta.
+  function pintarPermiso() {
+    const p = window.labcel?.llamadaEntrante ? 'granted' : globalThis.Notification?.permission
+    $('#ll-permiso').hidden = p === 'granted' || !p
+    $('#ll-permitir').hidden = p !== 'default'
+    $('#ll-permiso-texto').textContent = p === 'denied' ? 'Tu navegador tiene apagados los avisos de LabCel: si te llaman, solo suena aquí. Se encienden en el candado junto a la dirección.' : 'Para que te salga el aviso de una llamada aunque estés en otra ventana, permite las notificaciones.'
+  }
   async function abrir() {
     if (ll.sala) return mostrarSala(true)
     mostrarSala(false)
+    pintarPermiso()
     try {
       pintarLista(await api('GET', '/api/llamadas'))
     } catch (e) {
@@ -137,16 +146,67 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
 
   // ---------- aviso de llamada entrante (fuera de la pestaña) ----------
   async function revisarEntrantes() {
-    clearTimeout(ll.reloj)
+    if (ll.revisando) return
+    ll.revisando = true
     try {
       if (!ll.sala && yo()?.secciones?.includes('llamadas')) {
-        const d = await api('GET', '/api/llamadas')
-        const e = d.entrantes.find((x) => !ll.descartadas.has(x.id))
-        pintarEntrante(e)
-        if (!$('#p-llamadas').hidden) pintarLista(d)
-      } else pintarEntrante(null)
+        // Lo que se descartó no vuelve a salir, salvo que llamen otra vez.
+        const lista = (await api('GET', '/api/llamadas/entrantes')).filter((x) => !ll.descartadas.has(x.id) || x.suena > ll.descartadas.get(x.id))
+        if (!ll.sala) {
+          const e = lista.find((x) => x.suena) || lista[0]
+          pintarEntrante(e)
+          sonar(e?.suena ? e : null)
+        }
+        if (++ll.vuelta % 3 === 0 && !document.hidden && !$('#p-llamadas').hidden) pintarLista(await api('GET', '/api/llamadas'))
+      } else {
+        pintarEntrante(null)
+        sonar(null)
+      }
+    } catch {} // un corte de red no calla ni repite el timbre; se acaba solo
+    ll.revisando = false
+  }
+  // En un hilo aparte: con la ventana minimizada, los relojes de la página se frenan hasta a uno por minuto.
+  try {
+    const w = new Worker('/reloj.js')
+    w.onmessage = revisarEntrantes
+    w.postMessage(INTERVALO_ENTRANTES_MS)
+  } catch { setInterval(revisarEntrantes, INTERVALO_ENTRANTES_MS) }
+
+  function descartar(id) {
+    ll.descartadas.set(id, Date.now() + 1e3 * 60 * 60 * 24 * 365) // hasta que se sepa cuándo sonó
+    const s = ll.sonando
+    if (s?.id === id) ll.descartadas.set(id, s.suena)
+    pintarEntrante(null)
+    sonar(null)
+    api('POST', `/api/llamadas/${id}/rechazar`, {}).catch(() => {})
+  }
+  window.labcel?.alResponderLlamada?.(({ id, contestar }) => {
+    if (!id) return
+    if (contestar) entrar(id)
+    else descartar(id)
+  })
+
+  // Suena como teléfono hasta que contesta, dice «Ahora no», cuelgan o pasan 45 s. Avisa fuera de la página: en la app con su
+  // ventanita encima de todo; en el navegador (o una app vieja), con una notificación de la computadora.
+  function sonar(e) {
+    if (e ? ll.sonando?.id === e.id && ll.sonando.suena === e.suena : !ll.sonando) return
+    const antes = ll.sonando
+    ll.sonando = null
+    if (antes) {
+      antes.callar()
+      antes.nota?.close()
+      clearTimeout(antes.reloj)
+      if (!e) window.labcel?.llamadaEntrante?.(null)?.catch?.(() => {})
+    }
+    if (!e) return
+    const s = { id: e.id, suena: e.suena, callar: timbre(), nota: null, reloj: setTimeout(() => ll.sonando === s && sonar(null), SUENA_MS + 2000) }
+    ll.sonando = s
+    if (window.labcel?.llamadaEntrante) return window.labcel.llamadaEntrante({ id: e.id, quien: e.quien, titulo: e.titulo })?.catch?.(() => {})
+    if (globalThis.Notification?.permission !== 'granted') return
+    try {
+      s.nota = new Notification(`${e.quien} te está llamando`, { body: `${e.titulo}\nHaz clic para contestar.`, icon: '/icono.png', tag: 'labcel-llamada', requireInteraction: true, silent: true })
+      s.nota.onclick = () => { window.focus(); entrar(e.id) }
     } catch {}
-    ll.reloj = setTimeout(revisarEntrantes, INTERVALO_ENTRANTES_MS)
   }
 
   function pintarEntrante(e) {
@@ -155,28 +215,56 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     if (!e) return
     caja.innerHTML = `${icono('video')}<span><strong>${esc(e.quien)}</strong> te espera en la llamada «${esc(e.titulo)}»</span>
       <button class="primario" data-ll-entrar="${e.id}">Entrar</button><button data-ll-descartar="${e.id}">Ahora no</button>`
-    if (!ll.entrantesVistos.has(e.id)) {
-      ll.entrantesVistos.add(e.id)
-      timbre()
-    }
   }
 
+  // Todo el timbre queda programado de una vez (dos tonos, pausa, y otra vez): así no lo frena una ventana escondida.
   function timbre() {
     try {
       const ctx = new AudioContext()
-      for (const [i, f] of [[0, 660], [0.25, 880]].entries()) {
-        const o = ctx.createOscillator()
-        const g = ctx.createGain()
-        o.frequency.value = f[1]
-        g.gain.setValueAtTime(0.0001, ctx.currentTime + f[0])
-        g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + f[0] + 0.02)
-        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + f[0] + 0.22)
-        o.connect(g).connect(ctx.destination)
-        o.start(ctx.currentTime + f[0])
-        o.stop(ctx.currentTime + f[0] + 0.25 + i * 0)
+      const salida = ll.disp.salida && ctx.setSinkId?.(ll.disp.salida)
+      salida?.catch?.(() => {})
+      for (let t = 0; t < SUENA_MS / 1000; t += 2.6)
+        for (const [cuando, tono] of [[0, 660], [0.22, 880], [0.6, 660], [0.82, 880]]) {
+          const o = ctx.createOscillator()
+          const g = ctx.createGain()
+          const a = ctx.currentTime + t + cuando
+          o.frequency.value = tono
+          g.gain.setValueAtTime(0.0001, a)
+          g.gain.exponentialRampToValueAtTime(0.25, a + 0.02)
+          g.gain.exponentialRampToValueAtTime(0.0001, a + 0.21)
+          o.connect(g).connect(ctx.destination)
+          o.start(a)
+          o.stop(a + 0.23)
+        }
+      return () => ctx.close().catch(() => {})
+    } catch {
+      return () => {}
+    }
+  }
+
+  // Desde la llamada (1.53): llamarle a alguien más, o volver a llamar a quien no contestó.
+  async function llamarA(s) {
+    const adentro = new Set([yo().usuario.id, ...s.pares.keys()])
+    const invitados = new Set([s.llamada.creador_id, ...s.llamada.invitados.map((i) => i.id)])
+    const personas = (await api('GET', '/api/llamadas/personas')).filter((p) => !adentro.has(p.id))
+    const dlg = $('#ll-dialogo')
+    $('#ll-form').innerHTML = `<strong>Llamar a alguien</strong>
+      <p class="tenue">Le suena y le sale el aviso aunque tenga LabCel minimizado, mientras lo tenga abierto.</p>
+      <fieldset class="ll-personas"><legend>A quién</legend>${personas.map((p) => `<label><input type="checkbox" name="invitado" value="${p.id}"> ${esc(p.nombre)}${invitados.has(p.id) ? ' <span class="tenue">(invitado, no está)</span>' : ''}</label>`).join('') || '<p class="tenue">Ya están todos.</p>'}</fieldset>
+      <div class="fila ll-botones"><button type="button" data-ll-cerrar>Cancelar</button><button class="primario"${personas.length ? '' : ' disabled'}>Llamar</button></div>`
+    $('#ll-form').onsubmit = async (ev) => {
+      ev.preventDefault()
+      const ids = [...ev.target.querySelectorAll('[name=invitado]:checked')].map((x) => Number(x.value))
+      if (!ids.length) return
+      try {
+        await api('POST', `/api/llamadas/${s.id}/invitar`, { usuarios: ids })
+        dlg.close()
+        agregarNota(`Llamando a ${personas.filter((p) => ids.includes(p.id)).map((p) => p.nombre).join(', ')}…`)
+      } catch (e) {
+        alert(e.message)
       }
-      setTimeout(() => ctx.close(), 1000)
-    } catch {}
+    }
+    dlg.showModal()
   }
 
   // ---------- dentro de la llamada ----------
@@ -206,6 +294,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     ll.sala = s
     pintarLugar(s)
     pintarEntrante(null)
+    sonar(null)
     alAbrirPestana()
     mostrarSala(true)
     $('#ll-videos').innerHTML = ''
@@ -485,6 +574,11 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     } else if (ev.tipo === 'invitados') {
       s.llamada.invitados = ev.invitados
       pintarInfo(s)
+    } else if (ev.tipo === 'no_contesta') {
+      agregarNota(`${ev.nombre} no puede contestar ahora.`)
+      const t = `${ev.nombre} no puede contestar ahora.`
+      aviso(t)
+      setTimeout(() => $('#ll-aviso').textContent === t && aviso(''), 8000)
     } else if (ev.tipo === 'fin' || ev.tipo === 'reemplazada') {
       await salir()
       alert(ev.tipo === 'fin' ? `${ev.por} terminó la llamada.` : 'Entraste a esta llamada desde otra ventana; aquí se cerró.')
@@ -1068,7 +1162,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
     if (!b) return
     try {
       if (b.dataset.llEntrar) return entrar(Number(b.dataset.llEntrar))
-      if (b.dataset.llDescartar) { ll.descartadas.add(Number(b.dataset.llDescartar)); return pintarEntrante(null) }
+      if (b.dataset.llDescartar) return descartar(Number(b.dataset.llDescartar))
+      if (b.id === 'll-permitir') { await Notification.requestPermission(); return pintarPermiso() }
       if (b.dataset.llEnlace) return await abrirEnlace(Number(b.dataset.llEnlace))
       if (b.dataset.llLugar) return await alLugar(ll.sala, b.dataset.llLugar)
       if (b.dataset.llVer) return verAnterior(Number(b.dataset.llVer))
@@ -1091,6 +1186,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
         case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } else if (s) encenderCamara(); return
         case 'll-enlace': if (s) await abrirEnlace(s.id); return
+        case 'll-llamar': if (s) await llamarA(s); return
         case 'll-lugar': if (s) elegirLugar(s); return
         case 'll-pantalla': return alternarPantalla()
         case 'll-lado-boton':

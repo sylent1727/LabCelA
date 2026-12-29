@@ -1508,6 +1508,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     return /^(127\.|::1$|::ffff:127\.)/.test(ip) && deProxy ? deProxy : ip
   }
   ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
+  ruta('GET', '/api/llamadas/entrantes', async (req, res, { u }) => json(res, 200, conLlamadas().entrantes(u)))
+  ruta('POST', '/api/llamadas/:id/rechazar', async (req, res, { u, p }) => json(res, 200, conLlamadas().rechazar(u, p.id)))
   ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas().filter((x) => puedeSeccion(db, x, 'llamadas')).map(({ id, nombre }) => ({ id, nombre }))))
   ruta('GET', '/api/llamadas/palabras', async (req, res) => json(res, 200, conLlamadas().palabras()))
   ruta('PUT', '/api/llamadas/palabras', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().guardarPalabras(u, cuerpo.texto)), { max: 32 * 1024 })

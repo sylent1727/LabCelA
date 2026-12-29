@@ -22,6 +22,7 @@ const macActualizar = require('./mac-actualizar.cjs')
 const huella = require('./huella.cjs')
 const permisosMac = require('./permisos-mac.cjs')
 const { crearSelector } = require('./elegir-pantalla.cjs')
+const { crearLlamadaEntrante } = require('./llamada-entrante.cjs')
 const actualizarSolo = require('./actualizar-solo.cjs')
 const { execFile } = require('node:child_process')
 
@@ -94,6 +95,7 @@ async function apagarLocal() {
 let bandeja = null
 let saliendo = false
 let avisoBandeja = false
+let llamadaEntrante = null // la ventanita «Te están llamando» (1.53)
 function mostrarVentana() {
   if (!ventana) {
     crearVentana()
@@ -526,7 +528,11 @@ function crearVentana() {
       })
     }
   })
-  ventana.on('closed', () => (ventana = null))
+  ventana.on('focus', () => ventana?.flashFrame(false)) // ya vio que lo llamaban
+  ventana.on('closed', () => {
+    ventana = null
+    llamadaEntrante?.cerrar() // sin la página nadie puede contestar
+  })
   return ventana
 }
 
@@ -616,6 +622,7 @@ const manejar = (canal, guardia, fn) =>
     return fn(...args)
   })
 
+manejar('labcel:llamadaEntrante', desdeServidor, (datos) => llamadaEntrante?.mostrar(datos))
 manejar('inicio:elegir', desdeInicio, async ({ modo, servidor, compartirRed }) => {
   if (modo === 'remoto') {
     let u
@@ -998,6 +1005,17 @@ function configurarPermisos() {
   // Compartir pantalla en las llamadas (1.34): sin esto getDisplayMedia falla en Electron. Solo el servidor de LabCel.
   // Donde el sistema tiene su propio selector (macOS 15+) lo usa; si no, sale el nuestro (1.43, elegir-pantalla.cjs) para
   // elegir una app o una pantalla. Sin el audio de la computadora: se oiría la misma llamada otra vez.
+  const responder = (id, contestar) => ventana?.webContents.send('labcel:respuestaLlamada', { id, contestar })
+  llamadaEntrante = crearLlamadaEntrante({
+    BrowserWindow, ipcMain, screen, nativeTheme,
+    alSonar: () => { if (ventana && !ventana.isFocused()) process.platform === 'darwin' ? app.dock?.bounce('critical') : ventana.flashFrame(true) },
+    alContestar(id) {
+      if (ventana?.isMinimized()) ventana.restore()
+      mostrarVentana()
+      responder(id, true)
+    },
+    alRechazar: (id) => responder(id, false),
+  })
   const elegirPantalla = crearSelector({ BrowserWindow, ipcMain, desktopCapturer, screen, nativeTheme })
   session.defaultSession.setDisplayMediaRequestHandler((peticion, responder) => {
     const origen = origenDe(peticion.securityOrigin || peticion.frame?.url || '')

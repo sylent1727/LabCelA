@@ -89,6 +89,7 @@ export const HORAS_ENLACE = 24
 export const HORAS_TURN_INVITADO = 4
 export const MAX_INVITADOS_MEMORIA = 60
 export const VUELVE_MS = 60 * 1000 // quien recarga la página sigue en su grupo de audio combinado; quien se fue, no
+export const SUENA_MS = 45 * 1000 // lo que suena una llamada antes de darse por no contestada
 const RX_VEZ = /^[\w-]{8,40}$/ // la marca de una página en la llamada (public/aguante.js)
 export const SOLOS_MS = 2 * 60 * 1000 // sin nadie del equipo adentro, los de fuera salen (si no, la llamada nunca acaba)
 const RX_ENLACE = /^[A-Za-z0-9_-]{20,80}$/
@@ -116,6 +117,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
   const esperas = new Map() // id de llamada → temporizador de una pregunta sin contestar
   const enlaces = new Map() // id de llamada → enlace (en claro solo en memoria, para poder copiarlo otra vez)
   const deFuera = new Map() // id negativo → { id, nombre, invitado: id de llamada, llave }
+  const timbres = new Map() // «llamada:usuario» → cuándo empezó a sonarle (en memoria: reiniciar el servidor no vuelve a llamar)
   const solos = new Map() // id de llamada → temporizador: quedaron solo invitados de fuera
   const grupos = new Map() // id de llamada → [{ bocina, personas, fuera: Map(id → cuándo salió) }] (audio combinado, 1.38)
   // 1.50: la llamada aguanta que el servidor se reinicie (public/aguante.js). Marcas de las páginas que ya entraron desde que
@@ -166,6 +168,11 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
       try { c.enviar(ev) } catch {}
     }
   }
+
+  // «Te están llamando» (1.53): suena una vez al empezar la llamada, al invitar a alguien ya adentro o al llamarle otra vez.
+  const llamarA = (id, ids) => { for (const x of ids) if (!conectados(id).has(x)) timbres.set(`${id}:${x}`, ahora()) }
+  const suena = (id, uid) => { const t = timbres.get(`${id}:${uid}`); return t && ahora() - t < SUENA_MS ? t : 0 }
+  const callar = (id) => { for (const k of timbres.keys()) if (k.startsWith(`${id}:`)) timbres.delete(k) }
 
   // Audio combinado (1.38, public/mismo-lugar.js): quiénes están en el mismo cuarto y por qué computadora se oye.
   // Solo cuentan los que siguen adentro; con menos de dos no hay nada que combinar.
@@ -221,6 +228,12 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
       emitir(l.id, { tipo: 'salio', id: u.id })
     }
     const yo = { enviar: u.invitado ? (ev) => { const x = paraInvitado(ev); if (x) enviar(x) } : enviar, cerrar, red, vez, nombre: u.nombre, estado: { camara: true, micro: true, pantalla: false, sinDecir: true } }
+    timbres.delete(`${l.id}:${u.id}`)
+    // El primero que entra a una llamada nueva hace sonar a los invitados; quien regresa (recargó, reinicio) no.
+    if (!sala.size && !sigue && !u.invitado && !previa && !timbres.has(`${l.id}:`) && !db.prepare('SELECT 1 FROM llamada_invitados WHERE llamada_id = ? AND entro IS NOT NULL').get(l.id)) {
+      timbres.set(`${l.id}:`, ahora()) // ya sonó
+      llamarA(l.id, invitados(l.id).map((x) => x.id).filter((x) => x !== u.id))
+    }
     const otros = [...sala].map(([oid, c]) => ({ id: oid, nombre: c.nombre, estado: c.estado, vez: c.vez }))
     sala.set(u.id, yo)
     const grupo = (grupos.get(l.id) || []).find((g) => g.personas.includes(u.id))
@@ -469,12 +482,27 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
       const l = exigir(u, id, { entrar: true })
       if (l.terminada) throw error(409, 'La llamada ya terminó')
       const lista = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(Boolean))]
-      if (invitados(l.id).length + 1 + lista.length > MAX_PARTICIPANTES) throw error(400, `Máximo ${MAX_PARTICIPANTES} personas por llamada`)
+      if (new Set([l.creador_id, ...invitados(l.id).map((x) => x.id), ...lista]).size > MAX_PARTICIPANTES) throw error(400, `Máximo ${MAX_PARTICIPANTES} personas por llamada`)
       const poner = db.prepare('INSERT OR IGNORE INTO llamada_invitados (llamada_id, usuario_id) SELECT ?, id FROM usuarios WHERE id = ? AND id <> ?')
       for (const x of lista) poner.run(l.id, x, l.creador_id)
       const p = publica(fila(l.id))
+      const quienes = [l.creador_id, ...p.invitados.map((x) => x.id)]
+      llamarA(l.id, lista.filter((x) => quienes.includes(x)))
       emitir(l.id, { tipo: 'invitados', invitados: p.invitados })
       return p
+    },
+    // Me esperan: en curso, con alguien adentro y yo no. suena = cuándo empezó a sonarme (0 = ya no suena).
+    entrantes(u) {
+      return db.prepare(`SELECT l.* FROM llamadas l WHERE l.terminada IS NULL AND (l.creador_id = ? OR EXISTS (SELECT 1 FROM llamada_invitados i WHERE i.llamada_id = l.id AND i.usuario_id = ?))
+          ORDER BY l.id DESC LIMIT 30`).all(u.id, u.id)
+        .filter((l) => activa(l) && conectados(l.id).size > 0 && !conectados(l.id).has(u.id))
+        .map((l) => ({ id: l.id, titulo: l.titulo, quien: [...conectados(l.id).values()].map((c) => c.nombre).join(', '), suena: suena(l.id, u.id) }))
+    },
+    // «Ahora no»: deja de sonar en todos sus aparatos y quien llama lo sabe.
+    rechazar(u, id) {
+      const l = exigir(u, id, { entrar: true })
+      if (timbres.delete(`${l.id}:${u.id}`)) emitir(l.id, { tipo: 'no_contesta', id: u.id, nombre: u.nombre })
+      return { ok: true }
     },
 
     // En curso (para unirse o para el aviso de «te están llamando») y las anteriores.
@@ -486,8 +514,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
       const propias = mias.filter((l) => l.creador_id === u.id || esInvitado(l.id, u.id))
       return {
         activas: propias.filter(activa).map(publica),
-        // Me esperan: en curso, con alguien adentro y yo no.
-        entrantes: propias.filter((l) => activa(l) && conectados(l.id).size > 0 && !conectados(l.id).has(u.id)).map((l) => ({ id: l.id, titulo: l.titulo, quien: [...conectados(l.id).values()].map((c) => c.nombre).join(', ') })),
+        entrantes: api.entrantes(u),
         anteriores: mias.filter((l) => !activa(l)).map((l) => ({ id: l.id, titulo: l.titulo, creada: l.creada, terminada: l.terminada, creador: publica(l).creador, lineas: db.prepare('SELECT COUNT(*) n FROM llamada_textos WHERE llamada_id = ?').get(l.id).n, resumen: !!leer(l.resumen, null) })),
       }
     },
@@ -768,6 +795,7 @@ export function crearLlamadas({ db, obrero = null, voz = null, oido = null, prec
       quitarEnlaceDe(l.id, null)
       clearTimeout(esperas.get(l.id))
       esperas.delete(l.id)
+      callar(l.id)
       registrar(db, u.id, 'llamada_terminada', String(l.id))
       return { ok: true }
     },
