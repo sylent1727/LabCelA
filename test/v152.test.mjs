@@ -86,15 +86,15 @@ test('con navegador real: lista, buscador, plática con fotos, anteriores y el c
 
   const v = await wa.ver(id, 'Avisos Redes')
   assert.equal(v.grupo, true)
-  assert.deepEqual(v.mensajes.map((x) => x.tipo), ['', '', '', 'foto', 'foto', 'audio', '', 'aviso', ''])
+  assert.deepEqual(v.mensajes.map((x) => x.tipo), ['', '', '', 'foto', 'foto', 'audio', '', 'aviso', '', ''])
   assert.deepEqual(v.mensajes.filter((x) => x.mio).length, 2)
-  assert.equal(v.mensajes.at(-1).texto, 'Listo💞', 'con sus emojis')
+  assert.equal(v.mensajes.at(-2).texto, 'Listo💞', 'con sus emojis')
   assert.match(v.mensajes[3].foto.datos, /^data:image\/jpeg;base64,/)
   const otra = await wa.ver(id, 'Avisos Redes', { abierto: true, tengo: v.mensajes.filter((x) => x.foto).map((x) => x.foto.clave) })
   assert.ok(otra.mensajes.every((x) => !x.foto?.datos), 'las fotos que ya tiene la pantalla no se repiten')
   const mas = await wa.ver(id, 'Avisos Redes', { antes: true, abierto: true })
   assert.equal(mas.mensajes.filter((x) => /de antes/.test(x.texto)).length, 12)
-  assert.equal(await wa.ver(id, 'Gerencia', { abierto: true }), null, 'mirar no cambia el chat que alguien más abrió')
+  assert.match((await wa.ver(id, 'Gerencia', { abierto: true })).mensajes[0].texto, /^Gerencia/, 'desde 1.54 cada quien ve el suyo: el servidor se turna')
   const h = (n) => HERRAMIENTAS.find((x) => x.nombre === n)
   const ctx = { whatsapp: { ...wa, permitido: () => ({ id }) }, usuario: {} }
   assert.match(await h('whatsapp_chats').ejecutar({ puesto: 'Supervision', buscar: 'horas extras' }, ctx), /^Horas Extras labcel/)

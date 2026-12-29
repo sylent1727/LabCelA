@@ -10,7 +10,7 @@ import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } f
 import { DIAS_SESION, crearUsuario, iniciarSesion, usuarioDeToken, renovarSesion, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, ponerClave } from './auth.js'
 import { crearRecuperar } from './recuperar.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
-import { leerChatImagenes } from './whatsapp.js'
+import { hayNuevo, leerChatImagenes } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
 import { asistentesDe, asistentePara, listarAsistentes, guardarAsistente, borrarAsistente } from './asistentes.js'
@@ -1375,8 +1375,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const { id } = conWa(u, p.id)
     let sigue = true
     res.on('close', () => (sigue = false))
-    const ahora = await whatsapp.cambios(id, String(url.searchParams.get('desde') || '').slice(0, 40), { sigue: () => sigue })
-    if (sigue) json(res, 200, { ahora })
+    const desde = String(url.searchParams.get('desde') || '').slice(0, 60)
+    const ahora = await whatsapp.cambios(id, desde, { chat: String(url.searchParams.get('chat') || '').slice(0, 300), sigue: () => sigue })
+    if (sigue) json(res, 200, { ahora, ...hayNuevo(desde, ahora) })
   })
   // La plática como se ve en WhatsApp (1.52).
   ruta('POST', '/api/whatsapp/:id/ver', async (req, res, { u, p, cuerpo }) => {
@@ -1400,6 +1401,42 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${tipo}: ${e.pistas.join(', ')}`.slice(0, 900))
       throw error(502, /timeout|exceeded|closed/i.test(e.message) ? 'WhatsApp no contestó. Inténtalo otra vez.' : e.message)
     }
+  })
+  // Stickers (1.54): los recientes y favoritos de la cuenta; mandar uno es siempre un clic de la persona.
+  const conPistas = (u, que) => (e) => {
+    if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${que}: ${e.pistas.join(', ')}`.slice(0, 900))
+    throw error(502, e.message)
+  }
+  ruta('GET', '/api/whatsapp/:id/stickers', async (req, res, { u, p, url }) => {
+    const { id } = conWa(u, p.id)
+    const guardados = url.searchParams.has('guardados')
+    const chat = String(url.searchParams.get('chat') || '')
+    if (!chat && !guardados) throw error(400, 'Elige un chat')
+    const l = await whatsapp.stickers(id, chat, guardados).catch(conPistas(u, 'stickers'))
+    json(res, 200, l.map((s) => ({ clave: s.clave, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${s.clave}` })))
+  })
+  ruta('POST', '/api/whatsapp/:id/sticker', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const [chat, clave] = ['chat', 'clave'].map((k) => String(cuerpo[k] || '').slice(0, 300))
+    if (!chat || !clave) throw error(400, 'Falta decir cuál')
+    await whatsapp.enviarSticker(puesto.id, chat, clave).catch(conPistas(u, 'sticker'))
+    registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${chat}: (sticker)`)
+    json(res, 200, { ok: true })
+  })
+  // Foto de perfil de un chat o de quien escribe (1.54). Sin foto = 404 y la pantalla deja las iniciales.
+  ruta('GET', '/api/whatsapp/:id/cara/:clave', async (req, res, { u, p }) => {
+    const m = await whatsapp.cara(conWa(u, p.id).id, p.clave)
+    if (!m || !/^image\//.test(m.tipo)) throw error(404, 'Sin foto')
+    res.writeHead(200, { 'content-type': m.tipo, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400', 'content-length': m.tam })
+    fs.createReadStream(m.archivo).on('error', () => res.destroy()).pipe(res)
+  })
+  ruta('POST', '/api/whatsapp/:id/reaccionar', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const [chat, mensaje, emoji] = ['chat', 'mensaje', 'emoji'].map((k) => String(cuerpo[k] || '').slice(0, 500))
+    if (!chat || !mensaje || !emoji) throw error(400, 'Falta decir a qué mensaje')
+    await whatsapp.reaccionar(puesto.id, chat, mensaje, emoji).catch(conPistas(u, 'reaccionar'))
+    registrar(db, u.id, 'whatsapp_reaccion', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${chat}: ${emoji}`)
+    json(res, 200, { ok: true })
   })
   ruta('GET', '/api/whatsapp/:id/medio/:clave', async (req, res, { u, p, url }) => {
     const m = whatsapp && whatsapp.medioGuardado(conWa(u, p.id).id, p.clave)
@@ -1459,7 +1496,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const texto = String(cuerpo.texto || '').trim()
     if (!texto) throw error(400, 'El mensaje está vacío')
     if (texto.length > 4000) throw error(400, 'Mensaje demasiado largo')
-    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto, '', true)
+    const cita = String(cuerpo.cita || '').slice(0, 500)
+    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto, '', true, cita).catch(conPistas(u, 'responder'))
     registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${cuerpo.chat}: ${texto.slice(0, 300)}`)
     json(res, 200, { ok: true, texto: r })
   })

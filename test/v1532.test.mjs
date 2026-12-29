@@ -156,6 +156,6 @@ test('con navegador real: foto borrosa, sticker, video, audio y archivo', { skip
   await otro.calentar()
   assert.equal(otro.ultimaLista(id)[1].nombre, 'Avisos Redes')
   assert.deepEqual([...new Set(abiertos)], [`puesto-${id}`], `el puesto ${sinUsar} nunca se ha vinculado: no se abre`)
-  assert.equal(await wa.medio(id, 'Medios', 'false_9', 'audio'), null, 'no le quita el chat a quien abrió otro')
+  await assert.rejects(wa.medio(id, 'Medios', 'false_9', 'audio'), /No encontré ese mensaje/) // desde 1.54 regresa al chat y busca ahí
   assert.equal((await traer(video)).nombre, 'VID.mp4', 'lo ya bajado sale aunque esté en otro chat')
 })
