@@ -1366,7 +1366,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('GET', '/api/whatsapp/:id/chats', async (req, res, { u, p, url }) => {
     const { id } = conWa(u, p.id)
     const buscar = String(url.searchParams.get('buscar') || '').trim()
-    json(res, 200, buscar ? await whatsapp.buscar(id, buscar) : await whatsapp.chats(id, 40))
+    const cuantos = Number(url.searchParams.get('cuantos')) || 0
+    json(res, 200, buscar ? await whatsapp.buscar(id, buscar) : cuantos ? await whatsapp.masChats(id, cuantos) : await whatsapp.chats(id, 40))
   })
   // La plática como se ve en WhatsApp (1.52).
   ruta('POST', '/api/whatsapp/:id/ver', async (req, res, { u, p, cuerpo }) => {

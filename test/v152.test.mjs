@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { diaWa, filasWa, globosWa, inicialesWa, unirMensajes } from '../public/whatsapp-vista.js'
+import { diaWa, filasWa, globosWa, inicialesWa, juntarChats, unirMensajes } from '../public/whatsapp-vista.js'
 import { abrirBase } from '../src/db.js'
 import { crearGestorNavegador } from '../src/navegador.js'
 import { crearWhatsApp } from '../src/whatsapp.js'
@@ -21,6 +21,11 @@ test('juntar lo que llega con lo que ya se veía', () => {
   assert.equal(ids(unirMensajes(l('cde'), l('abcd'))), 'abcde', 'los de antes, sin perder el último')
   assert.equal(ids(unirMensajes(l('abc'), l('xyz'))), 'xyz', 'sin nada en común no se inventa el orden')
   assert.equal(ids(unirMensajes(l('abc'), [])), 'abc')
+})
+
+test('lo que ya se trajo de la lista no se pierde al refrescarla', () => {
+  const l = (t) => [...t].map((nombre) => ({ nombre }))
+  assert.equal(juntarChats(l('cab'), l('abcde')).map((x) => x.nombre).join(''), 'cabde')
 })
 
 test('los globos: días, autor una vez, fotos, ligas y nada de HTML ajeno', () => {
@@ -57,9 +62,15 @@ test('con navegador real: lista, buscador, plática con fotos, anteriores y el c
   t.after(async () => { await nav.cerrarTodo?.(); pagina.closeAllConnections(); pagina.close() })
   const wa = crearWhatsApp({ db, navegador: nav, url: `http://127.0.0.1:${pagina.address().port}/` })
   const lista = await wa.chats(id)
-  assert.deepEqual(lista.map((c) => [c.nombre, c.ultimo, c.noLeidos]), [['+52 1 000 000 0001', 'Sticker', 0], ['Avisos Redes', 'Pedro: Listo', 41], ['Supervisión CCF', 'Laura: Se cayó el internet', 0], ['Gerencia', 'Revisar inventario el lunes', 3]], 'en el orden de la pantalla')
+  assert.deepEqual(lista.slice(0, 4).map((c) => [c.nombre, c.ultimo, c.noLeidos]), [['+52 1 000 000 0001', 'Sticker', 0], ['Avisos Redes', 'Pedro: Listo', 41], ['Supervisión CCF', 'Laura: Se cayó el internet', 0], ['Gerencia', 'Revisar inventario el lunes', 3]], 'en el orden de la pantalla')
   assert.deepEqual((await wa.buscar(id, 'horas')).map((c) => c.nombre), ['Horas Extras labcel'], 'uno que no estaba a la vista')
-  assert.equal((await wa.chats(id)).length, 4, 'el buscador queda limpio')
+  assert.equal((await wa.chats(id)).length, lista.length, 'el buscador queda limpio')
+  const algunos = await wa.masChats(id, 30)
+  assert.ok(algunos.chats.length >= 30 && algunos.chats.length < 60 && !algunos.fin, `${algunos.chats.length} chats`)
+  const todos = await wa.masChats(id, 400)
+  assert.deepEqual([todos.chats.length, todos.fin, todos.chats.at(-2).nombre], [96, true, 'Horas Extras labcel'], 'baja hasta el último, sin repetir ni saltarse')
+  assert.equal(todos.chats[50].nombre, 'Sucursal 47')
+  assert.equal((await wa.chats(id))[0].nombre, '+52 1 000 000 0001', 'la lista se queda arriba')
 
   const v = await wa.ver(id, 'Avisos Redes')
   assert.equal(v.grupo, true)

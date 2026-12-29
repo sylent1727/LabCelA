@@ -22,6 +22,12 @@ export function unirMensajes(antes, nuevos) {
   return nuevos
 }
 
+// La lista fresca va primero; debajo siguen los que ya se habían traído al bajar.
+export const juntarChats = (frescos, antes) => {
+  const ya = new Set(frescos.map((c) => c.nombre))
+  return [...frescos, ...antes.filter((c) => !ya.has(c.nombre))]
+}
+
 export function diaWa(fecha, hoy = new Date()) {
   const texto = (d) => `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
   if (fecha === texto(hoy)) return 'Hoy'
@@ -71,7 +77,7 @@ const normal = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/
 
 export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   const caja = $('#wa-mensajes')
-  const e = { lista: [], vistos: [], chat: null, mensajes: [], fotos: new Map(), grupo: null, turno: 0, reloj: null, vuelta: 0, pintado: '' }
+  const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), grupo: null, turno: 0, reloj: null, vuelta: 0, pintado: '' }
   const ruta = (r) => `/api/whatsapp/${idWa()}/${r}`
   const aLaVista = () => !$('#p-whatsapp').hidden && !$('#wa-trabajo').hidden && !document.hidden
   const nota = (t = '') => ($('#wa-res').textContent = t)
@@ -79,8 +85,32 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   // ---------- lista ----------
   function pintarLista(chats, vacio = 'Sin chats visibles.') {
     e.vistos = chats
-    $('#wa-chats').innerHTML = chats.length ? filasWa(chats, e.chat, esc) : `<li class="tenue wa-nada">${vacio}</li>`
+    const mas = !buscado() && chats.length && !e.fin ? `<li><button type="button" class="wa-mas" id="wa-mas"${e.trayendo ? ' disabled' : ''}>${e.trayendo ? 'Trayendo más chats…' : 'Ver más chats'}</button></li>` : ''
+    $('#wa-chats').innerHTML = chats.length ? filasWa(chats, e.chat, esc) + mas : `<li class="tenue wa-nada">${vacio}</li>`
   }
+  // Baja por la lista del teléfono (WhatsApp solo tiene cargados los de arriba). También solo, al llegar al final.
+  async function traerMas() {
+    if (e.trayendo || e.fin || buscado() || !e.lista.length) return
+    const id = idWa()
+    const turno = e.vez
+    e.trayendo = true
+    pintarLista(e.lista)
+    try {
+      const r = await api('GET', ruta(`chats?cuantos=${e.lista.length + 60}`))
+      if (id === idWa() && turno === e.vez) {
+        e.fin = r.fin || r.chats.length <= e.lista.length
+        e.lista = juntarChats(r.chats, e.lista)
+      }
+    } catch (er) {
+      nota(er.message)
+    }
+    e.trayendo = false
+    if (id === idWa() && !buscado()) pintarLista(e.lista)
+  }
+  $('#wa-chats').addEventListener('scroll', (ev) => {
+    const l = ev.currentTarget
+    if (l.scrollTop > 0 && l.scrollHeight - l.scrollTop - l.clientHeight < 60) traerMas()
+  })
   const buscado = () => $('#wa-buscar').value.trim()
   const filtrar = (t) => e.lista.filter((c) => normal(c.nombre).includes(normal(t)))
   async function cargarLista(callada = false) {
@@ -89,8 +119,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     try {
       const chats = await api('GET', ruta('chats'))
       if (id !== idWa()) return
-      e.lista = chats
-      if (!buscado()) pintarLista(chats)
+      e.lista = juntarChats(chats, e.lista)
+      if (!buscado() && !e.trayendo) pintarLista(e.lista)
     } catch (er) {
       if (!callada) $('#wa-chats').innerHTML = `<li class="error wa-nada">${esc(er.message)}</li>`
     }
@@ -112,6 +142,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     }, 700)
   })
   $('#wa-chats').addEventListener('click', (ev) => {
+    if (ev.target.closest('#wa-mas')) return traerMas()
     const b = ev.target.closest('[data-i]')
     if (b) abrirChat(e.vistos[b.dataset.i].nombre)
   })
@@ -294,7 +325,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   function limpiar() {
     e.turno++
     clearTimeout(e.reloj)
-    Object.assign(e, { lista: [], vistos: [], chat: null, mensajes: [], grupo: null, pintado: '' })
+    e.vez = (e.vez || 0) + 1
+    Object.assign(e, { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], grupo: null, pintado: '' })
     e.fotos.clear()
     for (const s of ['#wa-chats', '#wa-mensajes', '#wa-resumen']) $(s).innerHTML = ''
     for (const s of ['#wa-cabeza', '#wa-escribir', '#wa-ia']) $(s).hidden = true

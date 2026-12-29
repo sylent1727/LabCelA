@@ -186,6 +186,34 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     )
   }
 
+  // Más chats que los de la vista (1.52.1): WhatsApp solo tiene cargadas las filas que se ven, así que baja por la lista
+  // juntándolas y al final la deja arriba. No abre ninguno. `fin` = ya no hay más abajo.
+  async function leerListaLarga(p, cuantos) {
+    await limpiarBusqueda(p)
+    const irA = (como) =>
+      p.evaluate(({ sel, como }) => {
+        const lista = document.querySelector(sel)
+        // La que se desplaza es la propia lista o algo que la envuelve, según la versión de WhatsApp.
+        let caja = lista
+        while (caja && caja !== document.body && caja.scrollHeight <= caja.clientHeight + 5) caja = caja.parentElement
+        if (!caja || caja === document.body) return false
+        const antes = caja.scrollTop
+        caja.scrollTop = como === 'arriba' ? 0 : antes + caja.clientHeight * 0.8
+        return caja.scrollTop !== antes
+      }, { sel: SELECTORES.listaChats, como })
+    if (await irA('arriba')) await p.waitForTimeout(300)
+    const juntos = new Map()
+    let fin = false
+    for (let i = 0; i < 80 && juntos.size < cuantos && !fin; i++) {
+      for (const c of await leerLista(p, 80, { conBusqueda: true })) if (c.nombre && !juntos.has(c.nombre)) juntos.set(c.nombre, c)
+      if (juntos.size >= cuantos) break
+      fin = !(await irA('abajo'))
+      await p.waitForTimeout(250)
+    }
+    await irA('arriba')
+    return { chats: [...juntos.values()], fin }
+  }
+
   // ¿El chat que está abierto es este? Compara solo letras y números (los emojis del nombre son imágenes en la cabecera).
   const esElAbierto = (p, nombre) =>
     p.evaluate((n) => {
@@ -602,6 +630,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         const p = await paginaDe(id)
         await asegurarVinculado(p, id)
         return leerLista(p, max)
+      }),
+    masChats: (id, cuantos) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        return leerListaLarga(p, Math.min(400, Math.max(20, cuantos)))
       }),
     // Busca un chat por nombre, aunque no esté entre los recientes. No abre ninguno.
     buscar: (id, texto) =>

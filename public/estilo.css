@@ -279,6 +279,7 @@ a { color: var(--acento); }
 .wa-lado input { margin: .6rem; border-radius: 999px; padding: .45rem .9rem; background: var(--fondo); }
 .wa-chats { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; }
 .wa-nada { padding: 1rem; }
+.wa-mas { display: block; margin: .6rem auto; border-radius: 999px; font-size: .88em; }
 .wa-fila { display: flex; gap: .7rem; align-items: center; width: 100%; padding: .55rem .8rem; border: 0; border-radius: 0; background: none; text-align: left; }
 .wa-fila:hover { background: var(--fondo); }
 .wa-fila.activa { background: var(--acento-claro); }
