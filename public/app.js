@@ -14,7 +14,7 @@ import { iniciarNueva } from './vt-nueva.js'
 import { iniciarTareas } from './tareas.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
-import { iniciarVistaWa } from './whatsapp-vista.js'
+import { iniciarVistaWa, nombreWa } from './whatsapp-vista.js'
 import { fraseDeAvance, seguirAbajo } from './avance-chat.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
@@ -4040,7 +4040,7 @@ $('#wa-compartir').addEventListener('click', async () => {
   const chat = waChat
   const id = waId()
   if (!chat) return
-  abrirPanel(`Compartir «${chat}»`)
+  abrirPanel(`Compartir «${nombreWa(chat)}»`)
   const cuerpo = $('#pagina-dialogo-cuerpo')
   try {
     const { personas } = await api('GET', `/api/whatsapp/${id}/compartir?chat=${encodeURIComponent(chat)}`)

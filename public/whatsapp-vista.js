@@ -23,9 +23,13 @@ export function unirMensajes(antes, nuevos) {
 }
 
 // La lista fresca va primero; debajo siguen los que ya se habían traído al bajar.
+// Dos que se llaman igual son dos chats: los distingue su llave (`chat`), no el nombre (1.54.2).
+export const llaveWa = (c) => c.chat ?? c.nombre
+export const nombreWa = (chat) => String(chat ?? '').split('\u2063')[0]
 export const juntarChats = (frescos, antes) => {
-  const ya = new Set(frescos.map((c) => c.nombre))
-  return [...frescos, ...antes.filter((c) => !ya.has(c.nombre))]
+  const cuantos = (l, n) => l.filter((c) => c.nombre === n).length
+  const ya = new Set(frescos.map(llaveWa))
+  return [...frescos, ...antes.filter((c) => !ya.has(llaveWa(c)) && cuantos(frescos, c.nombre) < (llaveWa(c) === c.nombre ? 1 : cuantos(antes, c.nombre)))]
 }
 
 export function diaWa(fecha, hoy = new Date()) {
@@ -111,7 +115,7 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
 export function filasWa(chats, elegido, esc, cara = () => '') {
   return chats
     .map(
-      (c, i) => `<li><button type="button" data-i="${i}" class="wa-fila${c.nombre === elegido ? ' activa' : ''}"${c.nombre === elegido ? ' aria-current="true"' : ''}>
+      (c, i) => `<li><button type="button" data-i="${i}" class="wa-fila${llaveWa(c) === elegido ? ' activa' : ''}"${llaveWa(c) === elegido ? ' aria-current="true"' : ''}>
         ${caraWa(c.nombre, cara(c.cara), 'wa-foto', esc)}
         <span class="wa-datos"><span><strong>${esc(c.nombre)}</strong><small${c.noLeidos ? ' class="con"' : ''}>${esc(c.hora)}</small></span>
         <span>${palomitasWa(c.visto)}<small>${esc(c.ultimo)}</small>${c.noLeidos ? `<b aria-label="${c.noLeidos} sin leer">${c.noLeidos}</b>` : ''}</span></span></button></li>`,
@@ -209,7 +213,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   $('#wa-chats').addEventListener('click', (ev) => {
     if (ev.target.closest('#wa-mas')) return traerMas()
     const b = ev.target.closest('[data-i]')
-    if (b) abrirChat(e.vistos[b.dataset.i].nombre)
+    if (b) abrirChat(llaveWa(e.vistos[b.dataset.i]))
   })
 
   // ---------- plática ----------
@@ -314,12 +318,12 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     pintarCabeza()
   }
   function pintarCabeza() {
-    const src = cara(e.cara || e.lista.find((x) => x.nombre === e.chat)?.cara)
+    const src = cara(e.cara || e.lista.find((x) => llaveWa(x) === e.chat)?.cara)
     const foto = $('#wa-foto')
-    foto.style.setProperty('--tono', tonoWa(e.chat))
+    foto.style.setProperty('--tono', tonoWa(nombreWa(e.chat)))
     if (foto.dataset.src !== `${e.chat}|${src}`) {
       foto.dataset.src = `${e.chat}|${src}`
-      foto.textContent = inicialesWa(e.chat)
+      foto.textContent = inicialesWa(nombreWa(e.chat))
       if (src) foto.append(Object.assign(new Image(), { src, alt: '' }))
     }
     $('#wa-gente').textContent = $('#wa-gente').title = e.gente || ''
@@ -354,7 +358,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     for (const s of ['#wa-cabeza', '#wa-escribir']) $(s).hidden = false
     $('#wa-vacio').hidden = true
     crecer() // ya a la vista: escondida mide cero y salía aplastada
-    $('#wa-titulo').textContent = nombre
+    $('#wa-titulo').textContent = nombreWa(nombre)
     pintarCabeza()
     pintarLista(e.vistos)
     elegido(nombre)
@@ -379,7 +383,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
       recibir(r)
       nota()
       pintar(true)
-      const c = e.lista.find((x) => x.nombre === nombre)
+      const c = e.lista.find((x) => llaveWa(x) === nombre)
       if (c?.noLeidos) (c.noLeidos = 0), pintarLista(e.vistos)
       seguir() // la primera vuelta trae lo que WhatsApp todavía no tenía cargado al abrir
     } catch (er) {
@@ -463,8 +467,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     $('#wa-cita').hidden = !m
     if (abajo) caja.scrollTop = caja.scrollHeight // la cita le quita alto a la plática
     if (!m) return
-    $('#wa-cita').style.setProperty('--tono', tonoWa(m.mio ? 'Tú' : m.autor || e.chat))
-    $('#wa-cita b').textContent = m.mio ? 'Tú' : m.autor || e.chat
+    $('#wa-cita').style.setProperty('--tono', tonoWa(m.mio ? 'Tú' : m.autor || nombreWa(e.chat)))
+    $('#wa-cita b').textContent = m.mio ? 'Tú' : m.autor || nombreWa(e.chat)
     $('#wa-cita span').textContent = enCorto(m)
     texto.focus()
   }
@@ -656,7 +660,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     texto.value = ''
     crecer()
     responderA(null)
-    mandar({ tipo: '', texto: t, foto: null, ...(r && { cita: { autor: r.mio ? 'Tú' : r.autor || e.chat, texto: enCorto(r) } }) }, 'enviar', { texto: t, ...(r && { cita: r.id }), ...(menciones.length && { menciones }) }, r)
+    mandar({ tipo: '', texto: t, foto: null, ...(r && { cita: { autor: r.mio ? 'Tú' : r.autor || nombreWa(e.chat), texto: enCorto(r) } }) }, 'enviar', { texto: t, ...(r && { cita: r.id }), ...(menciones.length && { menciones }) }, r)
     texto.focus()
   })
   function mandar(como, que, cuerpo, r = null) {
@@ -665,12 +669,14 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     const hoy = new Date()
     const suyo = { id: `sale-${Date.now()}-${Math.random()}`, chat, mio: true, autor: '', visto: 'espera', hora: hoy.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }), fecha: `${hoy.getDate()}/${hoy.getMonth() + 1}/${hoy.getFullYear()}`, ...como }
     const donde = ruta(que)
+    // Lo que se está viendo: el servidor comprueba que ese sea el chat abierto antes de mandar (1.54.2).
+    const vistos = e.mensajes.filter((m) => m.id && !m.id.includes('|') && m.tipo !== 'aviso').slice(-40).map((m) => m.id)
     e.salen.push(suyo)
     nota()
     pintar(true)
     filaEnvios = filaEnvios.then(async () => {
       try {
-        await api('POST', donde, { chat, ...cuerpo })
+        await api('POST', donde, { chat, vistos, ...cuerpo })
         const turno = e.turno
         const v = e.chat === chat ? await pedir({ abierto: true }).catch(() => null) : null
         if (v && turno === e.turno) recibir(v)

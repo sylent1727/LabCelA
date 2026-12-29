@@ -5,7 +5,21 @@ export const AYUDAS = () => {
   if (window.__labcel) return
   const plano = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
   const DICE = { leido: 'leido', read: 'leido', visto: 'leido', reproducido: 'leido', entregado: 'entregado', delivered: 'entregado', enviado: 'enviado', sent: 'enviado', pendiente: 'espera', pending: 'espera' }
+  const huella = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36) }
   window.__labcel = {
+    // Con qué distinguir dos chats que se llaman igual (1.54.2): su foto ('f…') o, si no tiene, el dibujo que WhatsApp pone en su
+    // lugar ('s…', distinto en un grupo y en una persona). '' = ahí no hay foto ni dibujo. e = la fila de la lista o la cabecera.
+    marca(e) {
+      const lado = e.getBoundingClientRect()
+      const a = [...e.querySelectorAll('img, svg')].find((x) => {
+        const r = x.getBoundingClientRect()
+        return r.width >= 26 && r.width <= 90 && Math.abs(r.width - r.height) < 6 && r.left - lado.left < 90
+      })
+      if (!a) return ''
+      const src = a.nodeName === 'IMG' ? a.src : ''
+      if (/^https:\/\/[\w.-]+\.whatsapp\.net\//.test(src)) return 'f' + huella(new URL(src).pathname.split('/').pop())
+      return 's' + huella(src.startsWith('blob:') ? '' : src || a.querySelector('path')?.getAttribute('d') || '')
+    },
     paloma(f, salta = () => false) {
       const todos = [...f.querySelectorAll('[data-icon], [aria-label], svg title')].filter((x) => !salta(x))
       for (const x of todos) {
