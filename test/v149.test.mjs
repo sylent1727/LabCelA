@@ -23,10 +23,10 @@ function tmuxFalso(carpeta) {
     const [cmd] = args
     const valor = (k) => args[args.indexOf(k) + 1]
     const pane = () => panes.find((p) => `%${p.id}` === valor('-t'))
-    if (cmd === 'list-panes') return panes.map((p) => [`%${p.id}`, p.sesion, 'claude', p.carpeta, 'claude', 120, 40, 0, p.labcel || ''].join('\t')).join('\n') + '\n'
+    if (cmd === 'list-panes') return panes.map((p) => [`%${p.id}`, p.sesion, 'claude', p.carpeta, 'claude', 120, 40, 0, p.labcel || '', p.de || ''].join('\t')).join('\n') + '\n'
     if (cmd === 'capture-pane') return pane().texto
     if (cmd === 'new-session') return void panes.push({ id: String(10 + panes.length), sesion: valor('-s'), carpeta: valor('-c'), texto: LIBRE, recibido: '' })
-    if (cmd === 'set-option') return void (panes.find((p) => p.sesion === valor('-t')).labcel = args.at(-1))
+    if (cmd === 'set-option') return void (panes.find((p) => p.sesion === valor('-t'))[args.at(-2) === '@labcel' ? 'labcel' : 'de'] = args.at(-1))
     if (cmd === 'kill-session') return void panes.splice(panes.findIndex((p) => `=${p.sesion}` === valor('-t')), 1)
     if (cmd === 'load-buffer') return void (buffer = entrada)
     if (cmd === 'paste-buffer') return void (pane().recibido += buffer)

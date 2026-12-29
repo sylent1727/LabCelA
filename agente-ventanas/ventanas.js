@@ -52,24 +52,36 @@ function tmuxReal(socket) {
 // ---------- la conversación de Claude Code de una ventana (para verla como chat) ----------
 // Claude Code guarda cada sesión en ~/.claude/projects/<carpeta con todo lo que no es letra o número cambiado por «-»>/
 // <sesión>.jsonl. La de la ventana = la más reciente de la carpeta donde está la ventana.
-function archivoDeSesion(casa, carpeta, ajenos = null) {
+// recientes (1.50.1): fechas ya revisadas de cada carpeta. Con miles de conversaciones, preguntarle la fecha a todas en cada
+// vuelta y por cada ventana gastaba procesador. Se vuelven a revisar cada minuto o en cuanto aparece una nueva.
+const CADA_FECHAS = 60000
+function fechasDe(dir, recientes) {
+  const marca = fs.statSync(dir).mtimeMs
+  const ya = recientes?.get(dir)
+  if (ya && ya.marca === marca && Date.now() - ya.cuando < CADA_FECHAS) return ya.lista
+  const lista = []
+  for (const a of fs.readdirSync(dir)) {
+    if (!a.endsWith('.jsonl')) continue
+    try {
+      const ruta = path.join(dir, a)
+      lista.push({ ruta, t: fs.statSync(ruta).mtimeMs })
+    } catch {}
+  }
+  lista.sort((a, b) => b.t - a.t)
+  recientes?.set(dir, { marca, cuando: Date.now(), lista })
+  return lista
+}
+function archivoDeSesion(casa, carpeta, ajenos = null, recientes = null) {
   if (!carpeta) return null
   const base = path.join(casa, '.claude', 'projects')
   for (const nombre of new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])) {
-    let mejor = null
-    let archivos = []
+    let lista = []
     try {
-      archivos = fs.readdirSync(path.join(base, nombre)).filter((a) => a.endsWith('.jsonl'))
+      lista = fechasDe(path.join(base, nombre), recientes)
     } catch {
       continue
     }
-    for (const a of archivos) {
-      if (ajenos && ajenos.has(path.join(base, nombre, a))) continue
-      try {
-        const t = fs.statSync(path.join(base, nombre, a)).mtimeMs
-        if (!mejor || t > mejor.t) mejor = { ruta: path.join(base, nombre, a), t }
-      } catch {}
-    }
+    const mejor = lista.find((x) => !ajenos?.has(x.ruta))
     if (mejor) return mejor.ruta
   }
   return null
@@ -113,23 +125,18 @@ function archivoPorSesion(casa, carpeta, sesion) {
   }
   return null
 }
-// pid → pid del padre (Linux: /proc). Vacío donde no hay /proc: entonces se usa la regla de siempre.
+// pid → pid del padre (Linux: /proc). Vacío (size 0) donde no hay /proc: entonces se usa la regla de siempre.
+// Solo se lee el proceso que se pregunta (1.50.1): antes se leían los de toda la máquina cada 3 segundos.
 function procesosReal() {
-  const padres = new Map()
-  let nombres = []
-  try {
-    nombres = fs.readdirSync('/proc').filter((a) => /^\d+$/.test(a))
-  } catch {
-    return padres
+  return {
+    size: fs.existsSync('/proc/self/stat') ? 1 : 0,
+    get(pid) {
+      try {
+        const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+        return Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]) || undefined
+      } catch {}
+    },
   }
-  for (const a of nombres) {
-    try {
-      const st = fs.readFileSync(`/proc/${a}/stat`, 'utf8')
-      const ppid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1])
-      if (ppid) padres.set(Number(a), ppid)
-    } catch {}
-  }
-  return padres
 }
 // Qué conversación es de qué ventana: la sesión de Claude cuyo proceso cuelga del proceso de la ventana (pane_pid).
 // { porPane: pane → archivo | '' (Claude abierto sin conversación todavía), vivos: archivos de sesiones vivas }
@@ -660,7 +667,9 @@ const DIAS_CONSUMO = 8
 const CAMPOS_CONSUMO = ['entrada', 'cache_lee', 'cache_5m', 'cache_1h', 'salida', 'mensajes']
 const carpetasProyecto = (casa, carpeta) =>
   [...new Set([carpeta.replace(/[^a-zA-Z0-9]/g, '-'), carpeta.replace(/[\/.]/g, '-')])].map((n) => path.join(casa, '.claude', 'projects', n))
-function jsonlsDe(dir, desde, hondo = 0) {
+// viejos (1.50.1): ruta → hasta cuándo no hace falta volver a preguntarle la fecha (ya quedó fuera de los días que se llevan).
+const CADA_VIEJOS = 10 * 60000
+function jsonlsDe(dir, desde, viejos = new Map(), hondo = 0) {
   let r = []
   let nombres = []
   try {
@@ -670,11 +679,13 @@ function jsonlsDe(dir, desde, hondo = 0) {
   }
   for (const n of nombres) {
     const ruta = path.join(dir, n.name)
-    if (n.isDirectory() && hondo < 3) r = r.concat(jsonlsDe(ruta, desde, hondo + 1))
+    if (n.isDirectory() && hondo < 3) r = r.concat(jsonlsDe(ruta, desde, viejos, hondo + 1))
     else if (n.isFile() && n.name.endsWith('.jsonl')) {
+      if (viejos.get(ruta) > Date.now()) continue
       try {
         const st = fs.statSync(ruta)
         if (st.mtimeMs >= desde) r.push({ ruta, tam: st.size })
+        else viejos.set(ruta, Date.now() + CADA_VIEJOS + Math.random() * CADA_VIEJOS) // que no toquen todas a la vez
       } catch {}
     }
   }
@@ -716,9 +727,41 @@ function sumarLinea(linea, horas, vistos, desdeMs) {
   c[5] += 1
 }
 // Lleva la cuenta por carpeta sin volver a leer lo ya leído (offset por archivo).
-function crearContador({ casa }) {
+// guardar (1.50.1): archivo donde recuerda por dónde iba. Sin eso, cada reinicio volvía a leer gigas de conversaciones
+// (medio minuto con un procesador al tope y las ventanas sin actualizarse).
+const CADA_GUARDAR = 5 * 60000
+const FORMATO_CONSUMO = 1 // cambiarlo si cambia cómo se cuenta: así se vuelve a leer todo
+function crearContador({ casa, guardar = '' }) {
   const archivos = new Map() // ruta → { offset, vistos, carpeta }
   const horasDe = new Map() // carpeta → { hora: { modelo: [..] } }
+  const viejos = new Map()
+  let guardado = Date.now()
+  let sucio = false
+  if (guardar) {
+    try {
+      const d = JSON.parse(fs.readFileSync(guardar, 'utf8'))
+      if (d.formato === FORMATO_CONSUMO && d.casa === casa) {
+        for (const [ruta, offset, vistos, carpeta] of d.archivos) archivos.set(ruta, { offset, vistos: new Set(vistos), carpeta })
+        for (const [carpeta, horas] of d.horas) horasDe.set(carpeta, horas)
+      }
+    } catch {
+      archivos.clear()
+      horasDe.clear()
+    }
+  }
+  const escribirMemoria = () => {
+    guardado = Date.now()
+    sucio = false
+    try {
+      const vivos = [...archivos].filter(([ruta]) => !viejos.has(ruta))
+      // Las repeticiones de una respuesta van en líneas seguidas: con los últimos ids basta para no contarla dos veces.
+      const texto = JSON.stringify({ formato: FORMATO_CONSUMO, casa, archivos: vivos.map(([ruta, a]) => [ruta, a.offset, [...a.vistos].slice(-60), a.carpeta]), horas: [...horasDe] })
+      fs.writeFileSync(`${guardar}.nuevo`, texto, { mode: 0o600 })
+      fs.renameSync(`${guardar}.nuevo`, guardar)
+    } catch (e) {
+      anotar(`no pude guardar la cuenta del consumo: ${e.message}`)
+    }
+  }
   return {
     // Lee lo nuevo de las carpetas; devuelve las carpetas que cambiaron.
     leer(carpetas, ahora = Date.now()) {
@@ -728,7 +771,7 @@ function crearContador({ casa }) {
         const horas = horasDe.get(carpeta) || {}
         horasDe.set(carpeta, horas)
         for (const dir of carpetasProyecto(casa, carpeta)) {
-          for (const { ruta, tam } of jsonlsDe(dir, desdeMs)) {
+          for (const { ruta, tam } of jsonlsDe(dir, desdeMs, viejos)) {
             let a = archivos.get(ruta)
             if (!a || tam < a.offset) archivos.set(ruta, (a = { offset: 0, vistos: new Set(), carpeta }))
             if (tam === a.offset) continue
@@ -759,6 +802,8 @@ function crearContador({ casa }) {
         const corte = new Date(desdeMs).toISOString().slice(0, 13)
         for (const h of Object.keys(horas)) if (h < corte) delete horas[h]
       }
+      if (cambiaron.size) sucio = true
+      if (guardar && sucio && (Date.now() - guardado >= CADA_GUARDAR || !fs.existsSync(guardar))) escribirMemoria()
       return cambiaron
     },
     horas: (carpeta) => horasDe.get(carpeta) || {},
@@ -978,10 +1023,11 @@ function leerSkills(base) {
   return lista.length ? { lista, marca: marcas.join('|') } : null
 }
 
-const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}', '#{@labcel}'].join('\t')
+const TERMINAL_SOLA = /^-?(bash|zsh|sh|fish|dash|ksh|tcsh|csh)$/
+const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}', '#{@labcel}', '#{@labcel_de}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo }) {
+function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo }) {
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
   // Solicitudes a la terminal (1.26): las abiertas que manda el servidor, lo que hay que reportarle y las ya escritas.
   let solicitudes = []
@@ -1019,7 +1065,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
     }
     return Object.keys(r).length ? { repos: r } : {}
   }
-  const contador = crearContador({ casa })
+  const contador = crearContador({ casa, guardar: consumoEn })
   const consumoEnviado = new Set() // carpetas cuyo consumo ya tiene el servidor (se vuelve a mandar si cambia)
   let revisoConsumo = 0
   const CADA_RELEVO = ritmo.relevo ?? 2000 // revisar el relevo
@@ -1061,8 +1107,8 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       .split('\n')
       .filter(Boolean)
       .map((l) => {
-        const [pane, sesion, ventana, carpeta, programa, ancho, alto, pid, labcel] = l.split('\t')
-        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto), pid: Number(pid) || 0, labcel: labcel === '1' }
+        const [pane, sesion, ventana, carpeta, programa, ancho, alto, pid, labcel, de] = l.split('\t')
+        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto), pid: Number(pid) || 0, labcel: labcel === '1', de: de || '', terminalSola: TERMINAL_SOLA.test(programa || '') }
       })
       .filter((v) => /^\d+$/.test(v.pane) && (!solo.length || solo.some((s) => v.sesion.toLowerCase().includes(s.toLowerCase()))))
   }
@@ -1070,6 +1116,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
   // La conversación de cada ventana: la de SU proceso de Claude si se sabe; si no, la más reciente de la carpeta que no
   // sea de otra sesión abierta (antes: siempre la más reciente, y dos Claude en la misma carpeta se confundían).
   let enlaces = { cuando: 0, porPane: new Map(), vivos: new Set(), activo: false }
+  const recientes = new Map() // carpeta de conversaciones → sus fechas ya revisadas
   function archivoDe(v) {
     if (!v) return null
     if (Date.now() - enlaces.cuando > 3000) {
@@ -1081,7 +1128,9 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       }
     }
     if (enlaces.porPane.has(v.pane)) return enlaces.porPane.get(v.pane) || null
-    return archivoDeSesion(casa, v.carpeta, enlaces.activo ? enlaces.vivos : null)
+    // Una ventana que abrió LabCel y donde Claude no está: no es «la última de la carpeta», que es de otra ventana.
+    if (v.labcel && v.terminalSola) return null
+    return archivoDeSesion(casa, v.carpeta, enlaces.activo ? enlaces.vivos : null, recientes)
   }
 
   const capturar = async (pane) => (await tmux(['capture-pane', '-p', '-e', '-S', `-${LINEAS_HISTORIA}`, '-t', `%${pane}`])).replace(/\s+$/, '')
@@ -1290,8 +1339,10 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       const carpeta = !o.carpeta ? casa : o.carpeta.startsWith('~') ? path.join(casa, o.carpeta.slice(1)) : o.carpeta
       if (!fs.existsSync(carpeta)) throw new Error(`No existe la carpeta ${o.carpeta}`)
       // Con shell de inicio (para que encuentre «claude») y se queda abierta aunque Claude Code se cierre.
-      await tmux(['new-session', '-d', '-s', o.nombre, '-c', carpeta, 'bash', '-lc', 'claude; exec bash -l'])
+      // set -m (1.50.1): sin eso tmux dice que ahí corre «bash» aunque Claude esté abierto, y no se le mandaba nada.
+      await tmux(['new-session', '-d', '-s', o.nombre, '-c', carpeta, 'bash', '-lc', 'set -m; claude; exec bash -l'])
       await tmux(['set-option', '-t', o.nombre, '@labcel', '1']).catch((e) => anotar(`no pude marcar ${o.nombre}: ${e.message}`)) // la abrió LabCel: solo estas se pueden cerrar desde ahí
+      if (o.de) await tmux(['set-option', '-t', o.nombre, '@labcel_de', o.de]).catch(() => {}) // de cuál salió, para encontrarla junto a ella
       anotar(`nueva ventana ${o.nombre} en ${carpeta}`)
       return
     }
@@ -1330,7 +1381,7 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       const persona = igual ? i.persona : archivo ? ultimaPersona(archivo) : null
       // La decisión que espera (1.32.7): del último mensaje de Claude de ESTA ventana, al momento.
       const decision = igual ? i.decision : archivo ? ultimaDecision(colaDe(archivo)) : null
-      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad, persona, decision })
+      info.set(v.pane, { cuando: ahora, carpeta: v.carpeta, tokens: igual ? i.tokens : archivo ? tokensDe(archivo) : 0, memoria: fs.existsSync(dirMemoria(v.carpeta)), archivo, actividad, persona, decision })
     }
     for (const p of info.keys()) if (!ventanas.some((v) => v.pane === p)) info.delete(p)
   }
@@ -1773,5 +1824,5 @@ if (require.main === module) {
   }
   fs.writeFileSync(CONFIG, JSON.stringify(conf, null, 2), { mode: 0o600 })
   console.log(`Compartiendo las ventanas de tmux de ${os.userInfo().username} con ${conf.servidor}${conf.solo?.length ? ` (solo: ${conf.solo.join(', ')})` : ''}.`)
-  crearAgente({ ...conf, tmux: tmuxReal(conf.socket) }).correr()
+  crearAgente({ ...conf, tmux: tmuxReal(conf.socket), consumoEn: path.join(os.homedir(), '.labcel-ventanas-consumo.json') }).correr()
 }

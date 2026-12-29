@@ -164,7 +164,7 @@ test('ver y escribir ventanas por persona, con permisos inmediatos y bitácora',
     await agente.ciclo()
     const nueva = llamadas.find((l) => l[0] === 'new-session')
     assert.deepEqual(nueva.slice(0, 5), ['new-session', '-d', '-s', 'brayan-1', '-c'])
-    assert.deepEqual(nueva.slice(-3), ['bash', '-lc', 'claude; exec bash -l'])
+    assert.deepEqual(nueva.slice(-3), ['bash', '-lc', 'set -m; claude; exec bash -l'])
     await agente.ciclo()
     assert.ok((await (await m.pedir(admin, 'GET', '/api/ventanas')).json())[0].ventanas.some((v) => v.sesion === 'brayan-1'))
 

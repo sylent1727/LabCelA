@@ -172,6 +172,13 @@ export function escritoEnCaja(texto) {
   const escrito = caja.replace(/^\s*[>❯]\s?/, '').trim()
   return escrito.length < 2 || /^Try "/.test(escrito) ? '' : escrito
 }
+// Lo último que dijo una terminal, sin la línea donde espera órdenes.
+export function loQueDijo(texto) {
+  const lineas = String(texto || '').replace(ANSI, '').split('\n').map((l) => l.trim()).filter(Boolean)
+  if (lineas.length && /[$#%>]$/.test(lineas.at(-1))) lineas.pop()
+  else return '' // todavía no termina
+  return lineas.slice(-4).join(' ').slice(0, 300)
+}
 export function estadoDePantalla(texto) {
   const lineas = String(texto || '')
     .replace(ANSI, '')
@@ -400,7 +407,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           api.teclear(n.usuario, e.id, pane, { texto: n.texto, chat: true })
           api.teclear(n.usuario, e.id, pane, { tecla: 'Enter', chat: true })
         } catch {}
-      } else if (ahora() - n.desde > 90000) n.regresa = true
+      } else if (ahora() - n.desde > 90000 || (v.labcel && ahora() - n.desde > 15000 && ES_TERMINAL_SOLA.test(v.programa || '') && loQueDijo(pantalla))) n.regresa = true // no abrió: ya no tiene caso esperar
       if (e.chats.get(pane)) e.chats.get(pane).version++
     }
   }
@@ -445,6 +452,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           alto: Number(v.alto) || 0,
           contexto: Math.max(0, Math.round(Number(v.contexto) || 0)), // tokens de su conversación de Claude Code (0 = no se sabe)
           labcel: v.labcel === true, // la abrió LabCel: se puede cerrar desde aquí (1.49)
+          de: String(v.de || '').slice(0, 80), // la ventana de la que salió («en otra ventana», 1.50.1)
           memoria: v.memoria === true, // tiene .labcel/memoria
           relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
           actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
@@ -613,7 +621,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           cuenta: e.cuenta,
           ventanas: e.ventanas.map((v) => {
             const r = db.prepare('SELECT umbral, activo FROM relevos WHERE agente = ? AND sesion = ?').get(e.nombre, v.sesion)
-            return { ...v, relevoActivo: !!r?.activo, umbral: r?.umbral || UMBRAL_RELEVO.normal }
+            return { ...v, sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''), relevoActivo: !!r?.activo, umbral: r?.umbral || UMBRAL_RELEVO.normal }
           }),
           aviso: e.aviso && ahora() - e.aviso.cuando < 60000 ? e.aviso.texto : '',
           fondo: e.fondo,
@@ -899,6 +907,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const pv = pa?.version || 0
       if (Number(c) === ch.version && Number(p) === pv) return null
       const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''), cerrable: v.labcel }
+      // La abrió LabCel y Claude no arrancó: lo que dijo la terminal (p. ej. que en ese servidor solo se permite una ventana).
+      if (r.sinClaude && v.labcel) r.dijo = loQueDijo(pa?.texto)
       const n = e.primeros?.get(pane)
       if (n && !n.regresa) r.empezando = true
       if (n?.regresa && n.usuario.id === usuarioId) { r.regresa = n.texto; e.primeros.delete(pane) }
@@ -1005,7 +1015,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         resumen && `De la conversación de «${v.sesion}» solo necesitas saber esto:\n${resumen}`,
         pedido ? `Lo que quiero ahora:\n${pedido}` : 'Todavía no hagas nada: contesta solo «Listo» y espera mi siguiente mensaje.',
       ].filter(Boolean).join('\n\n')
-      e.cola.push({ tipo: 'nueva', nombre, carpeta: v.carpeta }) // la carpeta la dio el agente: vale tal cual (con espacios o acentos)
+      e.cola.push({ tipo: 'nueva', nombre, carpeta: v.carpeta, de: v.sesion }) // la carpeta la dio el agente: vale tal cual (con espacios o acentos)
       registrar(db, usuario.id, 'ventana_nueva', `${e.nombre} › ${nombre} en ${v.carpeta} (aparte de ${v.sesion})`)
       ;(e.porAbrir ||= new Map()).set(nombre, { usuario, texto, desde: ahora() })
       return { ok: true, nombre }

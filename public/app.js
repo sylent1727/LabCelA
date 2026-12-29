@@ -379,7 +379,9 @@ async function pintarVentanasLateral() {
   }
   const agentes = await api('GET', '/api/ventanas').catch(() => null)
   if (!agentes) return
-  ventanasLateral = agentes.flatMap((a) => a.ventanas.map((v) => ({ agente: a.id, agenteNombre: a.nombre, pane: v.pane, nombre: v.sesion, ventana: v.ventana, programa: v.programa, carpeta: v.carpeta })))
+  ventanasLateral = agentes.flatMap((a) => a.ventanas.map((v) => ({ agente: a.id, agenteNombre: a.nombre, pane: v.pane, nombre: v.sesion, ventana: v.ventana, programa: v.programa, carpeta: v.carpeta, de: v.de || '', orden: v.sinClaude ? (v.labcel ? 1 : 2) : 0 })))
+  // Primero las que tienen a Claude abierto y luego las que se abrieron desde aquí: antes quedaban perdidas entre terminales vacías.
+  ventanasLateral.sort((a, b) => a.orden - b.orden)
   caja.hidden = !ventanasLateral.length
   $('.contador', caja).textContent = ventanasLateral.length ? `(${ventanasLateral.length})` : ''
   $('#ventanas-filtro').hidden = ventanasLateral.length < 8
@@ -389,7 +391,7 @@ const VENTANAS_A_LA_VISTA = 5
 let ventanasTodas = false
 function filtrarVentanasLateral() {
   const f = $('#ventanas-filtro').value.trim().toLowerCase()
-  const lista = ventanasLateral.filter((v) => !f || `${v.nombre} ${v.carpeta} ${v.agenteNombre}`.toLowerCase().includes(f))
+  const lista = ventanasLateral.filter((v) => !f || `${v.nombre} ${v.de} ${v.carpeta} ${v.agenteNombre}`.toLowerCase().includes(f))
   const caja = $('#ventanas-lista')
   const centro = $('.lateral-centro')
   const desplazado = centro.scrollTop // al refrescar, que no regrese hasta arriba
@@ -406,7 +408,7 @@ function filtrarVentanasLateral() {
     b.dataset.agente = v.agente
     b.dataset.pane = v.pane
     b.title = `Hablar con la ventana ${v.nombre} (${v.agenteNombre} · ${v.carpeta}). Lo que escribas le llega como si lo tecleara su dueño.`
-    b.innerHTML = `${esc(v.nombre)}<small>${esc(v.programa)} · ${esc(v.carpeta.split('/').pop() || v.carpeta)}</small>`
+    b.innerHTML = `${esc(v.nombre)}<small>${v.orden ? 'sin Claude' : esc(v.programa)} · ${v.de ? `aparte de ${esc(v.de)}` : esc(v.carpeta.split('/').pop() || v.carpeta)}</small>`
     b.classList.toggle('activo', vt.enChat?.agente === v.agente && vt.enChat?.pane === v.pane)
     b.addEventListener('click', () => abrirVentanaEnChat({ agente: v.agente, pane: v.pane, titulo: `${v.agenteNombre} › ${v.nombre}:${v.ventana}` }))
     caja.append(b)
@@ -1387,13 +1389,13 @@ function vtResaltar(caja) {
   return true
 }
 // Abajo del chat: si Claude está trabajando (con botón para detenerlo) o si pregunta algo con opciones (permiso, elegir).
-function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, regresa, cerrable }) {
+function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, regresa, cerrable, dijo }) {
   vt.ocupada = !!(trabajando || pregunta)
   if (cerrable !== undefined) $('#vt-cerrar-boton').hidden = !cerrable || !esAdminRol(yo?.usuario?.rol)
   const caja = $('#vt-aviso')
   if (regresa) {
     if (!$('#vt-texto').value.trim()) $('#vt-texto').value = regresa
-    $('#vt-estado').textContent = 'No pude mandar el primer mensaje: revisa «Pantalla» y mándalo tú. Te lo dejé abajo.'
+    $('#vt-estado').textContent = sinClaude ? 'Claude no abrió, así que tu primer mensaje no se mandó. Te lo dejé abajo.' : 'No pude mandar el primer mensaje: revisa «Pantalla» y mándalo tú. Te lo dejé abajo.'
   }
   if (empezando && !pregunta) {
     if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
@@ -1403,7 +1405,7 @@ function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, r
   }
   if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
   if (vt.sinClaude) {
-    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> Está la terminal sola («${esc(programa || 'bash')}»): lo que ves arriba es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude. Una nueva gasta menos: Claude solo lee un resumen; seguir la de antes le hace leer toda la plática.<div class="fila"><button type="button" class="primario" data-vt-abrir-nueva>Empezar una conversación nueva</button><button type="button" data-vt-abrir-claude>Seguir la de antes</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
+    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> ${dijo ? `La terminal dice: «${esc(dijo)}» ` : ''}Está la terminal sola («${esc(programa || 'bash')}»): lo que ves arriba es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude. Una nueva gasta menos: Claude solo lee un resumen; seguir la de antes le hace leer toda la plática.<div class="fila"><button type="button" class="primario" data-vt-abrir-nueva>Empezar una conversación nueva</button><button type="button" data-vt-abrir-claude>Seguir la de antes</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
     caja.hidden = false
     $('[data-vt-abrir-nueva]', caja).addEventListener('click', vtNueva.abrir)
     $('[data-vt-abrir-claude]', caja).addEventListener('click', () => {
