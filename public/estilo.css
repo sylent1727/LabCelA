@@ -843,3 +843,9 @@ button.chip.si { background: var(--acento-claro); color: var(--acento); }
 /* Imagen hecha por la IA dentro del Chat (1.47) */
 .imagen-chat { display: inline-flex; flex-direction: column; gap: .4rem; max-width: 100%; align-items: flex-start; }
 .imagen-chat img { display: block; max-width: min(100%, 30rem); max-height: 70vh; border-radius: 10px; border: 1px solid var(--borde, #d8dde3); }
+.vt-donde { border: 0; padding: 0; margin: 0 0 .7rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: .5rem; }
+.vt-donde legend { padding: 0; margin-bottom: .3rem; }
+.vt-donde label { display: flex; gap: .55rem; align-items: flex-start; border: 1px solid var(--borde); border-radius: 8px; padding: .55rem .7rem; cursor: pointer; }
+.vt-donde label:has(:checked) { border-color: var(--acento); }
+.vt-donde input { margin-top: .2rem; }
+.vt-donde small { display: block; }

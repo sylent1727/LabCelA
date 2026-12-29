@@ -579,7 +579,7 @@ async function pintarAccesosVentanas() {
 }
 
 async function elegirVentana(agente, pane, titulo) {
-  if (vt.agente !== agente || vt.pane !== pane) vtNueva.cerrar()
+  if (vt.agente !== agente || vt.pane !== pane) { vtNueva.cerrar(); vt.ocupada = false; $('#vt-cerrar-boton').hidden = true }
   const ronda = (vt.ronda = (vt.ronda || 0) + 1) // una sola vuelta de lectura a la vez (aunque se elija la misma otra vez)
   vt.resaltar = null
   vt.verMapa = false
@@ -1386,7 +1386,9 @@ function vtResaltar(caja) {
   return true
 }
 // Abajo del chat: si Claude está trabajando (con botón para detenerlo) o si pregunta algo con opciones (permiso, elegir).
-function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, regresa }) {
+function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, regresa, cerrable }) {
+  vt.ocupada = !!(trabajando || pregunta)
+  if (cerrable !== undefined) $('#vt-cerrar-boton').hidden = !cerrable || !esAdminRol(yo?.usuario?.rol)
   const caja = $('#vt-aviso')
   if (regresa) {
     if (!$('#vt-texto').value.trim()) $('#vt-texto').value = regresa
@@ -4543,7 +4545,26 @@ llamadas.revisarEntrantes()
 const botsExtra = iniciarBotsExtra({ api, $, esc, aBase64, irA })
 
 // ---------- gastos y avisos (1.36, public/gastos.js y public/avisos.js) ----------
-const vtNueva = iniciarNueva({ api, $, vt, alEmpezar: () => { vt.sinClaude = false; $('#vt-aviso').hidden = true; $('#vt-estado').textContent = 'Empezando la conversación nueva…' } })
+const vtNueva = iniciarNueva({ api, $, vt, esAdmin: () => esAdminRol(yo?.usuario?.rol), alAbrirAparte: (v) => { pintarVentanasLateral(); (vt.enChat ? abrirVentanaEnChat(v) : elegirVentana(v.agente, v.pane, v.titulo)) }, alEmpezar: () => { vt.sinClaude = false; $('#vt-aviso').hidden = true; $('#vt-estado').textContent = 'Empezando la conversación nueva…' } })
+// Cerrar una ventana que se abrió desde LabCel (1.49).
+$('#vt-cerrar-boton').addEventListener('click', async (ev) => {
+  const { agente, pane } = vt
+  if (!confirm(`¿Cerrar «${$('#vt-nombre').textContent}»?${vt.ocupada ? ' Claude está trabajando ahí y se va a quedar a medias.' : ''} Lo que ya cambió en los archivos se queda.`)) return
+  const boton = ev.currentTarget
+  boton.disabled = true
+  try {
+    await api('POST', `/api/ventanas/${agente}/${encodeURIComponent(pane)}/cerrar`)
+    ventanasLateral = ventanasLateral.filter((v) => !(v.agente === agente && v.pane === pane))
+    filtrarVentanasLateral()
+    if (vt.agente !== agente || vt.pane !== pane) return
+    if (vt.enChat) devolverVistaVentana()
+    else mostrarMapa()
+  } catch (e) {
+    alert(e.message)
+  } finally {
+    boton.disabled = false
+  }
+})
 const gastosEquipo = iniciarGastos({ api, $, esc, esAdmin: () => esAdminRol(yo?.usuario?.rol) })
 // ---------- «Mis tareas» (1.46, public/tareas.js) ----------
 const conMisTareas = () => !!yo && yo.tareas !== null && yo.tareas !== undefined && !$('#vista-app').hidden

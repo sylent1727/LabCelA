@@ -146,6 +146,8 @@ export const TECLAS = new Set([
   'M-Enter', 'S-Enter',
 ])
 const NOMBRE_VENTANA = /^[\w.-]{1,40}$/
+// «Cobranza de Gestorpro» → «Cobranza-de-Gestorpro»: el nombre de la ventana en tmux (1.49).
+export const nombreDeTitulo = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36).replace(/-+$/, '')
 const MAX_TEXTO_CHAT = 100001 // un mensaje completo de la conversación (el agente manda hasta 100000)
 const QUIEN = new Set(['persona', 'claude', 'herramienta'])
 // Historial guardado (1.32.27).
@@ -442,6 +444,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
           ancho: Number(v.ancho) || 0,
           alto: Number(v.alto) || 0,
           contexto: Math.max(0, Math.round(Number(v.contexto) || 0)), // tokens de su conversación de Claude Code (0 = no se sabe)
+          labcel: v.labcel === true, // la abrió LabCel: se puede cerrar desde aquí (1.49)
           memoria: v.memoria === true, // tiene .labcel/memoria
           relevo: String(v.relevo || '').slice(0, 20), // fase del relevo en curso ('' = ninguna)
           actividad: Math.max(0, Math.round(Number(v.actividad) || 0)), // última vez que se movió su conversación (ms, reloj del agente)
@@ -585,6 +588,12 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       // solo se releía el final): así el historial guardado no tiene huecos. Solo llega lo nuevo de cada una.
       const chat = [...existen]
       const reiniciarChat = chat.filter((pane) => !e.chats.has(pane) && !falloReciente(e, pane))
+      // Ventanas abiertas aparte (1.49): en cuanto aparecen, su primer mensaje espera a que Claude esté listo.
+      for (const [nombre, n] of e.porAbrir || []) {
+        const v = e.ventanas.find((x) => x.sesion === nombre)
+        if (v) (e.primeros ||= new Map()).set(v.pane, { ...n, desde: ahora(), cerrado: true, libre: 0 })
+        if (v || ahora() - n.desde > 60000) e.porAbrir.delete(nombre)
+      }
       soltarPrimeros(e)
       const ordenes = e.cola.splice(0)
       // Ventanas con relevo automático encendido (por sesión de tmux).
@@ -889,7 +898,7 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       if (!ch) return { c: 0, p: 0, cargando: true }
       const pv = pa?.version || 0
       if (Number(c) === ch.version && Number(p) === pv) return null
-      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || '') }
+      const r = { c: ch.version, p: pv, ...estadoDePantalla(pa?.texto), programa: v.programa || '', sinClaude: ES_TERMINAL_SOLA.test(v.programa || ''), cerrable: v.labcel }
       const n = e.primeros?.get(pane)
       if (n && !n.regresa) r.empezando = true
       if (n?.regresa && n.usuario.id === usuarioId) { r.regresa = n.texto; e.primeros.delete(pane) }
@@ -976,6 +985,39 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       guardarChat(e, v.pane, [{ id: `nueva:${ahora()}`, quien: 'aviso', texto: `${usuario.nombre || usuario.usuario} empezó una conversación nueva. Claude ya no lee lo de arriba.`, hora: new Date(ahora()).toISOString() }])
       if (e.chats.get(v.pane)) e.chats.get(v.pane).version++
       registrar(db, usuario.id, 'ventana_conversacion_nueva', `${e.nombre} › ${v.sesion}:${v.ventana}`)
+      return { ok: true }
+    },
+
+    // Lo mismo, pero en OTRA ventana con su propio título (1.49): la de antes no se toca y puede seguir trabajando.
+    conversacionAparte(usuario, agenteId, pane, { titulo = '', resumen = '', pedido = '' } = {}) {
+      const { e, v } = buscar(agenteId, pane)
+      const base = nombreDeTitulo(titulo)
+      if (!base) throw Object.assign(new Error('Ponle un título a la conversación, para distinguirla en la lista.'), { codigo: 400 })
+      // Ni el de una ventana abierta ni el de una ya cerrada (se mezclarían sus mensajes).
+      const usado = (n) => e.ventanas.some((x) => x.sesion.toLowerCase() === n.toLowerCase()) || [...(e.porAbrir?.keys() || [])].some((x) => x.toLowerCase() === n.toLowerCase())
+        || !!db.prepare('SELECT 1 FROM chat_ventanas WHERE agente = ? AND sesion = ? COLLATE NOCASE LIMIT 1').get(e.nombre, n)
+      let nombre = base
+      for (let i = 2; usado(nombre); i++) nombre = `${base}-${i}`
+      resumen = String(resumen).trim().slice(0, 6000)
+      pedido = String(pedido).trim().slice(0, 12000)
+      const texto = [
+        `Esta es una ventana aparte, «${nombre}», en la misma carpeta que «${v.sesion}», que puede seguir trabajando en la suya. No tomes sus pendientes ni lo que las notas digan que está «EN CURSO», no cambies archivos que ella esté cambiando (revisa antes qué hay sin guardar en git) y avísame si tu trabajo choca con el suyo.`,
+        resumen && `De la conversación de «${v.sesion}» solo necesitas saber esto:\n${resumen}`,
+        pedido ? `Lo que quiero ahora:\n${pedido}` : 'Todavía no hagas nada: contesta solo «Listo» y espera mi siguiente mensaje.',
+      ].filter(Boolean).join('\n\n')
+      e.cola.push({ tipo: 'nueva', nombre, carpeta: v.carpeta }) // la carpeta la dio el agente: vale tal cual (con espacios o acentos)
+      registrar(db, usuario.id, 'ventana_nueva', `${e.nombre} › ${nombre} en ${v.carpeta} (aparte de ${v.sesion})`)
+      ;(e.porAbrir ||= new Map()).set(nombre, { usuario, texto, desde: ahora() })
+      return { ok: true, nombre }
+    },
+
+    // Cerrar una ventana que se abrió desde LabCel (las demás se cierran en su terminal).
+    cerrarVentana(usuario, agenteId, pane) {
+      const { e, v } = buscar(agenteId, pane)
+      if (!v.labcel) throw Object.assign(new Error('Esa ventana no se abrió desde LabCel: ciérrala desde su terminal.'), { codigo: 409 })
+      e.primeros?.delete(v.pane)
+      e.cola.push({ tipo: 'cerrar', pane: v.pane })
+      registrar(db, usuario.id, 'ventana_cerrar', `${e.nombre} › ${v.sesion}`)
       return { ok: true }
     },
 

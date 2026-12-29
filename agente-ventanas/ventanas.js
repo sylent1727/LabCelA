@@ -978,7 +978,7 @@ function leerSkills(base) {
   return lista.length ? { lista, marca: marcas.join('|') } : null
 }
 
-const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}'].join('\t')
+const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}', '#{@labcel}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
 function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo }) {
@@ -1061,8 +1061,8 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       .split('\n')
       .filter(Boolean)
       .map((l) => {
-        const [pane, sesion, ventana, carpeta, programa, ancho, alto, pid] = l.split('\t')
-        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto), pid: Number(pid) || 0 }
+        const [pane, sesion, ventana, carpeta, programa, ancho, alto, pid, labcel] = l.split('\t')
+        return { pane: String(pane).replace(/^%/, ''), sesion, ventana, carpeta, programa, ancho: Number(ancho), alto: Number(alto), pid: Number(pid) || 0, labcel: labcel === '1' }
       })
       .filter((v) => /^\d+$/.test(v.pane) && (!solo.length || solo.some((s) => v.sesion.toLowerCase().includes(s.toLowerCase()))))
   }
@@ -1291,7 +1291,16 @@ function crearAgente({ servidor, llave, solo = [], tmux, fetch: f = fetch, equip
       if (!fs.existsSync(carpeta)) throw new Error(`No existe la carpeta ${o.carpeta}`)
       // Con shell de inicio (para que encuentre «claude») y se queda abierta aunque Claude Code se cierre.
       await tmux(['new-session', '-d', '-s', o.nombre, '-c', carpeta, 'bash', '-lc', 'claude; exec bash -l'])
+      await tmux(['set-option', '-t', o.nombre, '@labcel', '1']).catch((e) => anotar(`no pude marcar ${o.nombre}: ${e.message}`)) // la abrió LabCel: solo estas se pueden cerrar desde ahí
       anotar(`nueva ventana ${o.nombre} en ${carpeta}`)
+      return
+    }
+    if (o.tipo === 'cerrar') {
+      const v = ventanas.find((x) => x.pane === String(o.pane))
+      if (!v) return
+      if (!v.labcel) throw new Error('Esa ventana no la abrió LabCel: ciérrala desde su terminal')
+      await tmux(['kill-session', '-t', `=${v.sesion}`])
+      anotar(`ventana ${v.sesion} cerrada`)
       return
     }
     if (!ventanas.some((v) => v.pane === o.pane)) throw new Error('Esa ventana ya no existe o no está compartida')

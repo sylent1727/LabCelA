@@ -665,6 +665,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.conversacionNueva(u, p.agente, p.pane, cuerpo))
   })
+  // En otra ventana (1.49) o cerrar una de esas: abre o cierra programas en esa cuenta, solo admin/dev.
+  ruta('POST', '/api/ventanas/:agente/:pane/conversacion-aparte', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.conversacionAparte(u, p.agente, p.pane, cuerpo)), { admin: true })
+  ruta('POST', '/api/ventanas/:agente/:pane/cerrar', async (req, res, { u, p }) => json(res, 200, ventanas.cerrarVentana(u, p.agente, p.pane)), { admin: true })
   ruta('GET', '/api/ventanas/:agente/:pane/chat/anteriores', async (req, res, { u, p, url }) => {
     exigirAccesoVentana(db, u, p.agente, ventanas.sesion(p.agente, p.pane))
     json(res, 200, ventanas.anteriores(p.agente, p.pane, url.searchParams.get('antes')))
