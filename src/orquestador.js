@@ -344,6 +344,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const grupos = [...(tarea.grupos || [])]
     if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo) || HABLA_DE_WEB.test(tarea.objetivo))) grupos.push('pc')
     if (!grupos.includes('navegador') && usuario.puede_navegador && HABLA_DE_WEB.test(tarea.objetivo) && !HABLA_DE_SU_PC.test(tarea.objetivo)) grupos.push('navegador')
+    // Si en las ventanas no está, que pueda seguir en internet (el triaje a veces elige solo «asistentes»).
+    if (grupos.includes('asistentes') && !grupos.includes('web')) grupos.push('web')
     // Una tarea programada no puede crear ni cambiar tareas: lo que lea en una página no debe poder dejar algo corriendo.
     const herramientas = herramientasPara(usuario, grupos, { ...extrasDe(usuario), ...(programada ? { tareas: 0 } : {}) })
     const usa = (g) => herramientas.some((h) => h.grupo === g)
@@ -354,7 +356,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
-      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. Di de dónde salió: la ventana y su fecha, o la liga completa.`
+      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
       const propios = asistentesDe(db, usuario)
@@ -594,6 +596,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       const imagen = ruta.grupos.includes('imagenes')
       ruta.grupos = [...ruta.grupos.filter((g) => g !== 'web' && g !== 'imagenes'), ...(ruta.grupos.includes('web') && usuario.puede_navegador && !ruta.grupos.includes('navegador') ? ['navegador'] : [])]
       if (imagen && !ruta.grupos.length) [ruta.ruta, respuestaTriaje] = ['directa', 'Ahorita no puedo hacer imágenes: el servidor que las hace no está conectado. Intenta en un rato.']
+    }
+    // Quien no tiene ventanas ni asistentes no puede buscar ahí: lo suyo va directo a internet.
+    if (ruta.ruta === 'herramientas' && ruta.grupos.includes('asistentes') && !extrasDe(usuario).asistentes && extrasDe(usuario).web) {
+      ruta.grupos = ruta.grupos.filter((g) => g !== 'asistentes')
+      if (!ruta.grupos.length) ruta.grupos = ['conocimiento', 'web']
     }
     emitir({ tipo: 'ruta', ruta: ruta.ruta })
     if (!(ruta.ruta === 'directa' && respuestaTriaje)) vivo(null)

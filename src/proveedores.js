@@ -153,6 +153,9 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
         if (i < lista.length - 1) p.alTexto?.(null)
       }
     }
+    // Sin llaves propias se contesta con el Codex del servidor de ventanas, que se reinicia un momento en cada versión nueva.
+    if (/^Falta la llave/.test(falla?.message || '') && ventanas && db.prepare('SELECT 1 FROM agentes_ventanas LIMIT 1').get())
+      throw Object.assign(new Error('La IA del servidor no está conectada ahorita (pasa un momento cuando llega una versión nueva). Intenta en unos 3 minutos.'), { codigo: 503 })
     throw falla
   }
   // Igual para el lector (fotos y capturas de pantalla): sin llave, el plan de Codex las ve (PDF no).

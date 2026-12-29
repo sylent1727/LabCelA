@@ -221,3 +221,32 @@ test('en el Chat las ligas se pueden abrir y solo se ven imágenes guardadas en 
   assert.doesNotMatch(md('[x](javascript:alert(1))'), /<a /)
   assert.doesNotMatch(md('[x](https://a.org/"onmouseover=alert(1))'), /"onmouseover/)
 })
+
+test('si el triaje elige solo «asistentes», también puede seguir en internet; sin ventanas va directo', async (t) => {
+  let n = 0
+  const m = await montar({
+    triaje: { ruta: 'herramientas', grupos: ['asistentes', 'web'], pedido: 'Fuentes de reconstitución de péptidos' },
+    obrero: (p) => (n++ ? { texto: 'hecho' } : { llamadas: [{ id: '1', nombre: p.herramientas.some((h) => h.nombre === 'web_buscar') ? 'web_buscar' : 'nada', args: { pregunta: 'péptidos' } }] }),
+  })
+  t.after(m.cerrar)
+  const { final } = await m.preguntar(m.julio, 'de dónde sale cómo se reconstituyen los péptidos')
+  assert.match(final, /ejemplo\.org/)
+  assert.deepEqual([m.llamadas.length, m.ordenes[0].prompt], [1, 'Fuentes de reconstitución de péptidos'], 'Julio no tiene ventanas: una sola llamada')
+  const solo = await montar({ triaje: { ruta: 'herramientas', grupos: ['asistentes'] }, obrero: (p) => { assert.match(p.system, /sin haber usado web_buscar/); return { texto: 'hecho' } } })
+  t.after(solo.cerrar)
+  for (const u of [solo.julio, solo.jefe]) {
+    if (u === solo.jefe) solo.db.prepare("INSERT INTO asistentes (nombre, agente, sesion) VALUES ('P', 'mesa', 'p')").run()
+    assert.equal((await solo.preguntar(u, 'algo de péptidos')).final, 'hecho')
+    assert.ok(solo.llamadas.at(-1).herramientas.some((h) => h.nombre === 'web_buscar'), u.usuario)
+  }
+})
+
+test('mientras el servidor de la IA se reinicia, el Chat lo dice en vez de pedir una llave', async () => {
+  const { crearProveedores } = await import('../src/proveedores.js')
+  const { crearAjustes } = await import('../src/ajustes.js')
+  const b = base()
+  const x = crearProveedores({ ajustes: crearAjustes(b.db, null), db: b.db, ventanas: { agentesConCodex: () => [] } })
+  await assert.rejects(x.obrero.chat({ system: '', mensajes: [{ rol: 'user', texto: 'hola' }] }), /no está conectada ahorita/)
+  b.db.exec('DELETE FROM agentes_ventanas')
+  await assert.rejects(x.obrero.chat({ system: '', mensajes: [{ rol: 'user', texto: 'hola' }] }), /Falta la llave/)
+})
