@@ -752,6 +752,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, ventanas.cambiarTablero(u, p.agente, p.pane, cuerpo))
   })
   // Abrir una ventana nueva corre Claude Code en esa cuenta: solo admin/dev.
+  ruta('POST', '/api/ventanas/:agente/reabrir', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.reabrir(u, p.agente, cuerpo)), { admin: true })
   ruta('POST', '/api/ventanas/:agente/nueva', async (req, res, { u, p, cuerpo }) => json(res, 200, ventanas.nueva(u, p.agente, cuerpo)), { admin: true })
 
   // ---------- administración ----------

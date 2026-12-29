@@ -628,6 +628,9 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 /* Mapa de ventanas más completo (1.32) */
 .vt-equipo, .vt-avisos { border: 1px solid var(--borde); border-radius: var(--radio); padding: .6rem .8rem; margin-bottom: .8rem; }
 .vt-avisos { border-color: var(--acento); }
+.vt-avisos.vt-cerradas ul { list-style: none; padding: 0; margin-bottom: .4rem; }
+.vt-cerradas li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; overflow-wrap: anywhere; }
+.vt-cerradas p { margin: 0 0 .4rem; }
 .vt-equipo h3, .vt-avisos h3 { margin: 0 0 .4rem; font-size: 1rem; }
 .vt-equipo ul, .vt-avisos ul { margin: 0; padding-left: 1.1rem; }
 .vt-equipo li, .vt-avisos li { margin: .2rem 0; }

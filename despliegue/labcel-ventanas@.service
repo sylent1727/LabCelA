@@ -14,6 +14,8 @@ User=%i
 ExecStart=/usr/bin/env node /opt/labcel-ia/agente-ventanas/ventanas.js
 Restart=always
 RestartSec=5
+# Las ventanas que este programa abre no se cierran cuando él se reinicia (p. ej. al actualizar LabCel).
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target

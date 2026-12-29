@@ -440,6 +440,8 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         if (r && r.ok) p.resolve(r)
         else p.reject(Object.assign(new Error(String(r?.error || 'El servidor no pudo contestar').slice(0, 500)), { codigo: 502 }))
       }
+      // Las que tenían Claude abierto cuando se reinició la máquina (1.54.3).
+      e.cerradas = (Array.isArray(cuerpo.cerradas) ? cuerpo.cerradas : []).slice(0, 40).map((c) => ({ sesion: String(c?.sesion || '').slice(0, 80), carpeta: String(c?.carpeta || '').slice(0, 300), cuando: Number(c?.cuando) || 0, sola: c?.sola === true })).filter((c) => c.sesion)
       if (cuerpo.aviso) e.aviso = { texto: String(cuerpo.aviso).slice(0, 300), cuando: ahora() }
       if (Array.isArray(cuerpo.ventanas)) {
         e.ventanas = cuerpo.ventanas.slice(0, 200).map((v) => ({
@@ -1032,6 +1034,23 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       e.cola.push({ tipo: 'cerrar', pane: v.pane })
       registrar(db, usuario.id, 'ventana_cerrar', `${e.nombre} › ${v.sesion}`)
       return { ok: true }
+    },
+
+    // Las que cerró un reinicio de la máquina y no se han vuelto a abrir (1.54.3).
+    cerradas(usuario) {
+      return [...agentes.values()].filter(vivo).flatMap((e) => (e.cerradas || []).filter((c) => tieneAccesoVentana(db, usuario, e.id, c.sesion)).map((c) => ({ ...c, agenteId: e.id, abriendo: ahora() - (e.reabriendo?.get(c.sesion) || 0) < 30000 })))
+    },
+    // Abrirlas (siguen su conversación) o quitarlas de la lista.
+    reabrir(usuario, agenteId, { sesiones, olvidar = false } = {}) {
+      const { e } = buscar(agenteId)
+      const l = (e.cerradas || []).filter((c) => Array.isArray(sesiones) && sesiones.includes(c.sesion) && tieneAccesoVentana(db, usuario, e.id, c.sesion))
+      if (!l.length) throw Object.assign(new Error('Esa ventana ya está abierta o ya no está en la lista.'), { codigo: 404 })
+      for (const c of l) {
+        if (!olvidar) (e.reabriendo ||= new Map()).set(c.sesion, ahora())
+        e.cola.push({ tipo: olvidar ? 'olvidar' : 'reabrir', sesion: c.sesion })
+        registrar(db, usuario.id, olvidar ? 'ventana_olvidar' : 'ventana_reabrir', `${e.nombre} › ${c.sesion}`)
+      }
+      return { ok: true, cuantas: l.length }
     },
 
     // Mensajes anteriores del chat de una ventana (botón «Ver mensajes anteriores»).

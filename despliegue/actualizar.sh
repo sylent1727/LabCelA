@@ -63,14 +63,14 @@ if [ -w "$UNIDADES" ]; then
   fi
 fi
 
-# El agente de ventanas (labcel-ventanas@<cuenta>) sigue con el código con el que arrancó: si su archivo es más nuevo
+# El agente de ventanas (labcel-ventanas@<cuenta>) sigue con el código con el que arrancó: si alguno de sus archivos es más nuevo
 # (llegó una versión), se reinicia para que use el nuevo.
 if [ "$(id -u)" = 0 ]; then
-  AGENTE="$DIR/agente-ventanas/ventanas.js"
+  AGENTE=$(stat -c %Y "$DIR"/agente-ventanas/*.js 2>/dev/null | sort -n | tail -1)
   for u in $($SYSTEMCTL list-units --plain --no-legend --state=active 'labcel-ventanas@*.service' 2>/dev/null | awk '{print $1}'); do
     inicio=$($SYSTEMCTL show -p ActiveEnterTimestamp --value "$u" 2>/dev/null)
     [ -n "$inicio" ] || continue
-    if [ "$(date -d "$inicio" +%s 2>/dev/null || echo 0)" -lt "$(stat -c %Y "$AGENTE" 2>/dev/null || echo 0)" ]; then
+    if [ "$(date -d "$inicio" +%s 2>/dev/null || echo 0)" -lt "${AGENTE:-0}" ]; then
       $SYSTEMCTL restart "$u" && log "Reinicié $u para que use el agente de ventanas nuevo."
     fi
   done

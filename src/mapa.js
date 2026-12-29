@@ -192,6 +192,7 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
         decisiones: ts.flatMap((t) => t.esperando.map((d, i) => ({ ...d, i, agenteId: t.agenteId, pane: t.pane, sesion: t.sesion, proyecto: t.proyecto }))),
         equipo: equipoAhora(ts),
         avisos: choques(ts),
+        cerradas: ventanas.cerradas?.(usuario) || [],
         total: ts.length,
         sinFicha: ts.filter((t) => !t.fichaActualizada).length,
       }

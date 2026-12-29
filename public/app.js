@@ -700,7 +700,13 @@ async function pintarMapa() {
   const ahora = todas.filter((t) => t.reciente && pasa(t)).sort((a, b) => (b.actividad || 0) - (a.actividad || 0))
   const areas = d.areas.map((a) => ({ ...a, ventanas: a.ventanas.filter((t) => pasa(t) && !t.reciente) })).filter((a) => a.ventanas.length)
   const equipo = d.equipo || []
+  const cerradas = d.cerradas || []
   caja.innerHTML = `
+    ${cerradas.length ? `<section class="vt-avisos vt-cerradas"><h3>Se cerraron cuando se reinició el servidor</h3>
+      <p class="tenue">Su conversación sigue guardada: al abrirlas continúan donde iban y no se les manda nada.</p>
+      <ul>${cerradas.map((c, i) => `<li><b>${esc(c.sesion)}</b> <span class="tenue">${esc(c.carpeta)}${c.cuando ? ` · ${esc(hace(new Date(c.cuando).toISOString()))}` : ''}</span>
+        ${c.abriendo || c.sola ? '<span class="tenue">Abriendo…</span>' : `<button type="button" data-reabrir="${i}">Abrir</button><button type="button" class="enlace" data-olvidar="${i}">Quitar</button>`}</li>`).join('')}</ul>
+      ${cerradas.filter((c) => !c.abriendo && !c.sola).length > 1 ? '<button type="button" class="primario" data-reabrir-todas>Abrir todas</button>' : ''}</section>` : ''}
     ${(d.avisos || []).length ? `<section class="vt-avisos"><h3>Para no pisarse</h3><ul>${d.avisos.map((a) => `<li>${esc(a.texto)}</li>`).join('')}</ul></section>` : ''}
     <section class="vt-equipo"><h3>Quién trabaja en qué <small class="tenue">última hora</small></h3>
       ${equipo.length
@@ -715,6 +721,18 @@ async function pintarMapa() {
       ? areas.map((a) => `<section class="vt-area"><h3>${esc(a.area || 'Sin área todavía')} <small class="tenue">${a.ventanas.length}</small></h3><div class="vt-tarjetas">${a.ventanas.map(tarjeta).join('')}</div></section>`).join('')
       : `<p class="tenue">${d.areas.length ? 'Ninguna ventana con ese filtro.' : 'No hay ventanas conectadas que puedas ver.'}</p>`}`
   caja.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => abrirDesdeMapa(todas[Number(b.dataset.abrir)])))
+  const conCerradas = async (l, olvidar = false) => {
+    try {
+      for (const id of new Set(l.map((c) => c.agenteId))) await api('POST', `/api/ventanas/${id}/reabrir`, { sesiones: l.filter((c) => c.agenteId === id).map((c) => c.sesion), olvidar })
+    } catch (e) {
+      alert(e.message)
+    }
+    caja.dataset.clave = ''
+    pintarMapa()
+  }
+  caja.querySelectorAll('[data-reabrir]').forEach((b) => b.addEventListener('click', () => conCerradas([cerradas[b.dataset.reabrir]])))
+  caja.querySelectorAll('[data-olvidar]').forEach((b) => b.addEventListener('click', () => conCerradas([cerradas[b.dataset.olvidar]], true)))
+  caja.querySelector('[data-reabrir-todas]')?.addEventListener('click', () => conCerradas(cerradas.filter((c) => !c.abriendo && !c.sola)))
   caja.querySelectorAll('[data-ir-pend]').forEach((b) =>
     b.addEventListener('click', () => {
       const [i, j] = b.dataset.irPend.split(':').map(Number)

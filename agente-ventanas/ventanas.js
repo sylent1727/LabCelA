@@ -15,6 +15,7 @@ const os = require('os')
 const path = require('path')
 const { execFile, spawn } = require('child_process')
 
+const { crearAbiertas } = require('./abiertas.js')
 const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
 const LINEAS_HISTORIA = 300
@@ -1030,7 +1031,10 @@ const TERMINAL_SOLA = /^-?(bash|zsh|sh|fish|dash|ksh|tcsh|csh)$/
 const FORMATO = ['#{pane_id}', '#{session_name}', '#{window_name}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_width}', '#{pane_height}', '#{pane_pid}', '#{@labcel}', '#{@labcel_de}'].join('\t')
 
 // Arma el agente. tmux se puede cambiar (pruebas). Devuelve { ciclo, correr, detener }.
-function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo }) {
+function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: f = fetch, equipo = os.hostname(), cuenta = os.userInfo().username, casa = os.homedir(), fondo = false, fondoTope = 1, claude = claudeReal, git = gitReal, codex = false, correrCodex = codexReal, ritmo = {}, procesos = procesosReal, vivo = procesoVivo, abiertasEn = '', arranque }) {
+  const abiertas = crearAbiertas({ archivo: abiertasEn, ...(arranque && { arranque }) }) // para volver a abrirlas tras un reinicio (1.54.3)
+  let revisoAbiertas = 0
+  let reabrio = 0
   const respuestas = {} // id → respuesta lista para mandar en el siguiente sync
   // Solicitudes a la terminal (1.26): las abiertas que manda el servidor, lo que hay que reportarle y las ya escritas.
   let solicitudes = []
@@ -1338,7 +1342,50 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       .then((r) => (respuestas[o.id] = r))
   }
 
+  // Las ventanas con Claude abierto y su conversación EXACTA (nunca «la última de la carpeta»: podría ser de otra).
+  function recordarAbiertas() {
+    if (!abiertas.activo || Date.now() - revisoAbiertas < CADA_INFO) return
+    revisoAbiertas = Date.now()
+    const carpetas = new Map(sesionesClaude(casa, vivo).map((s) => [s.sesion, s.cwd]))
+    const con = []
+    for (const v of ventanas) {
+      if (v.terminalSola) continue
+      archivoDe(v)
+      const archivo = enlaces.activo && enlaces.porPane.get(v.pane)
+      if (!archivo) continue
+      const conversacion = path.basename(archivo, '.jsonl')
+      con.push({ sesion: v.sesion, carpeta: carpetas.get(conversacion) || v.carpeta, conversacion, labcel: v.labcel, de: v.de })
+    }
+    abiertas.ver(con, new Set(ventanas.map((v) => v.sesion)))
+  }
+  // Se abre con el «claude» de la cuenta, así que sus candados siguen mandando; si no la deja, la ventana dice por qué.
+  async function reabrir(c) {
+    if (ventanas.some((v) => v.sesion === c.sesion)) return
+    if (!fs.existsSync(c.carpeta)) throw new Error(`Ya no existe la carpeta de «${c.sesion}»`)
+    if (!archivoPorSesion(casa, c.carpeta, c.conversacion)) throw new Error(`No encontré la conversación de «${c.sesion}»`)
+    await tmux([
+      'new-session', '-d', '-s', c.sesion, '-x', '200', '-y', '50', '-c', c.carpeta, 'bash', '-lc', `set -m; claude --resume ${c.conversacion}; exec bash -l`,
+      ...(c.labcel ? [';', 'set-option', '-t', c.sesion, '@labcel', '1'] : []),
+      ...(c.labcel && c.de ? [';', 'set-option', '-t', c.sesion, '@labcel_de', c.de] : []),
+    ])
+    anotar(`ventana ${c.sesion} abierta otra vez después del reinicio`)
+  }
+  // De una en una, para no cargar la máquina recién encendida.
+  async function reabrirSolas() {
+    if (Date.now() - reabrio < (ritmo.reabrir ?? 5000)) return
+    const c = abiertas.siguiente()
+    if (!c) return
+    reabrio = Date.now()
+    await reabrir(c)
+  }
+
   async function aplicar(o) {
+    if (o.tipo === 'reabrir') {
+      const c = abiertas.cerradas().find((x) => x.sesion === o.sesion)
+      if (c) await reabrir(c)
+      return
+    }
+    if (o.tipo === 'olvidar') return abiertas.olvidar(String(o.sesion || ''))
     if (o.tipo === 'nueva') {
       const carpeta = !o.carpeta ? casa : o.carpeta.startsWith('~') ? path.join(casa, o.carpeta.slice(1)) : o.carpeta
       if (!fs.existsSync(carpeta)) throw new Error(`No existe la carpeta ${o.carpeta}`)
@@ -1358,6 +1405,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       if (!v) return
       if (!v.labcel) throw new Error('Esa ventana no la abrió LabCel: ciérrala desde su terminal')
       await tmux(['kill-session', '-t', `=${v.sesion}`])
+      abiertas.olvidar(v.sesion)
       anotar(`ventana ${v.sesion} cerrada`)
       return
     }
@@ -1628,6 +1676,11 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
     ventanas = await listar()
     actualizarInfo()
     try {
+      recordarAbiertas()
+    } catch (e) {
+      anotar(`ventanas abiertas: ${e.message}`)
+    }
+    try {
       await refrescarRepos()
     } catch (e) {
       anotar(`git: ${e.message}`)
@@ -1705,7 +1758,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
     const r = await f(`${servidor}/api/ventanas/sync`, {
       method: 'POST',
       headers: { authorization: `Bearer ${llave}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, historial, aviso, ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, codex: !!codex, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])), solicitudes: Object.fromEntries(reportados.map((id) => [id, reportes[id]])) }),
+      body: JSON.stringify({ equipo, cuenta, ventanas, pantallas, chats: chatsNuevos, historial, aviso, cerradas: abiertas.cerradas().map((c) => ({ sesion: c.sesion, carpeta: c.carpeta, cuando: c.cerrada, sola: c.labcel && !c.intento })), ...archivosNuevos(), fondo: !!fondo && !fondoBloqueado, codex: !!codex, respuestas: Object.fromEntries(listas.map((id) => [id, respuestas[id]])), solicitudes: Object.fromEntries(reportados.map((id) => [id, reportes[id]])) }),
       signal: AbortSignal.timeout(15000),
     })
     if (r.status === 401) throw Object.assign(new Error('Llave inválida o quitada (crea otra con «node src/cli.js ventanas …»)'), { llave: true })
@@ -1784,6 +1837,12 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
         anotar(`no se pudo: ${e.message}`)
       }
     }
+    try {
+      await reabrirSolas()
+    } catch (e) {
+      aviso = e.message
+      anotar(`no se pudo abrir otra vez: ${e.message}`)
+    }
     // Si alguien empezó a mirar una ventana o se tecleó algo, la siguiente vuelta va enseguida.
     return { mirando: mirar.length > 0 || historiales.length > 0 || consultando > 0 || codexEnCurso > 0, pronto: atraso || nuevas.length > 0 || reiniciar.size > 0 || (resp.ordenes || []).length > 0 || Object.keys(respuestas).length > 0 }
   }
@@ -1831,5 +1890,5 @@ if (require.main === module) {
   }
   fs.writeFileSync(CONFIG, JSON.stringify(conf, null, 2), { mode: 0o600 })
   console.log(`Compartiendo las ventanas de tmux de ${os.userInfo().username} con ${conf.servidor}${conf.solo?.length ? ` (solo: ${conf.solo.join(', ')})` : ''}.`)
-  crearAgente({ ...conf, tmux: tmuxReal(conf.socket), consumoEn: path.join(os.homedir(), '.labcel-ventanas-consumo.json') }).correr()
+  crearAgente({ ...conf, tmux: tmuxReal(conf.socket), consumoEn: path.join(os.homedir(), '.labcel-ventanas-consumo.json'), abiertasEn: path.join(os.homedir(), '.labcel-ventanas-abiertas.json') }).correr()
 }
