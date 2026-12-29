@@ -15,6 +15,15 @@ import { leerChatImagenes } from './whatsapp.js'
 const CHAT_WA = 'nombre del chat como sale en WhatsApp, o el número de teléfono si la persona dio un número (10 dígitos en México)'
 const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si una persona y un grupo se llaman igual: «grupo» SOLO si la persona dijo «al grupo»; si no, persona' }
 const MAX_GRUPO = 24000 // letras de un grupo compartido por lectura
+// Lo que se dijo en unos días, avisando si no están todos: con eso se cuentan cosas.
+function textoDias(r, titulo) {
+  let texto = r.mensajes.join('\n')
+  const cortado = texto.length > MAX_GRUPO
+  if (cortado) texto = texto.slice(-MAX_GRUPO).replace(/^[^\n]*\n/, '')
+  const dia = (t) => (t ? new Date(t).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' }) : 'una fecha que no se ve')
+  const nota = cortado ? 'OJO: eran demasiados mensajes y aquí solo están los más recientes; dilo.' : r.completo ? '' : `OJO: WhatsApp solo dejó ver desde ${dia(r.desde)}; si pidió más atrás, dilo.`
+  return `${titulo}. ${r.mensajes.length} mensajes (las fotos y audios no se leen). ${nota}\n${texto || 'Sin mensajes en esos días.'}`
+}
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'
 import { listarTickets, leerTicket } from './tickets.js'
 import { textoCuando } from './tareas.js'
@@ -491,23 +500,26 @@ export const HERRAMIENTAS = [
     nombre: 'whatsapp_chats',
     grupo: 'whatsapp',
     descripcion: 'Lista los chats recientes del WhatsApp de un puesto (o «mío»: el de la persona): nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
-    parametros: obj({ puesto: s(PUESTO_WA) }),
-    ejecutar: async ({ puesto }, ctx) => {
+    parametros: obj({ puesto: s(PUESTO_WA), buscar: s('para encontrar un chat o grupo por su nombre, aunque no sea reciente (una o dos palabras, p. ej. «horas extras»)') }, ['puesto']),
+    ejecutar: async ({ puesto, buscar }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
-      const lista = await ctx.whatsapp.chats(p.id, 30)
+      const lista = String(buscar || '').trim() ? await ctx.whatsapp.buscar(p.id, buscar) : await ctx.whatsapp.chats(p.id, 30)
+      if (!lista.length && buscar) return `No hay chats con «${buscar}» en el nombre. Prueba con una sola palabra.`
       return lista.map((c) => `${c.nombre}${c.noLeidos ? ` [${c.noLeidos} sin leer]` : ''} · ${c.hora} · ${c.ultimo}`).join('\n') || 'Sin chats visibles.'
     },
   },
   {
     nombre: 'whatsapp_leer',
     grupo: 'whatsapp',
-    descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Con imagenes=true también lee las últimas fotos del chat (tickets, comprobantes, equipos). Ojo: lo marca como leído en el teléfono.',
+    maximo: MAX_GRUPO + 1000,
+    descripcion: 'Abre un chat del WhatsApp del puesto y devuelve sus últimos mensajes (con fecha y quién lo dijo). Para contar o sumar lo que se dijo en un periodo, usa «dias»: trae TODOS los de esos días. Con imagenes=true también lee las últimas fotos del chat (tickets, comprobantes, equipos). Ojo: lo marca como leído en el teléfono.',
     parametros: obj(
-      { puesto: s(PUESTO_WA), chat: s(CHAT_WA), tipo: TIPO_WA, imagenes: { type: 'boolean', description: 'true para leer también las fotos' } },
+      { puesto: s(PUESTO_WA), chat: s(CHAT_WA), tipo: TIPO_WA, imagenes: { type: 'boolean', description: 'true para leer también las fotos' }, dias: { type: 'integer', description: 'cuántos días hacia atrás (1 a 60; si pide 2 semanas, 14)' } },
       ['puesto', 'chat'],
     ),
-    ejecutar: async ({ puesto, chat, imagenes, tipo }, ctx) => {
+    ejecutar: async ({ puesto, chat, imagenes, tipo, dias }, ctx) => {
       const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      if (dias && !imagenes) return textoDias(await ctx.whatsapp.leerDesde(p.id, chat, dias, tipo || ''), `Chat «${chat}»`)
       if (!imagenes) return (await ctx.whatsapp.leer(p.id, chat, 40, tipo || '')).join('\n') || 'Sin mensajes.'
       const r = await leerChatImagenes({ whatsapp: ctx.whatsapp, lector: ctx.lector, usuario: ctx.usuario, puestoId: p.id, chat })
       return `${r.mensajes.join('\n') || 'Sin mensajes.'}\n\n${r.imagenes.length ? `Fotos del chat:\n${r.imagenes.join('\n')}` : '(sin fotos)'}`
@@ -522,12 +534,7 @@ export const HERRAMIENTAS = [
     ejecutar: async ({ grupo, dias }, ctx) => {
       const r = await ctx.whatsapp.leerCompartido(ctx.usuario, grupo, dias)
       registrar(ctx.db, ctx.usuario.id, 'whatsapp_grupo_leido', `${r.chat} (de ${r.de})`)
-      let texto = r.mensajes.join('\n')
-      const cortado = texto.length > MAX_GRUPO
-      if (cortado) texto = texto.slice(-MAX_GRUPO).replace(/^[^\n]*\n/, '')
-      const dia = (t) => (t ? new Date(t).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' }) : 'una fecha que no se ve')
-      const nota = cortado ? 'OJO: eran demasiados mensajes y aquí solo están los más recientes; dilo.' : r.completo ? '' : `OJO: WhatsApp solo dejó ver desde ${dia(r.desde)}; si pidió más atrás, dilo.`
-      return `Grupo «${r.chat}», del WhatsApp de ${r.de}. ${r.mensajes.length} mensajes (las fotos y audios no se leen). ${nota}\n${texto || 'Sin mensajes en esos días.'}`
+      return textoDias(r, `Grupo «${r.chat}», del WhatsApp de ${r.de}`)
     },
   },
   {

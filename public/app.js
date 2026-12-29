@@ -174,6 +174,7 @@ $('#form-instalar').addEventListener('submit', async (e) => {
 $('#salir').addEventListener('click', async () => {
   await api('POST', '/api/logout', {})
   yo = null // (las llamadas dejan de buscar entrantes)
+  vistaWa.limpiar() // los chats que vio esta persona no se quedan en la página
   mostrarLogin()
 })
 

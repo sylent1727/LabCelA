@@ -57,6 +57,9 @@ export function limpiarEntrega(texto = '') {
 // Lo que se hace en una página web (1.32.7): correo, Drive, Excel/Sheets en línea, cámaras, documentos… Va primero en el
 // panel Navegador de LabCel y, si ahí no hay sesión, en el navegador predeterminado de su PC.
 const HABLA_DE_WEB = /\b(correos?|e-?mails?|mails?|gmail|outlook|hotmail|drive|docs?|sheets?|excel|hojas? de c[aá]lculo|documentos?|presentaci[oó]n|c[aá]maras?|p[aá]ginas?|web|sitio|link|liga|url|navegador|youtube|facebook|instagram|portal|banco|factura)\b|https?:\/\//i
+// Lo que el equipo reporta en sus grupos de WhatsApp (1.52.2): si la persona puede leer alguno, se busca ahí.
+const HABLA_DE_GRUPOS = /\b(whats?app|horas? extras?|en (el|los) grupos?|del grupo|report(ó|o|a|an|ado|ada|aron|es?)|avis(ó|aron)|faltas?|retardos?|incidencias?|traspasos?|guardias?|cortes? de caja)\b/i
+const TEMA_DE_GRUPO = /\b(horas?\s+extras?|faltas|retardos|incidencias|traspasos|guardias?|devoluci[oó]n|gastos)\b/i
 const HABLA_DE_SU_PC = /([A-Za-z]:[\\/])|\/Users\/|~\/|\b(mi|mis|su|sus)\s+(pc|compu|computadora|laptop|mac|carpetas?|escritorio|documentos|descargas)\b/i
 const MAX_ENTREGA_OBRERO = 2500
 
@@ -292,7 +295,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const partes = []
     if (paquetes.length) partes.push(`Conocimiento disponible: ${paquetes.map((p) => p.nombre).join(', ')}`)
     const wa = puestosWa(usuario)
-    if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}`)
+    if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}. Lo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos) suele estar en sus grupos: usa el grupo whatsapp.`)
     else if (miWa(usuario) === 'propio') partes.push('WhatsApp: usa el suyo propio («mío»), de la pestaña WhatsApp.')
     const compartidos = gruposWa(usuario)
     if (compartidos.length) partes.push(`Grupos de WhatsApp que le compartieron para consultar: ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Si pregunta algo que se reporta ahí, usa el grupo whatsapp aunque el suyo no esté vinculado.`)
@@ -350,6 +353,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     // (si el triaje eligió solo «archivos», el obrero buscaba en el servidor y decía «no hay carpetas»).
     const grupos = [...(tarea.grupos || [])]
     if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo) || HABLA_DE_WEB.test(tarea.objetivo))) grupos.push('pc')
+    if (!grupos.includes('whatsapp') && (puestosWa(usuario).length || gruposWa(usuario).length) && HABLA_DE_GRUPOS.test(tarea.objetivo)) grupos.push('whatsapp')
     if (!grupos.includes('navegador') && usuario.puede_navegador && HABLA_DE_WEB.test(tarea.objetivo) && !HABLA_DE_SU_PC.test(tarea.objetivo)) grupos.push('navegador')
     // Si en las ventanas no está, que pueda seguir en internet (el triaje a veces elige solo «asistentes»).
     if (grupos.includes('asistentes') && !grupos.includes('web')) grupos.push('web')
@@ -363,9 +367,19 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
     const compartidos = gruposWa(usuario)
     if (usa('whatsapp') && compartidos.length) system += `\n\nGRUPOS DE WHATSAPP COMPARTIDOS con la persona (whatsapp_grupo_compartido, solo leer): ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Para contar o sumar lo que se reportó, lee todos los días que pidió, suma solo lo que diga el grupo y entrega el detalle por fecha. No la mandes a vincular su WhatsApp si la respuesta está en uno de estos grupos.`
+    // El grupo de ese tema se busca antes de empezar (1.52.2): la IA solo veía los chats recientes y leía otros a ciegas.
+    const tema = usa('whatsapp') && whatsapp?.buscar && TEMA_DE_GRUPO.exec(tarea.objetivo)?.[0].replace(/^horas?\s+extras?$/i, 'horas extra')
+    if (tema) {
+      const hallados = []
+      for (const p of puestosWa(usuario).slice(0, 3)) {
+        const lista = await Promise.race([whatsapp.buscar(p.id, tema), new Promise((r) => setTimeout(r, 15000, []))]).catch(() => [])
+        for (const c of (lista || []).slice(0, 5)) hallados.push(`«${c.nombre}» (puesto: ${p.nombre})`)
+      }
+      if (hallados.length) system += `\n\nCHATS DE WHATSAPP SOBRE «${tema}»: ${hallados.join(', ')}. Empieza por ahí: whatsapp_leer con ese nombre exacto, tipo grupo y «dias» con el periodo que pidió, sin buscar antes en otro lado. Quien escribe puede salir con apodo o con el nombre de su sucursal (Carolina = «Caro»): dilo si no es seguro. No sumes dos veces lo mismo.`
+    }
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
-      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
+      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('whatsapp') && puestosWa(usuario).length ? '; si es algo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos), búscalo PRIMERO en WhatsApp: whatsapp_chats con «buscar» para hallar el grupo y whatsapp_leer con «dias»; suma solo lo que diga y entrega el detalle por fecha' : ''}${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
       const propios = asistentesDe(db, usuario)

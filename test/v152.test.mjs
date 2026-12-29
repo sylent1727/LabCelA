@@ -6,8 +6,14 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { diaWa, filasWa, globosWa, inicialesWa, juntarChats, unirMensajes } from '../public/whatsapp-vista.js'
+import { crearUsuario } from '../src/auth.js'
+import { armar } from '../src/iniciar.js'
 import { abrirBase } from '../src/db.js'
 import { crearGestorNavegador } from '../src/navegador.js'
+import { HERRAMIENTAS } from '../src/herramientas.js'
+import { crearAjustes } from '../src/ajustes.js'
+import { crearGestor } from '../src/gestor.js'
+import { crearProveedores } from '../src/proveedores.js'
 import { crearWhatsApp } from '../src/whatsapp.js'
 
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -83,5 +89,62 @@ test('con navegador real: lista, buscador, plática con fotos, anteriores y el c
   const mas = await wa.ver(id, 'Avisos Redes', { antes: true, abierto: true })
   assert.equal(mas.mensajes.filter((x) => /de antes/.test(x.texto)).length, 12)
   assert.equal(await wa.ver(id, 'Gerencia', { abierto: true }), null, 'mirar no cambia el chat que alguien más abrió')
+  const h = (n) => HERRAMIENTAS.find((x) => x.nombre === n)
+  const ctx = { whatsapp: { ...wa, permitido: () => ({ id }) }, usuario: {} }
+  assert.match(await h('whatsapp_chats').ejecutar({ puesto: 'Supervision', buscar: 'horas extras' }, ctx), /^Horas Extras labcel/)
+  const dos = await h('whatsapp_leer').ejecutar({ puesto: 'Supervision', chat: 'Horas Extras labcel', tipo: 'grupo', dias: 2 }, ctx)
+  assert.match(dos, /^Chat «Horas Extras labcel»\. 6 mensajes/)
+  assert.doesNotMatch(dos, /de antes/, 'solo los días pedidos')
   assert.match((await wa.ver(id, '+52 1 000 000 0001')).mensajes[0].texto, /^\+52 1 000 000 0001/, 'un chat sin nombre, solo con número')
+})
+
+test('el gestor que enseña modelos pero pide llave: contesta Codex, aunque se esté reiniciando, y no se insiste', async () => {
+  const db = abrirBase(':memory:')
+  const ajustes = crearAjustes(db)
+  let intentos = 0
+  const f = async (u) => u.endsWith('/salud') ? Response.json({ gestor: '2.21' }) : u.endsWith('/models') ? Response.json({ data: [{ id: 'claude-api-1/claude-sonnet-5-5' }] }) : (intentos++, Response.json({ error: { type: 'llave', message: 'falta la llave del proyecto' } }, { status: 401 }))
+  const gestor = crearGestor({ url: 'http://127.0.0.1:8777', fetch: f })
+  await gestor.refrescar()
+  const dueno = crearUsuario(db, { usuario: 'jefe', nombre: 'jefe', clave: 'clave-jefe-12', rol: 'admin' })
+  db.prepare("INSERT INTO agentes_ventanas (nombre, token_hash, usuario_id) VALUES ('mesa', 'x', ?)").run(Number(dueno.id ?? dueno))
+  let vivos = []
+  const ventanas = { agentesConCodex: () => vivos, pedirAgente: async () => ({ texto: '{"texto":"desde Codex","llamadas":[]}' }) }
+  const p = crearProveedores({ ajustes, db, ventanas, gestor, esperaAgente: 1500 })
+  const pregunta = { system: 'Sistema', mensajes: [{ rol: 'user', texto: 'hola' }] }
+  setTimeout(() => { vivos = ['mesa'] }, 600)
+  assert.equal((await p.obrero.chat(pregunta)).texto, 'desde Codex')
+  await gestor.refrescar()
+  assert.deepEqual([gestor.estado().error, gestor.fuentes()], ['llave', []])
+  assert.equal((await p.obrero.chat(pregunta)).texto, 'desde Codex')
+  assert.equal(intentos, 1)
+  vivos = []
+  await assert.rejects(p.obrero.chat(pregunta), /Intenta en unos 3 minutos/, 'nunca «falta la llave del proyecto»')
+})
+
+test('horas extras: la IA recibe el grupo correcto antes de empezar y lee todos los días pedidos', async (t) => {
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'labcel-152h-'))
+  const db = abrirBase(':memory:')
+  crearUsuario(db, { usuario: 'jefe', nombre: 'jefe', clave: 'clave-jefe-12', rol: 'admin' })
+  const id = Number(db.prepare("INSERT INTO puestos (nombre, whatsapp) VALUES ('Supervision', 1)").run().lastInsertRowid)
+  const real = crearWhatsApp({ db, navegador: {} })
+  const pedidos = []
+  const wa = { ...real, buscar: async (x, q) => (pedidos.push(['buscar', x, q]), [{ nombre: 'Horas extras LabCel' }]), leerDesde: async (...a) => (pedidos.push(['leer', ...a]), { mensajes: ['[9:00, 20/12/2026] Caro: 2 horas'], completo: true, desde: 0 }) }
+  const sistemas = []
+  const uso = { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }
+  const falso = { nombre: 'x', modelo: 'x', chat: async (p) => {
+    if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["conocimiento"],"skills":[]}', llamadas: [], uso, modelo: 'x' }
+    sistemas.push(p.system)
+    return sistemas.length === 1 ? { texto: '', llamadas: [{ id: '1', nombre: 'whatsapp_leer', args: { puesto: 'Supervision', chat: 'Horas extras LabCel', tipo: 'grupo', dias: 14 } }], uso, modelo: 'x' } : { texto: 'Reportó 2 horas.', llamadas: [], uso, modelo: 'x' }
+  } }
+  const { servidor } = armar({ puerto: 0, host: '127.0.0.1', datos, modo: 'auto', carpetasSkills: [], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }, { db, cabeza: falso, obrero: falso, navegador: { cerrar: async () => {} }, whatsapp: wa })
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
+  t.after(() => { servidor.closeAllConnections(); servidor.close() })
+  const url = `http://127.0.0.1:${servidor.address().port}`
+  const pedir = (ruta, cuerpo, cookie) => fetch(url + ruta, { method: 'POST', headers: { 'x-mesa': '1', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(cuerpo) })
+  const cookie = (await pedir('/api/login', { usuario: 'jefe', clave: 'clave-jefe-12' })).headers.get('set-cookie').split(';')[0]
+  const conv = (await (await pedir('/api/conversaciones', {}, cookie)).json()).id
+  const r = await (await pedir(`/api/conversaciones/${conv}/preguntar`, { texto: 'cuantas horas extras ha reportado carolina en las ultimas 2 semanas' }, cookie)).text()
+  assert.match(sistemas[0], /CHATS DE WHATSAPP SOBRE «horas extra»: «Horas extras LabCel» \(puesto: Supervision\)/)
+  assert.deepEqual(pedidos, [['buscar', id, 'horas extra'], ['leer', id, 'Horas extras LabCel', 14, 'grupo']])
+  assert.match(r, /Reportó 2 horas/)
 })

@@ -1,6 +1,7 @@
 <!doctype html><meta charset="utf-8"><body style="margin:0;display:flex;height:100vh;font-family:sans-serif">
 <div style="width:400px"><div id="side"><div contenteditable="true" id="busca" style="border:1px solid"></div></div><div id="pane-side" style="height:360px;overflow-y:auto"><div id="largo" style="position:relative"></div></div></div>
 <div id="donde" style="flex:1;display:flex"></div>
+<div data-wds-dialog-overlay="true" id="nov" style="position:fixed;inset:0;background:#0008"><div role="dialog"><h1>Novedades en WhatsApp Web</h1><button onclick="document.getElementById('nov').remove()">Continuar</button></div></div>
 <script>
 const hoy = new Date(), f = (d) => { const x = new Date(hoy - d * 864e5); return `${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}` }
 const lienzo = document.createElement('canvas'); lienzo.width = 900; lienzo.height = 600; const c = lienzo.getContext('2d'); c.fillStyle = '#357'; c.fillRect(0, 0, 900, 600); c.fillStyle = '#fc6'; c.fillRect(200, 150, 500, 300)

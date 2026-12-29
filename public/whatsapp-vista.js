@@ -77,7 +77,7 @@ const normal = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/
 
 export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   const caja = $('#wa-mensajes')
-  const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), grupo: null, turno: 0, reloj: null, vuelta: 0, pintado: '' }
+  const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), vistas: new Map(), grupo: null, turno: 0, reloj: null, vuelta: 0, pintado: '' }
   const ruta = (r) => `/api/whatsapp/${idWa()}/${r}`
   const aLaVista = () => !$('#p-whatsapp').hidden && !$('#wa-trabajo').hidden && !document.hidden
   const nota = (t = '') => ($('#wa-res').textContent = t)
@@ -166,40 +166,54 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   }
   const pedir = (x) => api('POST', ruta('ver'), { chat: e.chat, tengo: [...e.fotos.keys()].slice(-150), ...x })
 
+  // Los últimos chats vistos, solo en la memoria de esta página.
+  function guardarVisto() {
+    if (!e.chat || !e.mensajes.length) return
+    e.vistas.delete(e.chat)
+    e.vistas.set(e.chat, { mensajes: e.mensajes.slice(-120), grupo: e.grupo, fotos: e.fotos })
+    if (e.vistas.size > 12) e.vistas.delete(e.vistas.keys().next().value)
+  }
   async function abrirChat(nombre) {
     const turno = ++e.turno
     const otro = e.chat !== nombre
     clearTimeout(e.reloj)
+    if (otro) guardarVisto()
     e.chat = nombre
     if (otro) {
-      Object.assign(e, { mensajes: [], grupo: null, pintado: '' })
-      e.fotos.clear()
+      const v = e.vistas.get(nombre)
+      Object.assign(e, { mensajes: v?.mensajes || [], grupo: v?.grupo ?? null, fotos: v?.fotos || new Map(), pintado: '' })
       $('#wa-borrador').value = ''
       $('#wa-ind').value = ''
       $('#wa-resumen').innerHTML = ''
       $('#wa-ia').hidden = true
-      crecer()
     }
     $('#wa-trabajo').classList.add('con-chat')
     for (const s of ['#wa-cabeza', '#wa-escribir']) $(s).hidden = false
     $('#wa-vacio').hidden = true
+    crecer() // ya a la vista: escondida mide cero y salía aplastada
     $('#wa-titulo').textContent = nombre
     $('#wa-foto').textContent = inicialesWa(nombre)
     $('#wa-foto').style.setProperty('--tono', tonoWa(nombre))
     pintarLista(e.vistos)
     elegido(nombre)
     nota()
-    if (otro) caja.innerHTML = '<p class="wa-dia">Abriendo…</p>'
+    // Si ya se había visto, sale al momento y lo nuevo se le agrega cuando llega.
+    if (otro) e.mensajes.length ? (pintar(true), nota('Buscando mensajes nuevos…')) : (caja.innerHTML = '<p class="wa-dia">Abriendo…</p>')
     try {
       const r = await pedir({})
       if (turno !== e.turno) return
+      // Pasaron tantos mensajes que no se juntan con lo de antes: se empieza de nuevo, sin dejar un hueco escondido.
+      if (r.mensajes.length && !r.mensajes.some((m) => e.mensajes.some((x) => x.id === m.id))) e.mensajes = []
       recibir(r)
+      nota()
       pintar(true)
       const c = e.lista.find((x) => x.nombre === nombre)
       if (c?.noLeidos) (c.noLeidos = 0), pintarLista(e.vistos)
       seguir()
     } catch (er) {
-      if (turno === e.turno) caja.innerHTML = `<p class="wa-dia">${esc(er.message)}</p>`
+      if (turno !== e.turno) return
+      if (e.mensajes.length) nota(er.message)
+      else caja.innerHTML = `<p class="wa-dia">${esc(er.message)}</p>`
     }
   }
   // Lo nuevo llega solo. Si alguien más del puesto (o la IA) abrió otro chat, no se lo quita: lo dice.
@@ -326,8 +340,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     e.turno++
     clearTimeout(e.reloj)
     e.vez = (e.vez || 0) + 1
-    Object.assign(e, { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], grupo: null, pintado: '' })
-    e.fotos.clear()
+    Object.assign(e, { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], grupo: null, pintado: '', fotos: new Map() })
+    e.vistas.clear()
     for (const s of ['#wa-chats', '#wa-mensajes', '#wa-resumen']) $(s).innerHTML = ''
     for (const s of ['#wa-cabeza', '#wa-escribir', '#wa-ia']) $(s).hidden = true
     $('#wa-vacio').hidden = false

@@ -60,7 +60,7 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
   return { ...p, nombre: 'codex', modelo: 'codex-plan' }
 }
 
-export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null, gestor = null }) {
+export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = null, gestor = null, esperaAgente = 25000 }) {
   let cache = null
   const planes = new Map() // agente → su plan de Codex (recuerda si llegó al límite)
   const planDe = (agente) => {
@@ -136,7 +136,14 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
     return creditos.uso() === 'primero' || otro.limite?.() ? [...con, otro] : [otro, ...con]
   }
   const obreroActual = () => fila()[0]
+  const hayAgentes = () => !!ventanas && !!db.prepare('SELECT 1 FROM agentes_ventanas LIMIT 1').get()
+  // Al llegar una versión nueva, el Codex del servidor de ventanas se reinicia unos segundos: mejor esperar que fallar (1.52.2).
+  async function esperarPlan(p) {
+    if (p.auto || fabrica || tieneSinCredito() || !hayAgentes()) return
+    for (const fin = Date.now() + esperaAgente; Date.now() < fin && !tieneSinCredito(); ) await new Promise((r) => setTimeout(r, 500))
+  }
   async function preguntar(p) {
+    if (!creditos.disponibles(p.auto).length) await esperarPlan(p)
     let lista = fila(p.auto)
     // sinPlan (1.42.1): si lo demás falla, quien llama decide si vale la pena gastar el plan de Codex.
     if (p.sinPlan && lista.some((x) => x.nombre !== 'codex')) lista = lista.filter((x) => x.nombre !== 'codex')
@@ -149,13 +156,19 @@ export function crearProveedores({ ajustes, db, fabrica, fabricaVoz, ventanas = 
       try {
         return await uno.chat(p)
       } catch (e) {
-        if (!falla || e.limite) falla = e
+        if (!falla || e.limite || /^El gestor del VPS respondió 40[13]/.test(falla.message)) falla = e
         if (i < lista.length - 1) p.alTexto?.(null)
       }
     }
     // Sin llaves propias se contesta con el Codex del servidor de ventanas, que se reinicia un momento en cada versión nueva.
-    if (/^Falta la llave/.test(falla?.message || '') && ventanas && db.prepare('SELECT 1 FROM agentes_ventanas LIMIT 1').get())
+    if (/^Falta la llave/.test(falla?.message || '') && hayAgentes())
       throw Object.assign(new Error('La IA del servidor no está conectada ahorita (pasa un momento cuando llega una versión nueva). Intenta en unos 3 minutos.'), { codigo: 503 })
+    // El gestor sin llave no es el problema de la persona: si era lo único, se espera al Codex y se intenta con él.
+    if (/^El gestor del VPS respondió 40[13]/.test(falla?.message || '') && lista.every((x) => x.nombre !== 'codex')) {
+      await esperarPlan(p)
+      if (tieneSinCredito()) return sinCredito().chat(p)
+      if (hayAgentes()) throw Object.assign(new Error('La IA del servidor no está conectada ahorita (pasa un momento cuando llega una versión nueva). Intenta en unos 3 minutos.'), { codigo: 503 })
+    }
     throw falla
   }
   // Igual para el lector (fotos y capturas de pantalla): sin llave, el plan de Codex las ve (PDF no).

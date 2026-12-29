@@ -324,7 +324,7 @@ a { color: var(--acento); }
 .wa-res:not(:empty) { padding: .3rem .8rem; background: var(--panel); border-top: 1px solid var(--borde); }
 .wa-ia, .wa-escribir { display: flex; gap: .5rem; align-items: flex-end; padding: .55rem .8rem; background: var(--panel); border-top: 1px solid var(--borde); }
 .wa-ia input, .wa-escribir textarea { flex: 1; min-width: 0; background: var(--fondo); }
-.wa-escribir textarea { resize: none; max-height: 180px; border-radius: 18px; padding: .5rem .9rem; }
+.wa-escribir textarea { resize: none; min-height: 2.5rem; max-height: 180px; border-radius: 18px; padding: .5rem .9rem; }
 .wa-ia + .wa-escribir { border-top: 0; }
 @media (prefers-color-scheme: dark) { .wa-trabajo { --wa-mio: #14493a; --wa-otro: #2b2926; --wa-fondo: #131210; } .wa-globo strong { color: hsl(var(--tono) 60% 68%); } }
 .wa-personas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .3rem .8rem; max-height: 45vh; overflow: auto; margin: .6rem 0; }

@@ -1128,8 +1128,9 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       }
     }
     if (enlaces.porPane.has(v.pane)) return enlaces.porPane.get(v.pane) || null
-    // Una ventana que abrió LabCel y donde Claude no está: no es «la última de la carpeta», que es de otra ventana.
-    if (v.labcel && v.terminalSola) return null
+    // Una ventana que abrió LabCel solo enseña SU conversación: «la última de la carpeta» es de otra ventana (1.52.2: también
+    // mientras Claude apenas abre, si no se quedaba guardada como suya la plática de Infra).
+    if (v.labcel && (v.terminalSola || enlaces.activo)) return null
     return archivoDeSesion(casa, v.carpeta, enlaces.activo ? enlaces.vivos : null, recientes)
   }
 

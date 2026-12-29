@@ -13,6 +13,7 @@ const FUENTES = [
 
 export function crearGestor({ url = null, llave = () => null, fetch: f = (...a) => fetch(...a) } = {}) {
   let estado = { hay: false, error: null, fuentes: new Map() }
+  let rechazada // la llave (o su falta) que ya contestó 401 al preguntar: no se insiste hasta que cambie
   const cabeceras = () => ({ 'content-type': 'application/json', ...(llave() ? { authorization: `Bearer ${llave()}` } : {}) })
 
   async function refrescar() {
@@ -25,7 +26,7 @@ export function crearGestor({ url = null, llave = () => null, fetch: f = (...a) 
       if (salud.status !== 401 && !quien?.gestor) throw new Error('no es el gestor')
       nuevo.hay = true
       const r = await f(`${url}/v1/models`, { headers: cabeceras(), signal: AbortSignal.timeout(8000) })
-      if (r.status === 401 || r.status === 403) nuevo.error = 'llave'
+      if (r.status === 401 || r.status === 403 || (rechazada !== undefined && rechazada === (llave() || null))) nuevo.error = 'llave'
       else if (!r.ok) nuevo.error = `contestó ${r.status}`
       else {
         const ids = ((await r.json()).data || []).map((m) => String(m.id))
@@ -68,6 +69,11 @@ export function crearGestor({ url = null, llave = () => null, fetch: f = (...a) 
               body: JSON.stringify({ model: id, messages: [{ role: 'user', content }], max_tokens: Math.max(p.maxTokens || 0, 8000), prioridad: p.auto ? 'fondo' : 'interactiva', quien: 'labcel-ia', espera_max_s: espera, timeout_s: 180, respaldo: false }),
               signal: AbortSignal.timeout((espera + 200) * 1000),
             })
+            // Sigue lo demás (Codex) y no se vuelve a intentar con esta llave (1.52.2).
+            if (r.status === 401 || r.status === 403) {
+              rechazada = llave() || null
+              estado = { hay: true, error: 'llave', fuentes: new Map() }
+            }
             const crudo = await r.text()
             let j = null
             try { j = JSON.parse(crudo) } catch { /* se avisa abajo */ }
