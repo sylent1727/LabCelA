@@ -44,6 +44,17 @@ export async function leerChatImagenes({ whatsapp, lector, usuario, puestoId, ch
   return { mensajes: r.mensajes, imagenes }
 }
 
+// Fecha de un mensaje («[10:15 a. m., 4/12/2026] Juan: …») en ms, o 0. mesPrimero = WhatsApp en inglés de EE. UU.
+export function fechaDeMensaje(texto, mesPrimero = false) {
+  const m = /^\[[^\]]*?(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})[^\]]*\]/.exec(String(texto || ''))
+  if (!m) return 0
+  const [dia, mes] = mesPrimero ? [m[2], m[1]] : [m[1], m[2]]
+  const f = new Date(Number(m[3]), Number(mes) - 1, Number(dia), 12)
+  return f.getMonth() === Number(mes) - 1 ? f.getTime() : 0
+}
+// ¿La lista trae el mes primero? Se sabe por algún día mayor a 12 en el segundo lugar.
+export const conMesPrimero = (mensajes) => mensajes.some((t) => Number(/^\[[^\]]*?\d{1,2}[/.-](\d{1,2})[/.-]\d{4}/.exec(t)?.[1]) > 12)
+
 const URL_WA = 'https://web.whatsapp.com/'
 
 // ---------- a qué chat (1.32.9) ----------
@@ -89,6 +100,7 @@ const esAdmin = (u) => u.rol === 'admin' || u.rol === 'dev'
 export function crearWhatsApp({ db, navegador, url = URL_WA }) {
   // Una fila por puesto: si 5 personas piden cosas al mismo tiempo, se atienden en orden (es una sola página).
   const filas = new Map()
+  const preguntas = new Map() // id -> estado que ya se está preguntando
   const enFila = (puestoId, fn) => {
     const previa = filas.get(puestoId) || Promise.resolve()
     const actual = previa.catch(() => {}).then(fn)
@@ -161,12 +173,13 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
 
   // Abre un chat por nombre (o número). tipo = 'persona' | 'grupo' | '' (con dos que se llaman igual, gana la persona).
   // Devuelve { nombre, grupo } del chat abierto.
-  async function abrirChat(p, nombre, tipo = '') {
+  // exacto (1.51): nada de «el que se parezca» ni números: para los grupos compartidos, donde abrir otro chat sería enseñarlo.
+  async function abrirChat(p, nombre, tipo = '', { exacto = false } = {}) {
     const objetivo = String(nombre || '').trim()
     if (!objetivo) throw new Error('Falta el nombre del chat')
     const esGrupo = async () => p.evaluate(ES_GRUPO_ABIERTO).catch(() => null)
     // Un número: se abre directo (aunque en la lista salga con el nombre del contacto, o no esté guardado).
-    const numero = numeroDeChat(objetivo)
+    const numero = exacto ? '' : numeroDeChat(objetivo)
     if (numero) {
       await p.goto(`${url}send?phone=${numero}`, { waitUntil: 'domcontentloaded', timeout: 45000 })
       const listo = await Promise.race([
@@ -188,7 +201,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     const titulos = p.locator(`${SELECTORES.listaChats} span[title]`)
     const todos = await titulos.evaluateAll((els) => els.map((e) => e.getAttribute('title') || ''))
     let iguales = todos.map((t, i) => ({ t, i })).filter((x) => normalChat(x.t) === normalChat(objetivo))
-    if (!iguales.length) iguales = todos.map((t, i) => ({ t, i })).filter((x) => normalChat(x.t).includes(normalChat(objetivo)))
+    if (!iguales.length && !exacto) iguales = todos.map((t, i) => ({ t, i })).filter((x) => normalChat(x.t).includes(normalChat(objetivo)))
     if (!iguales.length) throw new Error(`No encontré el chat «${objetivo}»`)
     // Uno solo: ese. Varios: se abre cada uno (sin escribir nada) hasta dar con el tipo pedido; sin tipo, la persona.
     const vistos = []
@@ -234,6 +247,48 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       },
       { sel: SELECTORES.mensaje, max },
     )
+  }
+
+  // Los mensajes del chat abierto de los últimos «dias»: sube por la plática hasta esa fecha (o hasta donde haya).
+  // Devuelve { mensajes, desde: fecha del más viejo leído (ms), completo: llegó a la fecha pedida }.
+  async function leerDias(p, dias, max = 500) {
+    const corte = Date.now() - dias * 86400000
+    const vistos = new Set()
+    let todos = []
+    let quietas = 0
+    let completo = false
+    for (let i = 0; i < 60 && quietas < 4 && todos.length < max; i++) {
+      const tanda = await p.evaluate((sel) => {
+        const nodos = [...document.querySelectorAll(sel)]
+        const r = nodos.map((m) => {
+          const pre = m.getAttribute('data-pre-plain-text') || ''
+          const t = (m.querySelector('.selectable-text, [data-testid="selectable-text"]') || m).innerText.trim()
+          return { clave: `${m.closest('[data-id]')?.getAttribute('data-id') || ''}|${pre}|${t}`, texto: `${pre}${t}`.trim() }
+        })
+        // Hacia arriba: WhatsApp va trayendo lo anterior.
+        const antes = [...document.querySelectorAll('#main button')].find((b) => /mensajes (anteriores|m[aá]s antiguos)|older messages/i.test(b.innerText))
+        if (antes) antes.click()
+        let caja = nodos[0]?.parentElement
+        while (caja && caja.id !== 'main' && !(caja.scrollHeight > caja.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(caja).overflowY))) caja = caja.parentElement
+        if (caja && caja.id !== 'main') caja.scrollTop = 0
+        else nodos[0]?.scrollIntoView()
+        return r
+      }, SELECTORES.mensaje)
+      const nuevos = tanda.filter((m) => !vistos.has(m.clave))
+      for (const m of nuevos) vistos.add(m.clave)
+      quietas = nuevos.length ? 0 : quietas + 1
+      todos = [...nuevos.map((m) => m.texto), ...todos]
+      const ingles = conMesPrimero(todos)
+      const primera = todos.map((t) => fechaDeMensaje(t, ingles)).find(Boolean) || 0
+      if (primera && primera < corte) {
+        completo = true
+        break
+      }
+      await p.waitForTimeout(quietas ? 1200 : 700)
+    }
+    const ingles = conMesPrimero(todos)
+    const dentro = todos.filter((t) => (fechaDeMensaje(t, ingles) || Infinity) >= corte - 43200000).slice(-max)
+    return { mensajes: dentro, desde: dentro.map((t) => fechaDeMensaje(t, ingles)).find(Boolean) || 0, completo }
   }
 
   // Fotos ya cargadas en el chat abierto (las últimas `max`), como base64. Ignora íconos y fotos de perfil chicas.
@@ -290,6 +345,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     },
     // Comprueba que la persona pertenece al puesto (por id o por nombre). Devuelve el puesto.
     permitido(usuario, idONombre) {
+      // El de la pestaña WhatsApp, solo suyo (1.51: también lo pueden vincular los administradores, sin crear un puesto).
+      if (idONombre === 'propio' && (esAdmin(usuario) || this.mioDe(usuario) === 'propio')) return { id: `wa:${usuario.id}`, nombre: 'Mi WhatsApp', whatsapp: 1, personal: true, propio: true }
       if (RX_MIO.test(String(idONombre ?? '').trim())) {
         if (!esAdmin(usuario)) {
           if (this.mioDe(usuario) === 'propio') return { id: `wa:${usuario.id}`, nombre: 'Mi WhatsApp', whatsapp: 1, personal: true, propio: true }
@@ -306,18 +363,111 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       if (!p) throw new Error(`No tienes acceso al WhatsApp del puesto «${idONombre}»`)
       return p
     },
-    estado: (id) => enFila(id, async () => estadoDe(await paginaDe(id), 15000)),
+    // Si ya hay una pregunta igual esperando, todos se quedan con esa respuesta (1.51): no se amontonan en la fila.
+    estado(id) {
+      if (!preguntas.has(id)) {
+        const p = enFila(id, async () => estadoDe(await paginaDe(id), 15000))
+        const soltar = () => preguntas.delete(id)
+        preguntas.set(id, p)
+        p.then(soltar, soltar)
+      }
+      return preguntas.get(id)
+    },
     captura: (id) => enFila(id, async () => (await paginaDe(id)).screenshot({ type: 'jpeg', quality: 70 })),
-    clic: (id, x, y) => enFila(id, async () => (await paginaDe(id)).mouse.click(Number(x), Number(y))),
+    // Solo el código QR con su margen (1.51), para enseñarlo grande. null si en la página no hay código.
+    capturaQr: (id) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        // Un código vencido trae encima el botón de volver a cargarlo.
+        const otro = p.getByRole('button', { name: /(cargar|reload|recarga).*(qr|c[oó]digo)/i })
+        if (await otro.count()) {
+          await otro.first().click({ timeout: 3000 }).catch(() => {})
+          await p.waitForTimeout(1200)
+        }
+        const c = await p.evaluate((sel) => {
+          const lados = [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width >= 100 && Math.abs(r.width - r.height) < 12)
+          const r = lados.sort((a, b) => a.width - b.width)[0]
+          return r ? { x: r.x, y: r.y, lado: Math.max(r.width, r.height) } : null
+        }, SELECTORES.qr)
+        if (!c?.lado) return null
+        const m = 14
+        return p.screenshot({ type: 'png', clip: { x: Math.max(0, c.x - m), y: Math.max(0, c.y - m), width: c.lado + m * 2, height: c.lado + m * 2 } })
+      }),
+    // Un clic que esperó mucho en la fila ya no se da (1.51): la página pudo cambiar y caer en «Cerrar sesión».
+    clic(id, x, y) {
+      const pedido = Date.now()
+      return enFila(id, async () => {
+        if (Date.now() - pedido > 4000) throw new Error('WhatsApp estaba ocupado y la página pudo cambiar: vuelve a hacer clic.')
+        return (await paginaDe(id)).mouse.click(Number(x), Number(y))
+      })
+    },
     recargar: (id) => enFila(id, async () => (await paginaDe(id)).goto(url, { waitUntil: 'domcontentloaded' })),
     // Cierra la sesión del puesto y borra su perfil del navegador (la próxima vez pide QR, empezando de cero).
     desvincular: (id) =>
       enFila(id, async () => {
         await navegador.borrarPerfil(sesion(puesto(id).id))
         db.prepare('DELETE FROM wa_resumenes WHERE puesto_id = ?').run(Number(id))
+        db.prepare('DELETE FROM whatsapp_compartidos WHERE clave = ?').run(`puesto:${Number(id)}`) // el siguiente teléfono puede ser otro
       }),
     // Lo mismo con el propio (lo cierra su dueño; también al borrar a la persona, porque su número de id se puede repetir).
-    desvincularPropio: (usuarioId) => enFila(`wa:${usuarioId}`, () => navegador.borrarPerfil(sesionPropia(usuarioId))),
+    desvincularPropio: (usuarioId) =>
+      enFila(`wa:${usuarioId}`, () => {
+        db.prepare('DELETE FROM whatsapp_compartidos WHERE clave = ?').run(`wa:${usuarioId}`)
+        return navegador.borrarPerfil(sesionPropia(usuarioId))
+      }),
+
+    // ---------- grupos compartidos (1.51) ----------
+    // El dueño de un WhatsApp deja que otras personas (y su IA) LEAN un grupo, sin darles nada más de su WhatsApp.
+    claveDe: (origen) => (typeof origen.id === 'string' ? origen.id : `puesto:${origen.id}`),
+    compartidoA(origen, chat) {
+      return db.prepare('SELECT usuario_id FROM whatsapp_compartidos WHERE clave = ? AND chat = ?').all(this.claveDe(origen), String(chat)).map((x) => x.usuario_id)
+    },
+    async compartir(origen, chat, duenoId, usuarios) {
+      const clave = this.claveDe(origen)
+      if (usuarios.length)
+        await enFila(origen.id, async () => {
+          const p = await paginaDe(origen.id)
+          await asegurarVinculado(p, origen.id)
+          const abierto = await abrirChat(p, chat, 'grupo', { exacto: true })
+          if (abierto.grupo !== true) throw new Error('Solo se pueden compartir grupos, no pláticas con una persona.')
+        })
+      db.exec('BEGIN')
+      try {
+        db.prepare('DELETE FROM whatsapp_compartidos WHERE clave = ? AND chat = ?').run(clave, chat)
+        for (const id of new Set(usuarios)) db.prepare('INSERT INTO whatsapp_compartidos (clave, puesto_id, dueno_id, chat, usuario_id) VALUES (?, ?, ?, ?, ?)').run(clave, typeof origen.id === 'string' ? null : origen.id, duenoId, chat, id)
+        db.exec('COMMIT')
+      } catch (e) {
+        db.exec('ROLLBACK')
+        throw e
+      }
+    },
+    // Lo que le compartieron a una persona (solo si el dueño todavía puede usar ese WhatsApp).
+    compartidosCon(usuario) {
+      return db
+        .prepare(`SELECT c.id, c.clave, c.chat, c.puesto_id, u.id AS dueno_id, u.nombre AS dueno, u.rol, u.puede_navegador, p.nombre AS puesto, p.whatsapp
+          FROM whatsapp_compartidos c JOIN usuarios u ON u.id = c.dueno_id LEFT JOIN puestos p ON p.id = c.puesto_id WHERE c.usuario_id = ? ORDER BY c.chat, c.id`)
+        .all(usuario.id)
+        .filter((c) => (c.puesto_id ? !!c.whatsapp : esAdmin(c) || this.mioDe({ ...c, id: c.dueno_id }) === 'propio'))
+        .map((c) => ({ id: c.id, clave: c.clave, puestoId: c.puesto_id, chat: c.chat, de: c.puesto || c.dueno }))
+    },
+    async leerCompartido(usuario, grupo, dias = 7) {
+      const lista = this.compartidosCon(usuario)
+      const n = normalChat(grupo)
+      const parecidos = lista.filter((c) => normalChat(c.chat) === n)
+      const c = parecidos[0] || (n.length > 3 ? lista.filter((x) => normalChat(x.chat).includes(n) || n.includes(normalChat(x.chat))) : []).find((x, i, a) => a.length === 1)
+      if (!c) throw new Error(`No le han compartido el grupo «${grupo}». ${lista.length ? `Tiene: ${lista.map((x) => `«${x.chat}»`).join(', ')}. ` : ''}Se lo puede compartir quien lo tenga en su WhatsApp: pestaña WhatsApp, abrir el grupo y «Compartir».`)
+      const id = c.puestoId || c.clave
+      const r = await enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id).catch(() => {
+          throw new Error(`El WhatsApp de «${c.de}», de donde se comparte ese grupo, no está vinculado en este momento.`)
+        })
+        const abierto = await abrirChat(p, c.chat, 'grupo', { exacto: true })
+        if (abierto.grupo !== true || normalChat(abierto.nombre) !== normalChat(c.chat)) throw new Error(`No pude confirmar que se abrió el grupo «${c.chat}», así que no leí nada.`)
+        return leerDias(p, Math.min(60, Math.max(1, Number(dias) || 7)))
+      })
+      return { ...r, chat: c.chat, de: c.de }
+    },
     // Entró a un puesto: su WhatsApp deja de estar abierto en el servidor (sigue guardado por si sale del puesto).
     cerrarPropio: (usuarioId) => enFila(`wa:${usuarioId}`, () => navegador.cerrar(sesionPropia(usuarioId))),
     chats: (id, max) =>

@@ -193,7 +193,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
   // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
   const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
-  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  const gruposWa = (usuario) => whatsapp?.compartidosCon?.(usuario) || [] // los que otros le dejan leer (1.51)
+  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), wa_compartidos: gruposWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -293,6 +294,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const wa = puestosWa(usuario)
     if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}`)
     else if (miWa(usuario) === 'propio') partes.push('WhatsApp: usa el suyo propio («mío»), de la pestaña WhatsApp.')
+    const compartidos = gruposWa(usuario)
+    if (compartidos.length) partes.push(`Grupos de WhatsApp que le compartieron para consultar: ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Si pregunta algo que se reporta ahí, usa el grupo whatsapp aunque el suyo no esté vinculado.`)
     const suyas = !sinPlatica && extrasDe(usuario).tareas ? tareas.nombres(usuario) : []
     if (suyas.length) partes.push(`Sus tareas programadas: ${suyas.join(', ')}`)
     const apps = appsDe(usuario)
@@ -358,6 +361,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       const puestos = puestosWa(usuario).map((p) => p.nombre)
       system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(miWa(usuario) ? [`«mío» (su propio WhatsApp, ${miWa(usuario) === 'propio' ? 'el que vinculó en la pestaña WhatsApp' : 'abierto en su panel Navegador'}; es el de «mi WhatsApp»)`] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
+    const compartidos = gruposWa(usuario)
+    if (usa('whatsapp') && compartidos.length) system += `\n\nGRUPOS DE WHATSAPP COMPARTIDOS con la persona (whatsapp_grupo_compartido, solo leer): ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Para contar o sumar lo que se reportó, lee todos los días que pidió, suma solo lo que diga el grupo y entrega el detalle por fecha. No la mandes a vincular su WhatsApp si la respuesta está en uno de estos grupos.`
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
       system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
@@ -461,7 +466,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           if (motivo && !(await pedirAprobacion(motivo, { conversacionId, propio, detallePropio: h.detallePropio, obrero: obrero.nombre || obrero.modelo || 'obrero', detalle: contenido ? `${detalle}\n\n${contenido}` : detalle, contenido }))) {
             throw new Error('La persona NO aprobó esta acción. No la hagas; informa.')
           }
-          salida = recortar(await h.ejecutar(c.args, ctx))
+          salida = recortar(await h.ejecutar(c.args, ctx), h.maximo)
           const puesto = loEscrito(c)
           if (puesto) escrito.push(puesto)
         } catch (e) {

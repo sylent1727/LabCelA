@@ -141,6 +141,17 @@ CREATE TABLE IF NOT EXISTS puesto_miembros (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
   PRIMARY KEY (puesto_id, usuario_id)
 );
+-- Grupos de WhatsApp que su dueño deja leer a otras personas (1.51): una fila por persona. clave = 'puesto:<id>' | 'wa:<id de su dueño>'.
+CREATE TABLE IF NOT EXISTS whatsapp_compartidos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  clave TEXT NOT NULL,
+  puesto_id INTEGER REFERENCES puestos(id) ON DELETE CASCADE,
+  dueno_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  chat TEXT NOT NULL,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  creado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (clave, chat, usuario_id)
+);
 CREATE TABLE IF NOT EXISTS puesto_paquetes (
   puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
   paquete_id INTEGER NOT NULL REFERENCES paquetes(id) ON DELETE CASCADE,

@@ -28,5 +28,5 @@ const chip = (k, si, u, oculto = false) => `<button type="button" class="chip${s
 export function menuDe(yo) {
   const ve = new Set(yo.secciones || [])
   const admin = ['admin', 'dev'].includes(yo.usuario.rol)
-  return { chat: true, bots: ve.has('bots'), llamadas: ve.has('llamadas'), tareas: ve.has('tareas'), whatsapp: !!yo.whatsapp || !!yo.whatsapp_propio, gastos: ve.has('gastos'), navegador: ve.has('navegador'), pc: ve.has('pc'), ventanas: admin && !!yo.ventanas, admin, dev: yo.usuario.rol === 'dev' }
+  return { chat: true, bots: ve.has('bots'), llamadas: ve.has('llamadas'), tareas: ve.has('tareas'), whatsapp: admin || !!yo.whatsapp || !!yo.whatsapp_propio, gastos: ve.has('gastos'), navegador: ve.has('navegador'), pc: ve.has('pc'), ventanas: admin && !!yo.ventanas, admin, dev: yo.usuario.rol === 'dev' }
 }

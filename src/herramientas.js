@@ -14,9 +14,11 @@ import { leerChatImagenes } from './whatsapp.js'
 // A qué chat (1.32.9): por nombre o por número; si una persona y un grupo se llaman igual, «tipo» decide.
 const CHAT_WA = 'nombre del chat como sale en WhatsApp, o el número de teléfono si la persona dio un número (10 dígitos en México)'
 const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si una persona y un grupo se llaman igual: «grupo» SOLO si la persona dijo «al grupo»; si no, persona' }
+const MAX_GRUPO = 24000 // letras de un grupo compartido por lectura
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'
 import { listarTickets, leerTicket } from './tickets.js'
 import { textoCuando } from './tareas.js'
+import { registrar } from './db.js'
 import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 
 export const MAX_RESULTADO = 4000
@@ -512,6 +514,23 @@ export const HERRAMIENTAS = [
     },
   },
   {
+    nombre: 'whatsapp_grupo_compartido',
+    grupo: 'whatsapp',
+    maximo: MAX_GRUPO + 1000, // sin el recorte de siempre: quitaría mensajes de en medio y las sumas saldrían mal
+    descripcion: 'Lee los mensajes de los últimos días de un grupo de WhatsApp que le compartieron a la persona (solo leer; la lista de grupos está en tus instrucciones). Úsalo para contestar con lo que se dijo ahí: horas extras, avisos, pendientes.',
+    parametros: obj({ grupo: s('nombre del grupo compartido'), dias: { type: 'integer', description: 'cuántos días hacia atrás (1 a 60; si pide 2 semanas, 14)' } }, ['grupo', 'dias']),
+    ejecutar: async ({ grupo, dias }, ctx) => {
+      const r = await ctx.whatsapp.leerCompartido(ctx.usuario, grupo, dias)
+      registrar(ctx.db, ctx.usuario.id, 'whatsapp_grupo_leido', `${r.chat} (de ${r.de})`)
+      let texto = r.mensajes.join('\n')
+      const cortado = texto.length > MAX_GRUPO
+      if (cortado) texto = texto.slice(-MAX_GRUPO).replace(/^[^\n]*\n/, '')
+      const dia = (t) => (t ? new Date(t).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' }) : 'una fecha que no se ve')
+      const nota = cortado ? 'OJO: eran demasiados mensajes y aquí solo están los más recientes; dilo.' : r.completo ? '' : `OJO: WhatsApp solo dejó ver desde ${dia(r.desde)}; si pidió más atrás, dilo.`
+      return `Grupo «${r.chat}», del WhatsApp de ${r.de}. ${r.mensajes.length} mensajes (las fotos y audios no se leen). ${nota}\n${texto || 'Sin mensajes en esos días.'}`
+    },
+  },
+  {
     nombre: 'whatsapp_enviar',
     grupo: 'whatsapp',
     // Desde su propio WhatsApp (sin puesto) el sí lo da su dueño.
@@ -689,11 +708,13 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!usuario.puede_navegador) permitidos.delete('navegador')
   if (!usuario.puede_pc) permitidos.delete('pc')
   // Sin puesto con WhatsApp: el suyo (wa_mio lo dice whatsapp.mioDe; si no viene, con navegador lo tiene ahí).
-  if (!extras.whatsapp && !(extras.wa_mio ?? usuario.puede_navegador)) permitidos.delete('whatsapp')
+  // Con grupos compartidos y sin WhatsApp propio, del grupo whatsapp solo queda leer esos.
+  const sinWa = !extras.whatsapp && !(extras.wa_mio ?? usuario.puede_navegador)
+  if (sinWa && !extras.wa_compartidos) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')
   if (!extras.tareas) permitidos.delete('tareas')
   if (!extras.web) for (const g of ['web', 'imagenes']) permitidos.delete(g)
-  return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
+  return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo) && (h.nombre === 'whatsapp_grupo_compartido' ? !!extras.wa_compartidos : h.grupo !== 'whatsapp' || !sinWa))
 }

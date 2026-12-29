@@ -3942,13 +3942,17 @@ let waChat = null
 let relojWa = null
 // Sin puesto (1.45): su propio WhatsApp, sin lista de puestos y con otros textos.
 let waPropio = false
+let waPuestos = []
+let waCompleta = false // al vincular: false = solo el código, grande · true = la página de WhatsApp completa
 function pintarWaPropio() {
-  $('#wa-puesto').hidden = waPropio
+  waPropio = !!waPuestos.find((p) => String(p.id) === waId())?.propio
+  $('#wa-puesto').hidden = waPuestos.length < 2 && waPropio
+  $('#wa-compartir').hidden = !waPropio && !esAdminRol(yo?.usuario?.rol)
   $('#wa-privado').hidden = !waPropio
   $('#wa-vincular-titulo').textContent = waPropio ? 'Vincular mi WhatsApp' : 'Vincular el WhatsApp de este puesto'
   $('#wa-vincular-texto').textContent = waPropio ? 'Solo se hace una vez. En tu teléfono:' : 'Solo se hace una vez por puesto. En el teléfono del puesto:'
   $('#wa-img').alt = waPropio ? 'Código para vincular tu WhatsApp' : 'WhatsApp Web del puesto'
-  $('#wa-pie').textContent = waPropio ? 'Es tu WhatsApp: solo lo usas tú, y la IA cuando se lo pides en el Chat.' : 'Una sola sesión de WhatsApp por puesto, compartida por todo el puesto.'
+  $('#wa-pie').textContent = waPropio ? 'Es tu WhatsApp: solo lo usas tú. Nadie más ve tus chats, salvo los grupos que tú compartas.' : 'Una sola sesión de WhatsApp por puesto, compartida por todo el puesto.'
 }
 const waId = () => $('#wa-puesto').value
 const waEstado = (t) => ($('#wa-estado').textContent = t)
@@ -3960,7 +3964,7 @@ async function abrirWhatsApp() {
     const puestos = await api('GET', '/api/whatsapp/puestos')
     sel.innerHTML = puestos.map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join('')
     if (previo && puestos.some((p) => String(p.id) === previo)) sel.value = previo
-    waPropio = !!puestos[0]?.propio
+    waPuestos = puestos
     pintarWaPropio()
     if (!puestos.length) return waEstado('No perteneces a ningún puesto con WhatsApp. Pídeselo al administrador.')
     await estadoWa()
@@ -3970,7 +3974,7 @@ async function abrirWhatsApp() {
 }
 
 async function estadoWa() {
-  clearInterval(relojWa)
+  clearTimeout(relojWa)
   $('#wa-trabajo').hidden = true
   $('#wa-vincular').hidden = true
   $('#wa-cerrar').hidden = true
@@ -3993,15 +3997,25 @@ async function estadoWa() {
     const sigue = () => estadoWa.vuelta === vuelta && !$('#p-whatsapp').hidden && !$('#wa-vincular').hidden
     const cargar = () => {
       if (!sigue()) return
-      img.onload = img.onerror = () => setTimeout(cargar, 1200)
-      img.src = `/api/whatsapp/${waId()}/captura?t=${Date.now()}`
+      img.onerror = () => setTimeout(cargar, 1200)
+      img.onload = () => {
+        // Cuadrada = solo el código: se enseña grande. Si no, es la página completa y se le puede hacer clic.
+        $('.wa-qr').classList.toggle('solo-qr', Math.abs(img.naturalWidth - img.naturalHeight) < 4)
+        setTimeout(cargar, 1200)
+      }
+      img.src = `/api/whatsapp/${waId()}/captura?${waCompleta ? '' : 'qr=1&'}t=${Date.now()}`
     }
     cargar()
-    relojWa = setInterval(async () => {
-      if (!sigue()) return clearInterval(relojWa)
+    // 1.51: también en cadena. Cada pregunta puede tardar 15 s mientras carga, y una cada 4 s hacía fila sin fin.
+    const preguntar = async () => {
+      if (!sigue()) return
       const r = await api('GET', `/api/whatsapp/${waId()}/estado`).catch(() => null)
-      if (r?.estado === 'vinculado' && sigue()) estadoWa()
-    }, 4000)
+      if (!sigue()) return
+      if (r?.estado === 'vinculado') return estadoWa()
+      if (r?.estado === 'cargando') waEstado('WhatsApp está cargando los chats. La primera vez puede tardar unos minutos.')
+      relojWa = setTimeout(preguntar, 4000)
+    }
+    relojWa = setTimeout(preguntar, 4000)
   } catch (e) {
     waEstado(e.message)
   }
@@ -4029,7 +4043,7 @@ async function cargarChatsWa() {
         $('#wa-resumen').innerHTML = ''
         $('#wa-borrador').value = ''
         $('#wa-res').textContent = ''
-        for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = false
+        for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = false
       }),
     )
   } catch (e) {
@@ -4056,8 +4070,43 @@ const ocupadoWa = async (boton, texto, fn) => {
 $('#wa-puesto').addEventListener('change', () => {
   waChat = null
   $('#wa-titulo').textContent = 'Elige un chat'
-  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = true
+  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = true
+  pintarWaPropio()
   estadoWa()
+})
+// Compartir un grupo (1.51): quién puede preguntarle a su IA por lo que se dice ahí. Solo leer ese grupo, nada más.
+$('#wa-compartir').addEventListener('click', async () => {
+  const chat = waChat
+  const id = waId()
+  if (!chat) return
+  abrirPanel(`Compartir «${chat}»`)
+  const cuerpo = $('#pagina-dialogo-cuerpo')
+  try {
+    const { personas } = await api('GET', `/api/whatsapp/${id}/compartir?chat=${encodeURIComponent(chat)}`)
+    cuerpo.innerHTML = `<p>Las personas que marques podrán preguntarle a su IA, en el Chat, por lo que se dice en este grupo. Solo pueden leer este grupo: no ven tus demás chats ni pueden escribir. Lo que lean queda como leído en tu teléfono.</p>
+      <div class="wa-personas">${personas.map((p) => `<label class="fila"><input type="checkbox" value="${p.id}" ${p.tiene ? 'checked' : ''}> ${esc(p.nombre)}</label>`).join('') || '<p class="tenue">No hay más personas en el equipo.</p>'}</div>
+      <div class="fila"><button type="button" class="primario" id="wa-compartir-guardar">Guardar</button><button type="button" id="wa-compartir-todos">Marcar a todos</button><span class="tenue" id="wa-compartir-res" role="status"></span></div>`
+    $('#wa-compartir-todos').addEventListener('click', () => {
+      const casillas = $$('.wa-personas input', cuerpo)
+      const poner = casillas.some((x) => !x.checked)
+      for (const x of casillas) x.checked = poner
+    })
+    $('#wa-compartir-guardar').addEventListener('click', async (ev) => {
+      const boton = ev.currentTarget
+      const res = $('#wa-compartir-res')
+      boton.disabled = true
+      res.textContent = 'Comprobando que sea un grupo…'
+      try {
+        const r = await api('POST', `/api/whatsapp/${id}/compartir`, { chat, personas: $$('.wa-personas input:checked', cuerpo).map((x) => Number(x.value)) })
+        res.textContent = r.personas ? `Listo: ${r.personas === 1 ? 'una persona puede' : `${r.personas} personas pueden`} consultarlo.` : 'Listo: ya no se comparte con nadie.'
+      } catch (e) {
+        res.textContent = e.message
+      }
+      boton.disabled = false
+    })
+  } catch (e) {
+    cuerpo.innerHTML = `<p class="error">${esc(e.message)}</p>`
+  }
 })
 $('#wa-actualizar').addEventListener('click', estadoWa)
 $('#wa-ya').addEventListener('click', estadoWa)
@@ -4068,7 +4117,7 @@ $('#wa-cerrar').addEventListener('click', async () => {
   $('#wa-chats').innerHTML = $('#wa-mensajes').innerHTML = $('#wa-resumen').innerHTML = ''
   $('#wa-titulo').textContent = 'Elige un chat'
   $('#wa-borrador').value = ''
-  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar']) $(b).disabled = true
+  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = true
   estadoWa()
 })
 $('#wa-recargar').addEventListener('click', () =>
@@ -4076,7 +4125,14 @@ $('#wa-recargar').addEventListener('click', () =>
     .then(estadoWa)
     .catch((e) => alert(e.message)),
 )
+$('#wa-completa').addEventListener('click', (e) => {
+  waCompleta = !waCompleta
+  e.target.textContent = waCompleta ? 'Ver solo el código' : 'Ver la página completa'
+  e.target.setAttribute('aria-pressed', waCompleta)
+  estadoWa()
+})
 $('#wa-img').addEventListener('click', (e) => {
+  if ($('.wa-qr').classList.contains('solo-qr')) return
   const img = e.target
   const x = Math.round((e.offsetX * img.naturalWidth) / img.clientWidth)
   const y = Math.round((e.offsetY * img.naturalHeight) / img.clientHeight)

@@ -1304,7 +1304,33 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   const leerChatConImagenes = (u, puesto, chat) => leerChatImagenes({ whatsapp, lector, usuario: u, puestoId: puesto.id, chat })
   ruta('GET', '/api/whatsapp/puestos', async (req, res, { u }) => {
     if (whatsapp?.mioDe?.(u) === 'propio') return json(res, 200, [{ id: 'mio', nombre: 'Mi WhatsApp', descripcion: '', propio: true }])
-    json(res, 200, whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).map((p) => ({ id: p.id, nombre: p.nombre, descripcion: p.descripcion })) : [])
+    const admin = ['admin', 'dev'].includes(u.rol)
+    json(res, 200, whatsapp ? [...whatsapp.puestosDe(u).filter((p) => p.whatsapp).map((p) => ({ id: p.id, nombre: p.nombre, descripcion: p.descripcion })), ...(admin ? [{ id: 'propio', nombre: 'Mi WhatsApp (solo tú)', descripcion: '', propio: true }] : [])] : [])
+  })
+  // Compartir un grupo (1.51): el dueño (el propio) o un administrador (el de un puesto) deja que otras personas lo lean.
+  const conDueno = (u, id) => {
+    const origen = conWa(u, id)
+    if (!origen.propio && !['admin', 'dev'].includes(u.rol)) throw error(403, 'El WhatsApp de un puesto solo lo comparte un administrador')
+    if (origen.personal && !origen.propio) throw error(400, 'Elige «Mi WhatsApp» en la pestaña WhatsApp para compartir un grupo')
+    return origen
+  }
+  ruta('GET', '/api/whatsapp/:id/compartir', async (req, res, { u, p, url }) => {
+    const tiene = new Set(whatsapp.compartidoA(conDueno(u, p.id), String(url.searchParams.get('chat') || '')))
+    json(res, 200, { personas: db.prepare('SELECT id, nombre, usuario FROM usuarios WHERE id <> ? ORDER BY nombre').all(u.id).map((x) => ({ id: x.id, nombre: x.nombre || x.usuario, tiene: tiene.has(x.id) })) })
+  })
+  ruta('POST', '/api/whatsapp/:id/compartir', async (req, res, { u, p, cuerpo }) => {
+    const origen = conDueno(u, p.id)
+    const chat = String(cuerpo.chat || '').trim().slice(0, 200)
+    if (!chat) throw error(400, 'Elige un grupo')
+    const existen = new Set(db.prepare('SELECT id FROM usuarios').all().map((x) => x.id))
+    const personas = (Array.isArray(cuerpo.personas) ? cuerpo.personas : []).map(Number).filter((id) => existen.has(id) && id !== u.id)
+    try {
+      await whatsapp.compartir(origen, chat, u.id, personas)
+    } catch (e) {
+      throw error(400, e.message)
+    }
+    registrar(db, u.id, 'whatsapp_grupo_compartido', `${chat}: ${personas.length} persona(s)`)
+    json(res, 200, { ok: true, personas: personas.length })
   })
   // Cerrar el WhatsApp propio y borrar su sesión del servidor: lo hace su dueño, aunque ya esté en un puesto.
   ruta('POST', '/api/whatsapp/mio/cerrar', async (req, res, { u }) => {
@@ -1316,9 +1342,11 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   ruta('GET', '/api/whatsapp/:id/estado', async (req, res, { u, p }) => {
     json(res, 200, { estado: await whatsapp.estado(conWa(u, p.id).id) })
   })
-  ruta('GET', '/api/whatsapp/:id/captura', async (req, res, { u, p }) => {
-    const img = await whatsapp.captura(conWa(u, p.id).id)
-    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' })
+  ruta('GET', '/api/whatsapp/:id/captura', async (req, res, { u, p, url }) => {
+    const { id } = conWa(u, p.id)
+    const qr = url.searchParams.get('qr') ? await whatsapp.capturaQr?.(id) : null
+    const img = qr || (await whatsapp.captura(id))
+    res.writeHead(200, { 'content-type': qr ? 'image/png' : 'image/jpeg', 'cache-control': 'no-store' })
     res.end(img)
   })
   ruta('POST', '/api/whatsapp/:id/clic', async (req, res, { u, p, cuerpo }) => {
