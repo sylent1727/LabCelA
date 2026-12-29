@@ -21,7 +21,7 @@ function textoDias(r, titulo) {
   const cortado = texto.length > MAX_GRUPO
   if (cortado) texto = texto.slice(-MAX_GRUPO).replace(/^[^\n]*\n/, '')
   const dia = (t) => (t ? new Date(t).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' }) : 'una fecha que no se ve')
-  const nota = cortado ? 'OJO: eran demasiados mensajes y aquí solo están los más recientes; dilo.' : r.completo ? '' : `OJO: WhatsApp solo dejó ver desde ${dia(r.desde)}; si pidió más atrás, dilo.`
+  const nota = cortado ? 'OJO: eran demasiados mensajes y aquí solo están los más recientes; dilo.' : r.hueco ? 'OJO: WhatsApp no dejó ver algunos mensajes de en medio, así que un total puede salir corto; dilo.' : r.completo ? '' : `OJO: WhatsApp solo dejó ver desde ${dia(r.desde)}; si pidió más atrás, dilo.`
   return `${titulo}. ${r.mensajes.length} mensajes (las fotos y audios no se leen). ${nota}\n${texto || 'Sin mensajes en esos días.'}`
 }
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'

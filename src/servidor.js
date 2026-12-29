@@ -1375,7 +1375,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const chat = String(cuerpo.chat || '').trim()
     if (!chat) throw error(400, 'Elige un chat')
     const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
-    json(res, 200, await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo }))
+    json(res, 200, await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400) }))
   })
   ruta('POST', '/api/whatsapp/:id/leer', async (req, res, { u, p, cuerpo }) => {
     json(res, 200, { mensajes: await leerChat(u, conWa(u, p.id), cuerpo.chat) })

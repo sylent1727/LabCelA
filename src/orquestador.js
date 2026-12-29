@@ -60,6 +60,8 @@ const HABLA_DE_WEB = /\b(correos?|e-?mails?|mails?|gmail|outlook|hotmail|drive|d
 // Lo que el equipo reporta en sus grupos de WhatsApp (1.52.2): si la persona puede leer alguno, se busca ahí.
 const HABLA_DE_GRUPOS = /\b(whats?app|horas? extras?|en (el|los) grupos?|del grupo|report(ó|o|a|an|ado|ada|aron|es?)|avis(ó|aron)|faltas?|retardos?|incidencias?|traspasos?|guardias?|cortes? de caja)\b/i
 const TEMA_DE_GRUPO = /\b(horas?\s+extras?|faltas|retardos|incidencias|traspasos|guardias?|devoluci[oó]n|gastos)\b/i
+// Preguntas que solo se contestan leyendo un grupo («cuántas horas extras reportó…»): van directo, sin clasificar (1.53.1).
+const PREGUNTA_DE_GRUPO = (t) => t.length < 300 && /\b(cu[aá]nt[oa]s?|qui[eé]n(es)?|total|suma)\b/i.test(t) && /\b(horas?\s+extras?|retardos|incidencias|traspasos)\b/i.test(t)
 const HABLA_DE_SU_PC = /([A-Za-z]:[\\/])|\/Users\/|~\/|\b(mi|mis|su|sus)\s+(pc|compu|computadora|laptop|mac|carpetas?|escritorio|documentos|descargas)\b/i
 const MAX_ENTREGA_OBRERO = 2500
 
@@ -375,7 +377,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         const lista = await Promise.race([whatsapp.buscar(p.id, tema), new Promise((r) => setTimeout(r, 15000, []))]).catch(() => [])
         for (const c of (lista || []).slice(0, 5)) hallados.push(`«${c.nombre}» (puesto: ${p.nombre})`)
       }
-      if (hallados.length) system += `\n\nCHATS DE WHATSAPP SOBRE «${tema}»: ${hallados.join(', ')}. Empieza por ahí: whatsapp_leer con ese nombre exacto, tipo grupo y «dias» con el periodo que pidió, sin buscar antes en otro lado. Quien escribe puede salir con apodo o con el nombre de su sucursal (Carolina = «Caro»): dilo si no es seguro. No sumes dos veces lo mismo.`
+      if (hallados.length) system += `\n\nCHATS DE WHATSAPP SOBRE «${tema}»: ${hallados.join(', ')}. Empieza por ahí: whatsapp_leer con ese nombre exacto, tipo grupo y «dias» con el periodo que pidió, sin buscar antes en otro lado. Quien escribe puede salir con apodo o con el nombre de su sucursal (Carolina = «Caro»): dilo si no es seguro. No sumes dos veces lo mismo. Si suma o cuenta, entrega SIEMPRE el desglose aunque se pida breve: una línea por reporte (fecha, cuánto y quién lo escribió), luego el total y qué periodo alcanzaste a ver.`
     }
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
@@ -601,7 +603,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     let ruta = { ruta: 'cabeza', grupos: [], skills: [] }
     let respuestaTriaje = ''
-    if (tarea || (modoActual() !== 'siempre_cabeza' && !fondo)) {
+    if (ahorro && !tarea && !adjuntos.length && (puestosWa(usuario).length || gruposWa(usuario).length) && PREGUNTA_DE_GRUPO(texto)) {
+      ruta = { ruta: 'herramientas', grupos: ['whatsapp', 'conocimiento'], skills: [] }
+    } else if (tarea || (modoActual() !== 'siempre_cabeza' && !fondo)) {
       emitir({ tipo: 'estado', texto: ahorro ? 'Pensando…' : 'Clasificando…' })
       try {
         const t = await obrero.chat({

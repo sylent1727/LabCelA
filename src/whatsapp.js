@@ -53,6 +53,19 @@ export function fechaDeMensaje(texto, mesPrimero = false) {
   return f.getMonth() === Number(mes) - 1 ? f.getTime() : 0
 }
 // ¿La lista trae el mes primero? Se sabe por algún día mayor a 12 en el segundo lugar.
+// Junta en orden un pedazo de plática con lo ya leído: lo nuevo entra donde le toca según lo que tienen en común (1.53.1).
+export function juntarTramo(todos, tramo) {
+  const r = [...todos]
+  const lugar = (clave) => r.findIndex((m) => m.clave === clave)
+  const comun = tramo.find((m) => lugar(m.clave) >= 0)
+  let i = comun ? lugar(comun.clave) : 0
+  for (const m of tramo) {
+    const j = lugar(m.clave)
+    if (j >= 0) i = j + 1
+    else r.splice(i++, 0, m)
+  }
+  return r
+}
 export const conMesPrimero = (mensajes) => mensajes.some((t) => Number(/^\[[^\]]*?\d{1,2}[/.-](\d{1,2})[/.-]\d{4}/.exec(t)?.[1]) > 12)
 
 const URL_WA = 'https://web.whatsapp.com/'
@@ -264,8 +277,11 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     // Ya estaba abierto (y no hay otro que se llame igual a la vista): no hay nada que abrir.
     let i = await buscarFila()
     if (i !== -2 && (await esElAbierto(p, nombre))) return { nombre, grupo: await p.evaluate(ES_GRUPO_ABIERTO).catch(() => null) }
-    await limpiarBusqueda(p)
-    i = await buscarFila()
+    // Si ya se ve (también entre lo que se acaba de buscar) se toca ahí; borrar la búsqueda lo quitaría de la vista.
+    if (i < 0) {
+      await limpiarBusqueda(p)
+      i = await buscarFila()
+    }
     if (!(i >= 0)) return null
     await p.locator(`${SELECTORES.listaChats} span[title]`).nth(i).click()
     await p.locator(SELECTORES.chatAbierto).waitFor({ timeout: 10000 })
@@ -277,6 +293,19 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       await p.waitForTimeout(100)
     }
     return null
+  }
+  // Al abrir, WhatsApp pone primero un renglón suelto (el aviso de cifrado o la fecha) y luego los mensajes: se espera a que
+  // dejen de llegar. Un chat de un solo renglón espera un poco más, por si faltan (1.53.1).
+  async function mensajesListos(p) {
+    const contar = () => p.locator('#main [role="row"], #main [data-pre-plain-text]').count()
+    const desde = Date.now()
+    let antes = -1
+    while (Date.now() - desde < 4000) {
+      const n = await contar()
+      if (n && n === antes && (n > 2 || Date.now() - desde > 1800)) return
+      antes = n
+      await p.waitForTimeout(150)
+    }
   }
   const abrir = async (p, chat, tipo, lista) => (lista && (await abrirDeLista(p, chat))) || abrirChat(p, chat, tipo, { rapido: lista })
 
@@ -413,6 +442,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
   }
 
   async function leerMensajes(p, max = 40) {
+    await mensajesListos(p)
+    await alFinal(p)
     return p.evaluate(
       ({ sel, max }) => {
         const filas = [...document.querySelectorAll(sel)].slice(-max).map((m) => {
@@ -429,52 +460,88 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
     )
   }
 
-  // Hacia arriba de la plática: WhatsApp va trayendo lo anterior.
-  const subir = (p) =>
-    p.evaluate((sel) => {
-      const antes = [...document.querySelectorAll('#main button')].find((b) => /mensajes (anteriores|m[aá]s antiguos)|older messages/i.test(b.innerText))
-      if (antes) antes.click()
+  // Mueve la plática abierta: 'arriba' (WhatsApp va trayendo lo anterior), 'baja' (un poco) o 'final'. true = ya estaba hasta abajo.
+  const mover = (p, como) =>
+    p.evaluate(({ sel, como }) => {
       const primero = document.querySelector(sel)
-      let caja = primero?.parentElement
+      let caja = (primero || document.querySelector('#main [role="row"]'))?.parentElement
       while (caja && caja.id !== 'main' && !(caja.scrollHeight > caja.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(caja).overflowY))) caja = caja.parentElement
-      if (caja && caja.id !== 'main') caja.scrollTop = 0
-      else primero?.scrollIntoView()
-    }, SELECTORES.mensaje)
+      if (como === 'arriba') {
+        const antes = [...document.querySelectorAll('#main button')].find((b) => /mensajes (anteriores|m[aá]s antiguos)|older messages/i.test(b.innerText))
+        if (antes) antes.click()
+      }
+      if (!caja || caja.id === 'main') {
+        if (como === 'arriba') primero?.scrollIntoView()
+        return true
+      }
+      const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 40
+      if (como === 'arriba') caja.scrollTop = 0
+      else if (como === 'baja') caja.scrollTop += caja.clientHeight * 0.7
+      else {
+        const ir = [...document.querySelectorAll('#main [aria-label]')].find((b) => /^(desplaz\S* (hacia|hasta) (abajo|el final)|ir al final|scroll to bottom)/i.test(b.getAttribute('aria-label')))
+        if (ir && !abajo) ir.click()
+        caja.scrollTop = caja.scrollHeight
+      }
+      return abajo
+    }, { sel: SELECTORES.mensaje, como })
+  const subir = (p) => mover(p, 'arriba')
+
+  // Hasta lo más reciente (1.53.1): WhatsApp abre el chat donde se quedó o en el primer mensaje sin leer, no al final.
+  async function alFinal(p) {
+    let quieto = 0
+    for (let i = 0; i < 40 && quieto < 2; i++) {
+      quieto = (await mover(p, 'final')) ? quieto + 1 : 0
+      if (quieto < 2) await p.waitForTimeout(150)
+    }
+  }
+
+  // Sube por la plática juntando lo que se ve, SIN huecos (1.53.1): WhatsApp solo tiene cargado un pedazo y al subir puede
+  // brincarse mensajes; si lo nuevo no se toca con lo ya leído, baja poco a poco hasta que se toquen.
+  // leer = lo que está cargado, en orden, con `clave`. seguir(todos) = falta subir más. Regresa { todos, hueco, tope }.
+  async function subirJuntando(p, leer, seguir, { maximoMs = 60000, vueltas = 60 } = {}) {
+    const fin = Date.now() + maximoMs
+    let todos = juntarTramo([], await leer())
+    let quietas = 0
+    let hueco = false
+    for (let i = 0; i < vueltas && quietas < 4 && Date.now() < fin && seguir(todos); i++) {
+      await subir(p)
+      await p.waitForTimeout(quietas ? 1200 : 700)
+      let tramo = juntarTramo([], await leer())
+      const seTocan = () => { const c = new Set(todos.map((m) => m.clave)); return !todos.length || !tramo.length || tramo.some((m) => c.has(m.clave)) }
+      for (let k = 0; k < 40 && !seTocan() && Date.now() < fin; k++) {
+        await mover(p, 'baja')
+        await p.waitForTimeout(200)
+        tramo = juntarTramo(tramo, await leer())
+      }
+      if (!seTocan()) hueco = true
+      const antes = todos.length
+      todos = juntarTramo(todos, tramo)
+      quietas = todos.length > antes ? 0 : quietas + 1
+    }
+    return { todos, hueco, tope: quietas >= 4 }
+  }
 
   // Los mensajes del chat abierto de los últimos «dias»: sube por la plática hasta esa fecha (o hasta donde haya).
   // Devuelve { mensajes, desde: fecha del más viejo leído (ms), completo: llegó a la fecha pedida }.
   async function leerDias(p, dias, max = 500) {
     const corte = Date.now() - dias * 86400000
-    const vistos = new Set()
-    let todos = []
-    let quietas = 0
-    let completo = false
-    for (let i = 0; i < 60 && quietas < 4 && todos.length < max; i++) {
-      const tanda = await p.evaluate((sel) => {
-        const nodos = [...document.querySelectorAll(sel)]
-        const r = nodos.map((m) => {
+    await mensajesListos(p)
+    await alFinal(p)
+    const leer = () =>
+      p.evaluate((sel) =>
+        [...document.querySelectorAll(sel)].map((m) => {
           const pre = m.getAttribute('data-pre-plain-text') || ''
           const t = (m.querySelector('.selectable-text, [data-testid="selectable-text"]') || m).innerText.trim()
           return { clave: `${m.closest('[data-id]')?.getAttribute('data-id') || ''}|${pre}|${t}`, texto: `${pre}${t}`.trim() }
-        })
-        return r
-      }, SELECTORES.mensaje)
-      await subir(p)
-      const nuevos = tanda.filter((m) => !vistos.has(m.clave))
-      for (const m of nuevos) vistos.add(m.clave)
-      quietas = nuevos.length ? 0 : quietas + 1
-      todos = [...nuevos.map((m) => m.texto), ...todos]
-      const ingles = conMesPrimero(todos)
-      const primera = todos.map((t) => fechaDeMensaje(t, ingles)).find(Boolean) || 0
-      if (primera && primera < corte) {
-        completo = true
-        break
-      }
-      await p.waitForTimeout(quietas ? 1200 : 700)
-    }
+        }), SELECTORES.mensaje)
+    const primera = (lista) => { const ingles = conMesPrimero(lista.map((m) => m.texto)); return lista.map((m) => fechaDeMensaje(m.texto, ingles)).find(Boolean) || 0 }
+    const pasado = (lista) => { const f = primera(lista); return !!f && f < corte }
+    const r = await subirJuntando(p, leer, (lista) => !pasado(lista) && lista.length < max)
+    await alFinal(p) // se deja como se encontró: en lo más reciente
+    const todos = r.todos.map((m) => m.texto)
     const ingles = conMesPrimero(todos)
     const dentro = todos.filter((t) => (fechaDeMensaje(t, ingles) || Infinity) >= corte - 43200000).slice(-max)
-    return { mensajes: dentro, desde: dentro.map((t) => fechaDeMensaje(t, ingles)).find(Boolean) || 0, completo }
+    return { mensajes: dentro, desde: dentro.map((t) => fechaDeMensaje(t, ingles)).find(Boolean) || 0, completo: pasado(r.todos) && !r.hueco, hueco: r.hueco }
   }
 
   // Fotos ya cargadas en el chat abierto (las últimas `max`), como base64. Ignora íconos y fotos de perfil chicas.
@@ -686,7 +753,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
       }),
     // La pantalla de WhatsApp (1.52). abierto = solo si ese chat sigue abierto (null si no: otra persona del puesto o la IA
     // abrió otro, y no se lo quitamos). antes = sube para traer mensajes anteriores.
-    ver: (id, chat, { abierto = false, antes = false, tengo = [] } = {}) =>
+    // primero = el más viejo que ya tiene la pantalla: sube hasta traer lo que hay antes de ese.
+    ver: (id, chat, { abierto = false, antes = false, tengo = [], primero = '' } = {}) =>
       enFila(id, async () => {
         const p = await paginaDe(id)
         let grupo = null
@@ -695,16 +763,26 @@ export function crearWhatsApp({ db, navegador, url = URL_WA }) {
         } else {
           await asegurarVinculado(p, id)
           grupo = (await abrir(p, chat, '', true)).grupo
-          for (let i = 0; i < 30 && !(await p.locator('#main [role="row"], #main [data-pre-plain-text]').count()); i++) await p.waitForTimeout(100)
+          await mensajesListos(p)
+          await alFinal(p)
           grupo = await p.evaluate(ES_GRUPO_ABIERTO).catch(() => grupo) // con el chat ya cargado se sabe mejor
         }
-        if (antes) {
-          for (let i = 0; i < 3; i++) {
-            await subir(p)
-            await p.waitForTimeout(900)
-          }
+        if (!antes) {
+          if (abierto) await alFinal(p)
+          return { mensajes: await leerVista(p, 80, tengo), grupo }
         }
-        return { mensajes: await leerVista(p, antes ? 250 : 80, tengo), grupo }
+        const fotos = new Set(tengo)
+        const leer = async () => {
+          const l = await leerVista(p, 250, [...fotos])
+          for (const m of l) if (m.foto?.datos) fotos.add(m.foto.clave) // la foto viene una sola vez
+          return l.map((m) => ({ ...m, clave: m.id }))
+        }
+        let vueltas = 0
+        const r = await subirJuntando(p, leer, (l) => {
+          const i = primero ? l.findIndex((m) => m.id === primero) : -1
+          return primero ? i < 15 : vueltas++ < 2
+        }, { maximoMs: 25000 })
+        return { mensajes: r.todos.map(({ clave, ...m }) => m), grupo, hueco: r.hueco }
       }),
     leer: (id, chat, max, tipo = '', lista = false) =>
       enFila(id, async () => {

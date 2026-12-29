@@ -14,7 +14,7 @@ import { HERRAMIENTAS } from '../src/herramientas.js'
 import { crearAjustes } from '../src/ajustes.js'
 import { crearGestor } from '../src/gestor.js'
 import { crearProveedores } from '../src/proveedores.js'
-import { crearWhatsApp } from '../src/whatsapp.js'
+import { crearWhatsApp, juntarTramo } from '../src/whatsapp.js'
 
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const m = (id, x = {}) => ({ id, hora: '9:00', fecha: '1/1/2020', autor: 'Pedro', texto: id, tipo: '', mio: false, foto: null, ...x })
@@ -27,6 +27,12 @@ test('juntar lo que llega con lo que ya se veía', () => {
   assert.equal(ids(unirMensajes(l('cde'), l('abcd'))), 'abcde', 'los de antes, sin perder el último')
   assert.equal(ids(unirMensajes(l('abc'), l('xyz'))), 'xyz', 'sin nada en común no se inventa el orden')
   assert.equal(ids(unirMensajes(l('abc'), [])), 'abc')
+})
+
+test('juntar pedazos de una plática en su orden', () => {
+  const l = (t) => [...t].map((clave) => ({ clave }))
+  const j = (a, b) => juntarTramo(l(a), l(b)).map((x) => x.clave).join('')
+  assert.deepEqual([j('defg', 'abcd'), j('ab', 'bcd'), j('ae', 'abcde'), j('de', 'ab'), j('', 'abb'), j('abc', '')], ['abcdefg', 'abcd', 'abcde', 'abde', 'ab', 'abc'])
 })
 
 test('lo que ya se trajo de la lista no se pierde al refrescarla', () => {
@@ -95,6 +101,18 @@ test('con navegador real: lista, buscador, plática con fotos, anteriores y el c
   const dos = await h('whatsapp_leer').ejecutar({ puesto: 'Supervision', chat: 'Horas Extras labcel', tipo: 'grupo', dias: 2 }, ctx)
   assert.match(dos, /^Chat «Horas Extras labcel»\. 6 mensajes/)
   assert.doesNotMatch(dos, /de antes/, 'solo los días pedidos')
+  // Una plática larga (1.53.1): empieza en lo último aunque el chat se haya quedado arriba, y sube sin saltarse nada.
+  const largo = await wa.leerDesde(id, 'Bodega', 9, 'grupo')
+  const numeros = largo.mensajes.map((x) => Number(/reporte (\d+)/.exec(x)[1]))
+  assert.deepEqual([numeros.at(-1), largo.completo, largo.hueco], [150, true, false])
+  assert.deepEqual(numeros, Array.from({ length: numeros.length }, (_, i) => 151 - numeros.length + i))
+  assert.ok(numeros.length >= 90, `${numeros.length} mensajes`)
+  const cerca = await wa.ver(id, 'Bodega')
+  assert.equal(cerca.mensajes.at(-1).texto, 'reporte 150')
+  const arriba = (await wa.ver(id, 'Bodega', { abierto: true, antes: true, primero: cerca.mensajes[0].id })).mensajes.map((x) => Number(x.texto.slice(8)))
+  assert.deepEqual(arriba, Array.from({ length: arriba.length }, (_, i) => 151 - arriba.length + i), 'tampoco al pedir los anteriores')
+  assert.ok(arriba.length > cerca.mensajes.length + 14)
+  assert.equal((await wa.ver(id, 'Bodega', { abierto: true })).mensajes.at(-1).texto, 'reporte 150', 'regresa a lo más reciente')
   assert.match((await wa.ver(id, '+52 1 000 000 0001')).mensajes[0].texto, /^\+52 1 000 000 0001/, 'un chat sin nombre, solo con número')
 })
 

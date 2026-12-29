@@ -254,7 +254,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     const alto = caja.scrollHeight - caja.scrollTop
     const cuantos = e.mensajes.length
     try {
-      const r = await pedir({ antes: true, abierto: true })
+      const r = await pedir({ antes: true, abierto: true, primero: e.mensajes.find((m) => m.id && m.tipo !== 'aviso')?.id || '' })
       if (turno !== e.turno) return
       if (r) recibir(r)
       e.pintado = ''
