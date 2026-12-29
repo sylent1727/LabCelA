@@ -97,6 +97,10 @@ export function loEscrito({ nombre, args = {} }) {
   }
 }
 const RX_MANDA = /enviar|env[ií]a|send|mandar|publicar|\bpost\b|enter/i
+// Contestó que no sabe y todavía no buscaba en internet (1.47.2): se le dice una vez. Pedirlo solo en las instrucciones no bastó.
+const RX_NO_SABE = /(^|[^\wáéíóúñ])no (pude (confirmar|encontrar|averiguar|saber|identificar)|(lo |la )?(encontr[eé]|s[eé])(?![\wáéíóúñ])|hay (informaci|datos|registro|fuente|nada|ning)|aparece|consta|se (menciona|encontr|habl|indica|especifica)|tengo (esa |la )?(informaci|datos))/i
+const AVISO_BUSCA_AFUERA =
+  'Eso no contesta la pregunta y todavía no buscas en internet. Si es información general (qué es algo, cómo se hace, de dónde sale un dato), usa web_buscar ahora con la pregunta completa y sin datos internos, y entrega las dos cosas en corto: lo que hay en las ventanas y lo que encontraste, con sus ligas. Si es algo interno del equipo que no puede estar en internet, entrega lo mismo que ibas a decir.'
 // Pide cambiar la imagen que ya se hizo («hazla azul», «ponle el logo»), no una nueva.
 const RX_CAMBIA_IMAGEN = /(^|[^\wáéíóúñ])(c[aá]mbia\w*|ponle\w*|qu[ií]ta(le|sela)\w*|hazla|agr[eé]ga(le)?|corr[ií]ge\w*|ed[ií]ta\w*|la misma|esa imagen|esta imagen|la imagen anterior|otra versi[oó]n|m[aá]s (grande|chica|clara|oscura))/i
 const MAX_ADJUNTOS = 14000 // caracteres de archivos adjuntos que van con una pregunta
@@ -394,6 +398,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     // Usar una app de la PC (abrir, mirar, clic, escribir, volver a mirar) lleva más pasos que el tope de ahorro.
     if (usa('pc')) maxPasos = Math.max(maxPasos, MAX_PASOS_OBRERO)
+    const usadas = new Set()
+    const consultados = new Set()
+    let avisadoWeb = false
     let motivoFin = 'Se acabaron tus pasos'
     for (let paso = 0; paso < maxPasos; paso++) {
       if (programada?.parar()) { motivoFin = 'La persona detuvo la tarea'; break }
@@ -407,6 +414,12 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: [], bloques: r.bloques }, { rol: 'user', texto: AVISO_USA_EL_BOTON })
         continue
       }
+      if (!r.llamadas.length && !avisadoWeb && paso + 2 < maxPasos && usa('web') && usadas.has('ventanas') && !usadas.has('web') && RX_NO_SABE.test(r.texto)) {
+        avisadoWeb = true
+        alTexto?.(null)
+        mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: [], bloques: r.bloques }, { rol: 'user', texto: AVISO_BUSCA_AFUERA })
+        continue
+      }
       if (!r.llamadas.length) return { texto: conImagenes(recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO)), gasto }
       if (alTexto && r.texto) alTexto(null)
       mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: r.llamadas, bloques: r.bloques })
@@ -418,6 +431,18 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         try {
           if (!h) throw new Error(`Herramienta desconocida: ${c.nombre}`)
           if (c.args?._error) throw new Error('Argumentos inválidos; vuelve a intentar con JSON correcto.')
+          if (c.nombre === 'web_buscar') usadas.add('web')
+          if (c.nombre === 'ventanas_buscar') usadas.add('ventanas')
+          if (c.nombre === 'consultar_asistente') {
+            usadas.add('ventanas')
+            // En ahorro, una consulta por ventana, y «a fondo» (gasta el plan de Claude) solo si la persona lo pidió.
+            const cual = String(c.args.asistente || '').trim().toLowerCase()
+            if (tarea.peticion && !programada && ahorroActivo()) {
+              if (consultados.has(cual)) throw new Error(`Ya le preguntaste a «${c.args.asistente}» y no se repite.${usa('web') ? ' Si es información general, usa web_buscar.' : ''} Si es interno, entrega lo que tienes; la persona puede pedirlo «a fondo».`)
+              if (c.args.a_fondo && !/a fondo/i.test(tarea.peticion)) c.args.a_fondo = false
+            }
+            consultados.add(cual)
+          }
           emitir({ tipo: 'herramienta', tarea: etiqueta, nombre: c.nombre, args: recortar(JSON.stringify(c.args), 200) })
           const motivo = h.peligro ? await h.peligro(c.args, ctx) : null
           const construye = typeof h.construye === 'function' ? await h.construye(c.args, ctx) : h.construye

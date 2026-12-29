@@ -560,7 +560,7 @@ export const HERRAMIENTAS = [
     grupo: 'asistentes',
     descripcion: 'Busca en TODO lo que ya se habló en las ventanas del equipo (gratis y al momento). Úsala antes que consultar_asistente y que internet.',
     parametros: obj({ palabras: s('2 a 6 palabras clave de lo que buscas') }),
-    ejecutar: async ({ palabras }, ctx) => textoHallazgos(buscarEnVentanas(ctx.db, ctx.usuario, palabras, { minimo: 0.3 })) || 'No se ha hablado de eso en las ventanas que esta persona puede ver.',
+    ejecutar: async ({ palabras }, ctx) => textoHallazgos(buscarEnVentanas(ctx.db, ctx.usuario, palabras, { minimo: 0.3 })) || 'No se ha hablado de eso en las ventanas que esta persona puede ver. Si es información general, sigue con web_buscar.',
   },
   {
     nombre: 'web_buscar',

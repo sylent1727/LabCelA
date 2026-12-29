@@ -250,3 +250,31 @@ test('mientras el servidor de la IA se reinicia, el Chat lo dice en vez de pedir
   b.db.exec('DELETE FROM agentes_ventanas')
   await assert.rejects(x.obrero.chat({ system: '', mensajes: [{ rol: 'user', texto: 'hola' }] }), /Falta la llave/)
 })
+
+test('si las ventanas no lo saben, sigue en internet sin repetir consultas ni ir «a fondo» por su cuenta', async (t) => {
+  const usados = []
+  const pasos = [
+    { llamadas: [{ id: '1', nombre: 'ventanas_buscar', args: { palabras: 'péptidos' } }] },
+    { llamadas: [{ id: '2', nombre: 'consultar_asistente', args: { asistente: 'P', pregunta: 'fuentes', a_fondo: true } }, { id: '3', nombre: 'consultar_asistente', args: { asistente: 'p ', pregunta: 'otra vez', a_fondo: true } }] },
+    { texto: 'No pude confirmar de dónde salen las instrucciones.' },
+    { llamadas: [{ id: '4', nombre: 'web_buscar', args: { pregunta: 'fuentes' } }] },
+    { texto: 'En la ventana no está. En internet: https://ejemplo.org/guia' },
+  ]
+  const m = await montar({ triaje: { ruta: 'herramientas', grupos: ['asistentes'] }, obrero: (p) => { if (!p.herramientas) return { texto: 'x' }; usados.push(p); return pasos[usados.length - 1] } })
+  t.after(m.cerrar)
+  m.db.prepare("INSERT INTO asistentes (nombre, agente, sesion, fondo) VALUES ('P', 'mesa', 'p', 1)").run()
+  const { final, eventos } = await m.preguntar(m.jefe, 'de dónde sale cómo se reconstituyen los péptidos')
+  assert.match(final, /ejemplo\.org/)
+  assert.equal(usados.length, 5)
+  const dicho = JSON.stringify(usados.at(-1).mensajes)
+  assert.match(dicho, /Ya le preguntaste a/)
+  assert.match(dicho, /todavía no buscas en internet/)
+  assert.ok(!eventos.some((e) => /fondo/i.test(e.texto || '')), 'no gastó el plan de Claude')
+  // Algo interno: se le avisa una sola vez y se respeta su respuesta.
+  let n = 0
+  const i = await montar({ triaje: { ruta: 'herramientas', grupos: ['asistentes'] }, obrero: () => (n++ ? { texto: 'No encontré el corte de hoy.' } : { llamadas: [{ id: '1', nombre: 'ventanas_buscar', args: { palabras: 'corte' } }] }) })
+  t.after(i.cerrar)
+  i.db.prepare("INSERT INTO asistentes (nombre, agente, sesion) VALUES ('P', 'mesa', 'p')").run()
+  assert.equal((await i.preguntar(i.jefe, 'cómo salió el corte')).final, 'No encontré el corte de hoy.')
+  assert.equal(n, 3)
+})
