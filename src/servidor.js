@@ -1299,9 +1299,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
   const leerChat = async (u, puesto, chat) => {
     if (!String(chat || '').trim()) throw error(400, 'Elige un chat')
-    return whatsapp.leer(puesto.id, String(chat), 40)
+    return whatsapp.leer(puesto.id, String(chat), 40, '', true)
   }
-  const leerChatConImagenes = (u, puesto, chat) => leerChatImagenes({ whatsapp, lector, usuario: u, puestoId: puesto.id, chat })
+  const leerChatConImagenes = (u, puesto, chat) => leerChatImagenes({ whatsapp, lector, usuario: u, puestoId: puesto.id, chat, lista: true })
   ruta('GET', '/api/whatsapp/puestos', async (req, res, { u }) => {
     if (whatsapp?.mioDe?.(u) === 'propio') return json(res, 200, [{ id: 'mio', nombre: 'Mi WhatsApp', descripcion: '', propio: true }])
     const admin = ['admin', 'dev'].includes(u.rol)
@@ -1363,8 +1363,18 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     registrar(db, u.id, 'whatsapp_cerrado', puesto.nombre)
     json(res, 200, { ok: true })
   }, { admin: true })
-  ruta('GET', '/api/whatsapp/:id/chats', async (req, res, { u, p }) => {
-    json(res, 200, await whatsapp.chats(conWa(u, p.id).id, 40))
+  ruta('GET', '/api/whatsapp/:id/chats', async (req, res, { u, p, url }) => {
+    const { id } = conWa(u, p.id)
+    const buscar = String(url.searchParams.get('buscar') || '').trim()
+    json(res, 200, buscar ? await whatsapp.buscar(id, buscar) : await whatsapp.chats(id, 40))
+  })
+  // La plática como se ve en WhatsApp (1.52).
+  ruta('POST', '/api/whatsapp/:id/ver', async (req, res, { u, p, cuerpo }) => {
+    const { id } = conWa(u, p.id)
+    const chat = String(cuerpo.chat || '').trim()
+    if (!chat) throw error(400, 'Elige un chat')
+    const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
+    json(res, 200, await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo }))
   })
   ruta('POST', '/api/whatsapp/:id/leer', async (req, res, { u, p, cuerpo }) => {
     json(res, 200, { mensajes: await leerChat(u, conWa(u, p.id), cuerpo.chat) })
@@ -1398,7 +1408,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const texto = String(cuerpo.texto || '').trim()
     if (!texto) throw error(400, 'El mensaje está vacío')
     if (texto.length > 4000) throw error(400, 'Mensaje demasiado largo')
-    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto)
+    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto, '', true)
     registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${cuerpo.chat}: ${texto.slice(0, 300)}`)
     json(res, 200, { ok: true, texto: r })
   })

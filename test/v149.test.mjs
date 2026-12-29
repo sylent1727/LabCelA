@@ -20,6 +20,8 @@ function tmuxFalso(carpeta) {
   const panes = [{ id: '3', sesion: 't-infra', carpeta, texto: OCUPADA }]
   let buffer = ''
   const tmux = async (args, entrada) => {
+    const corte = args.indexOf(';') // varias órdenes en una
+    if (corte > 0) { await tmux(args.slice(0, corte), entrada); return tmux(args.slice(corte + 1)) }
     const [cmd] = args
     const valor = (k) => args[args.indexOf(k) + 1]
     const pane = () => panes.find((p) => `%${p.id}` === valor('-t'))

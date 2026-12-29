@@ -1340,9 +1340,12 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       if (!fs.existsSync(carpeta)) throw new Error(`No existe la carpeta ${o.carpeta}`)
       // Con shell de inicio (para que encuentre «claude») y se queda abierta aunque Claude Code se cierre.
       // set -m (1.50.1): sin eso tmux dice que ahí corre «bash» aunque Claude esté abierto, y no se le mandaba nada.
-      await tmux(['new-session', '-d', '-s', o.nombre, '-c', carpeta, 'bash', '-lc', 'set -m; claude; exec bash -l'])
-      await tmux(['set-option', '-t', o.nombre, '@labcel', '1']).catch((e) => anotar(`no pude marcar ${o.nombre}: ${e.message}`)) // la abrió LabCel: solo estas se pueden cerrar desde ahí
-      if (o.de) await tmux(['set-option', '-t', o.nombre, '@labcel_de', o.de]).catch(() => {}) // de cuál salió, para encontrarla junto a ella
+      // Las marcas van en la misma orden (1.52): el «claude» del VPS las lee al arrancar para saber que es otra ventana de Infra.
+      await tmux([
+        'new-session', '-d', '-s', o.nombre, '-c', carpeta, 'bash', '-lc', 'set -m; claude; exec bash -l',
+        ';', 'set-option', '-t', o.nombre, '@labcel', '1', // la abrió LabCel: solo estas se pueden cerrar desde ahí
+        ...(o.de ? [';', 'set-option', '-t', o.nombre, '@labcel_de', o.de] : []), // de cuál salió, para encontrarla junto a ella
+      ])
       anotar(`nueva ventana ${o.nombre} en ${carpeta}`)
       return
     }

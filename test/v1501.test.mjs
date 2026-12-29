@@ -86,8 +86,9 @@ test('la ventana aparte recuerda de cuál salió, abre Claude como programa prop
   const f = async (u, o) => { mandado = JSON.parse(o.body); const r = { mirar: [], chat: ['1', '2'], ordenes }; ordenes = []; return { ok: true, status: 200, json: async () => r } }
   const agente = crearAgente({ servidor: 'http://x', llave: 'k', tmux, fetch: f, casa, equipo: 'vps', cuenta: 'mesa', git: async () => { throw new Error('no') } })
   await agente.ciclo()
-  assert.match(pedidos.find((a) => a[0] === 'new-session').at(-1), /^set -m; claude;/)
-  assert.deepEqual(pedidos.filter((a) => a[0] === 'set-option').map((a) => a.slice(-2)), [['@labcel', '1'], ['@labcel_de', 't-infra']])
+  const abrir = pedidos.find((a) => a[0] === 'new-session')
+  assert.match(abrir[abrir.indexOf(';') - 1], /^set -m; claude;/)
+  assert.deepEqual(abrir.slice(abrir.indexOf(';')), [';', 'set-option', '-t', 'QRs', '@labcel', '1', ';', 'set-option', '-t', 'QRs', '@labcel_de', 't-infra'], 'marcada desde que nace, en la misma orden')
   const [infra, qrs] = mandado.ventanas
   assert.equal(infra.conversacion, 'deotra00')
   assert.equal(qrs.conversacion, '')

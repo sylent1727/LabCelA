@@ -14,6 +14,7 @@ import { iniciarNueva } from './vt-nueva.js'
 import { iniciarTareas } from './tareas.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
+import { iniciarVistaWa } from './whatsapp-vista.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 // Íconos de línea (mismo trazo que el texto). Los botones con data-ico="nombre" se llenan al cargar.
@@ -1405,10 +1406,11 @@ function vtPintarAviso({ trabajando, pregunta, sinClaude, programa, empezando, r
   }
   if (sinClaude !== undefined) vt.sinClaude = !!sinClaude
   if (vt.sinClaude) {
-    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> ${dijo ? `La terminal dice: «${esc(dijo)}» ` : ''}Está la terminal sola («${esc(programa || 'bash')}»): lo que ves arriba es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude. Una nueva gasta menos: Claude solo lee un resumen; seguir la de antes le hace leer toda la plática.<div class="fila"><button type="button" class="primario" data-vt-abrir-nueva>Empezar una conversación nueva</button><button type="button" data-vt-abrir-claude>Seguir la de antes</button><button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
+    caja.innerHTML = `<strong>Claude Code no está abierto en esta ventana.</strong> ${dijo ? `La terminal dice: «${esc(dijo)}» ` : ''}Está la terminal sola («${esc(programa || 'bash')}»): lo que ves arriba es la última conversación guardada, y lo que mandes desde aquí no le llegaría a Claude. ${cerrable ? 'Empieza una conversación nueva para seguir aquí.' : 'Una nueva gasta menos: Claude solo lee un resumen; seguir la de antes le hace leer toda la plática.'}<div class="fila"><button type="button" class="primario" data-vt-abrir-nueva>Empezar una conversación nueva</button>${cerrable ? '' : '<button type="button" data-vt-abrir-claude>Seguir la de antes</button>'}<button type="button" data-vt-ver-pantalla>Ver la pantalla</button></div>`
     caja.hidden = false
     $('[data-vt-abrir-nueva]', caja).addEventListener('click', vtNueva.abrir)
-    $('[data-vt-abrir-claude]', caja).addEventListener('click', () => {
+    // En una ventana aparte no: «la de antes» de esa carpeta es la de la otra ventana, que sigue trabajando (1.52).
+    $('[data-vt-abrir-claude]', caja)?.addEventListener('click', () => {
       // claude --continue = abre Claude Code en la carpeta de la ventana con su conversación más reciente.
       vtMandar({ texto: 'claude --continue' })
       vtMandar({ tecla: 'Enter' })
@@ -3985,7 +3987,7 @@ async function estadoWa() {
       waEstado('Vinculado')
       $('#wa-trabajo').hidden = false
       $('#wa-cerrar').hidden = !waPropio
-      return cargarChatsWa()
+      return vistaWa.mostrar()
     }
     waEstado(estado === 'qr' ? (waPropio ? 'Aún no vinculas tu WhatsApp.' : 'Este puesto aún no tiene WhatsApp vinculado.') : 'WhatsApp está cargando…')
     $('#wa-vincular').hidden = false
@@ -4021,38 +4023,6 @@ async function estadoWa() {
   }
 }
 
-async function cargarChatsWa() {
-  const ul = $('#wa-chats')
-  ul.innerHTML = '<li class="tenue">Cargando chats…</li>'
-  try {
-    const chats = await api('GET', `/api/whatsapp/${waId()}/chats`)
-    ul.innerHTML = chats.length
-      ? chats
-          .map(
-            (c, i) => `<li data-i="${i}" class="${waChat === c.nombre ? 'activa' : ''}"><strong>${esc(c.nombre)}</strong>${c.noLeidos ? `<span class="pend">${c.noLeidos}</span>` : ''}
-            <small>${esc(c.hora)} · ${esc(c.ultimo)}</small></li>`,
-          )
-          .join('')
-      : '<li class="tenue">Sin chats visibles.</li>'
-    $$('li[data-i]', ul).forEach((li) =>
-      li.addEventListener('click', () => {
-        waChat = chats[li.dataset.i].nombre
-        $$('li', ul).forEach((x) => x.classList.toggle('activa', x === li))
-        $('#wa-titulo').textContent = waChat
-        $('#wa-mensajes').innerHTML = ''
-        $('#wa-resumen').innerHTML = ''
-        $('#wa-borrador').value = ''
-        $('#wa-res').textContent = ''
-        for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = false
-      }),
-    )
-  } catch (e) {
-    ul.innerHTML = `<li class="error">${esc(e.message)}</li>`
-  }
-}
-
-const pintarMensajesWa = (mensajes) =>
-  ($('#wa-mensajes').innerHTML = mensajes.map((m) => `<div>${esc(m)}</div>`).join('') || '<p class="tenue">Sin mensajes.</p>')
 const ocupadoWa = async (boton, texto, fn) => {
   const antes = boton.textContent
   boton.disabled = true
@@ -4067,10 +4037,9 @@ const ocupadoWa = async (boton, texto, fn) => {
   }
 }
 
+const vistaWa = iniciarVistaWa({ $, api, esc, md, idWa: waId, ocupado: ocupadoWa, elegido: (chat) => (waChat = chat) })
 $('#wa-puesto').addEventListener('change', () => {
-  waChat = null
-  $('#wa-titulo').textContent = 'Elige un chat'
-  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = true
+  vistaWa.limpiar()
   pintarWaPropio()
   estadoWa()
 })
@@ -4113,11 +4082,7 @@ $('#wa-ya').addEventListener('click', estadoWa)
 $('#wa-cerrar').addEventListener('click', async () => {
   if (!confirm('¿Cerrar tu WhatsApp en LabCel? Se borra la sesión guardada en el servidor y para volver a usarlo tendrás que escanear el código otra vez. (Quítalo también en tu teléfono: Dispositivos vinculados.)')) return
   await api('POST', '/api/whatsapp/mio/cerrar', {}).catch((e) => alert(e.message))
-  waChat = null
-  $('#wa-chats').innerHTML = $('#wa-mensajes').innerHTML = $('#wa-resumen').innerHTML = ''
-  $('#wa-titulo').textContent = 'Elige un chat'
-  $('#wa-borrador').value = ''
-  for (const b of ['#wa-leer', '#wa-resumir', '#wa-redactar', '#wa-enviar', '#wa-compartir']) $(b).disabled = true
+  vistaWa.limpiar()
   estadoWa()
 })
 $('#wa-recargar').addEventListener('click', () =>
@@ -4138,37 +4103,6 @@ $('#wa-img').addEventListener('click', (e) => {
   const y = Math.round((e.offsetY * img.naturalHeight) / img.clientHeight)
   api('POST', `/api/whatsapp/${waId()}/clic`, { x, y }).catch(() => {})
 })
-$('#wa-leer').addEventListener('click', (e) =>
-  ocupadoWa(e.target, 'Leyendo…', async () => pintarMensajesWa((await api('POST', `/api/whatsapp/${waId()}/leer`, { chat: waChat })).mensajes)),
-)
-$('#wa-resumir').addEventListener('click', (e) =>
-  ocupadoWa(e.target, 'Resumiendo…', async () => {
-    const r = await api('POST', `/api/whatsapp/${waId()}/resumir`, { chat: waChat })
-    const fotos = r.imagenes?.length
-      ? `<details><summary class="tenue">${r.imagenes.length} foto(s) del chat leídas</summary>${r.imagenes.map((t) => `<pre>${esc(t)}</pre>`).join('')}</details>`
-      : ''
-    $('#wa-resumen').innerHTML = `<div class="aviso">${md(r.resumen)}${fotos}</div>`
-    pintarMensajesWa(r.mensajes)
-  }),
-)
-$('#wa-redactar').addEventListener('click', (e) =>
-  ocupadoWa(e.target, 'Redactando…', async () => {
-    const r = await api('POST', `/api/whatsapp/${waId()}/redactar`, { chat: waChat, indicaciones: $('#wa-ind').value })
-    $('#wa-borrador').value = r.borrador
-  }),
-)
-$('#wa-enviar').addEventListener('click', (e) => {
-  const texto = $('#wa-borrador').value.trim()
-  if (!texto) return alert('Escribe o redacta el mensaje primero.')
-  const puesto = $('#wa-puesto').selectedOptions[0]?.textContent
-  if (!confirm(`¿Enviar a «${waChat}» desde ${waPropio ? 'tu WhatsApp' : `el WhatsApp de «${puesto}»`}?\n\n${texto}`)) return
-  ocupadoWa(e.target, 'Enviando…', async () => {
-    await api('POST', `/api/whatsapp/${waId()}/enviar`, { chat: waChat, texto })
-    $('#wa-res').textContent = 'Enviado'
-    $('#wa-borrador').value = ''
-  })
-})
-
 // ---------- admin: puestos ----------
 async function adminPuestos(c) {
   const d = await api('GET', '/api/admin/puestos')

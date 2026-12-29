@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;display:flex;height:100vh;font-family:sans-serif">
+<div style="width:400px"><div id="side"><div contenteditable="true" id="busca" style="border:1px solid"></div></div><div id="pane-side" style="position:relative;height:700px"></div></div>
+<div id="donde" style="flex:1;display:flex"></div>
+<script>
+const hoy = new Date(), f = (d) => { const x = new Date(hoy - d * 864e5); return `${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}` }
+const lienzo = document.createElement('canvas'); lienzo.width = 900; lienzo.height = 600; const c = lienzo.getContext('2d'); c.fillStyle = '#357'; c.fillRect(0, 0, 900, 600); c.fillStyle = '#fc6'; c.fillRect(200, 150, 500, 300)
+let foto = ''; const lista = new Promise((r) => lienzo.toBlob((b) => { foto = URL.createObjectURL(b); r() }, 'image/jpeg'))
+const base = (n) => [
+  { a: 'Pedro', d: 1, h: '9:10 a.m.', t: n + ': buenos días, ¿ya llegó el pedido?' }, { a: 'Pedro', d: 1, h: '9:11 a.m.', t: 'Aquí está la liga https://ejemplo.com/pedido?id=5.' },
+  { yo: 1, d: 1, h: '9:15 a.m.', t: 'Sí, llegó completo' }, { a: '+52 1 000 000 0002', d: 0, h: '1:30 p.m.', foto: 1, t: 'Así quedó la vitrina' }, { a: '+52 1 000 000 0002', d: 0, h: '1:31 p.m.', foto: 1 },
+  { a: 'Laura', d: 0, h: '1:40 p.m.', audio: 1 }, { yo: 1, d: 0, h: '1:42 p.m.', t: 'Gracias, con eso cerramos. Mañana a las 10 lo revisamos con calma para que no se nos pase nada de lo que quedó pendiente en la sucursal.' }, { aviso: 'Laura añadió a Pedro' }, { a: 'Pedro', d: 0, h: '2:05 p.m.', t: 'Listo', emoji: '💞' },
+]
+const viejos = Array.from({ length: 12 }, (_, i) => ({ a: 'Pedro', d: 3, h: `8:${10 + i} a.m.`, t: 'mensaje de antes ' + (i + 1) }))
+const chats = [['+52 1 000 000 0001', '2:45 p.m.', 'Sticker', 0], ['Avisos Redes', '2:42 p.m.', 'Pedro : Listo', 41], ['Supervisión CCF', '2:31 p.m.', 'Laura : Se cayó el internet', 0], ['Gerencia', 'ayer', 'Revisar inventario el lunes', 3]]
+const ocultos = [['Horas Extras labcel', '20/12/2026', 'Carolina : 2 horas', 0], ['Bodega', '19/12/2026', 'ok', 0]]
+const platicas = {}; let abierto = ''
+const pintarLista = (q = '') => { const l = q ? [...chats, ...ocultos].filter((x) => x[0].toLowerCase().includes(q.toLowerCase())) : chats; const p = document.getElementById('pane-side'); p.innerHTML = ''
+  l.map((x, i) => [x, i]).reverse().forEach(([x, i]) => { const d = document.createElement('div'); d.setAttribute('role', 'listitem'); d.style.cssText = `position:absolute;top:${i * 72}px;height:70px;width:380px`; d.innerHTML = `<span title="${x[0]}">${x[0]}</span><div>${x[1]}</div>${x[3] ? `<span aria-label="${x[3]} mensajes no leídos">${x[3]}</span><div>${x[3]} mensajes no leídos</div>` : ''}<div><span title="${x[2]}">${x[2]}</span></div>`; d.firstChild.onclick = () => abrir(x[0]); p.append(d) }) }
+const globo = (m, i, n) => { const fila = document.createElement('div'); fila.setAttribute('role', 'row')
+  if (m.aviso) { fila.innerHTML = `<div style="text-align:center">${m.aviso}</div>`; return fila }
+  fila.innerHTML = `<div data-id="${n}-${m.d}-${m.h}-${i}"><div class="${m.yo ? 'message-out' : 'message-in'}" style="margin:6px;display:flex;${m.yo ? 'justify-content:flex-end' : ''}"><div class="g"></div></div></div>`
+  const g = fila.querySelector('.g'); const autor = m.yo ? 'Yo' : m.a; if (!m.yo) g.innerHTML = `<span aria-label="${m.a}:"></span><div>${m.a}</div>`
+  if (m.foto) { const im = new Image(); im.src = foto; im.style.width = '300px'; g.append(im) }
+  if (m.audio) g.insertAdjacentHTML('beforeend', '<span data-icon="audio-play"></span><span>0:12</span>')
+  if (m.t) { const w = document.createElement('div'); w.setAttribute('data-pre-plain-text', `[${m.h}, ${f(m.d)}] ${autor}: `); const s = document.createElement('span'); s.className = 'selectable-text'; const s2 = document.createElement('span'); m.t.split('\n').forEach((l, k) => { if (k) s2.append(document.createElement('br')); s2.append(l) }); if (m.emoji) { const e = new Image(); e.alt = m.emoji; e.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; s2.append(e) } s.append(s2); w.append(s); g.append(w) }
+  g.insertAdjacentHTML('beforeend', `<div>${m.h}</div>`); return fila }
+const pintar = (abajo) => { const k = document.querySelector('.caja'); k.innerHTML = ''; platicas[abierto].forEach((m) => k.append(globo(m, m.i, abierto))); if (abajo) k.scrollTop = 1e6 }
+let n = 0
+const abrir = async (nombre) => { await lista; abierto = nombre; platicas[nombre] ||= base(nombre).map((m) => ({ ...m, i: n++ })); const grupo = !nombre.startsWith('+')
+  document.getElementById('donde').innerHTML = `<div id="main" style="flex:1;display:flex;flex-direction:column"><header><span dir="auto">${nombre}</span>${grupo ? '<div>info. del grupo</div>' : ''}</header><div class="caja" style="height:300px;overflow-y:auto"></div><footer><div contenteditable="true" id="escribe" style="border:1px solid"></div></footer></div>`
+  pintar(true); let ya = false; document.querySelector('.caja').addEventListener('scroll', (e) => { if (e.target.scrollTop < 5 && !ya) { ya = true; setTimeout(() => { platicas[nombre] = [...viejos.map((m) => ({ ...m, i: n++ })), ...platicas[nombre]]; pintar() }, 200) } })
+  document.getElementById('escribe').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); platicas[nombre].push({ yo: 1, d: 0, h: '2:50 p.m.', t: e.target.innerText.trim(), i: n++ }); e.target.innerText = ''; pintar(true); setTimeout(() => { platicas[nombre].push({ a: 'Pedro', d: 0, h: '2:51 p.m.', t: 'esto llegó solo', i: n++ }); if (abierto === nombre) pintar(true) }, 9000) } }) }
+document.getElementById('busca').addEventListener('input', (e) => pintarLista(e.target.innerText.trim())); pintarLista()
+</script>
