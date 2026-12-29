@@ -1463,6 +1463,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
   ruta('GET', '/api/llamadas', async (req, res, { u }) => json(res, 200, conLlamadas().lista(u)))
   ruta('GET', '/api/llamadas/personas', async (req, res) => json(res, 200, conLlamadas().personas().filter((x) => puedeSeccion(db, x, 'llamadas')).map(({ id, nombre }) => ({ id, nombre }))))
+  ruta('GET', '/api/llamadas/palabras', async (req, res) => json(res, 200, conLlamadas().palabras()))
+  ruta('PUT', '/api/llamadas/palabras', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().guardarPalabras(u, cuerpo.texto)), { max: 32 * 1024 })
   ruta('POST', '/api/llamadas', async (req, res, { u, cuerpo }) => json(res, 200, conLlamadas().crear(u, cuerpo)))
   ruta('GET', '/api/llamadas/:id', async (req, res, { u, p }) => json(res, 200, conLlamadas().detalle(u, p.id)))
   ruta('GET', '/api/llamadas/:id/eventos', async (req, res, { u, p }) => conLlamadas().conectar(u, p.id, req, res, redDe(req)))
@@ -1479,7 +1481,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   // Pedazo de audio del micrófono de quien lo manda (WAV en base64, como /api/voz/transcribir) → línea de la transcripción.
   ruta('POST', '/api/llamadas/:id/audio', async (req, res, { u, p, cuerpo }) => {
     try {
-      json(res, 200, await conLlamadas().audio(u, p.id, Buffer.from(String(cuerpo.datos || ''), 'base64'), String(cuerpo.formato || 'wav')))
+      json(res, 200, await conLlamadas().audio(u, p.id, Buffer.from(String(cuerpo.datos || ''), 'base64'), String(cuerpo.formato || 'wav'), { aqui: cuerpo.aqui === true }))
     } catch (e) {
       throw e.codigo ? e : error(400, e.message)
     }

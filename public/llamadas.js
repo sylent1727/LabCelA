@@ -2,7 +2,7 @@
 // quien), compartir pantalla, transcripción de lo que dice cada uno, guía de la llamada y resumen con la IA.
 // Quien entra después manda la oferta a los que ya estaban; las cámaras se cambian con replaceTrack (sin renegociar).
 import { abrirMicrofono, escucharTurno, mediosDisponibles, AVISO_SIN_MEDIOS } from './voz.js'
-import { crearTranscriptor, puedeAqui, MAX_SEGUNDOS } from './voz-local.js'
+import { crearTranscriptor, puedeAqui } from './voz-local.js'
 import { abrirCamaraConReintento, motivoCamara } from './camara.js'
 import { crearMismoLugar } from './mismo-lugar.js'
 import { crearVideoGrande } from './video-grande.js'
@@ -63,6 +63,26 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
         const l = await api('POST', '/api/llamadas', { titulo: f.titulo.value, objetivo: f.objetivo.value, invitados: [...f.querySelectorAll('[name=invitado]:checked')].map((x) => Number(x.value)) })
         dlg.close()
         entrar(l.id)
+      } catch (e) {
+        alert(e.message)
+      }
+    }
+    dlg.showModal()
+  }
+
+  // Palabras que la transcripción debe conocer (1.48): se guardan para todo el equipo.
+  async function abrirPalabras() {
+    const { texto } = await api('GET', '/api/llamadas/palabras')
+    const dlg = $('#ll-dialogo')
+    $('#ll-form').innerHTML = `<strong>Nombres y palabras de la transcripción</strong>
+      <p class="tenue">Los nombres del equipo y de los perfiles de los bots ya los conoce. Agrega aquí marcas, clientes o palabras que salgan mal, una por renglón. Si ves cómo la escribe mal, ponlo después de un «=».</p>
+      <label>Palabras<textarea name="palabras" rows="9" maxlength="6000" placeholder="TaskUs = tasus, tasque&#10;LabCel = la upsel, absel&#10;Marketplace">${esc(texto)}</textarea></label>
+      <div class="fila ll-botones"><button type="button" data-ll-cerrar>Cancelar</button><button class="primario">Guardar</button></div>`
+    $('#ll-form').onsubmit = async (ev) => {
+      ev.preventDefault()
+      try {
+        await api('PUT', '/api/llamadas/palabras', { texto: ev.target.palabras.value })
+        dlg.close()
       } catch (e) {
         alert(e.message)
       }
@@ -784,7 +804,8 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       return agregarNota('No pude usar tu micrófono para transcribir.')
     }
     s.micTranscribir = mic
-    // 1.35: primero en esta computadora (gratis). Si no puede, el servidor si tiene llave; si no, el navegador.
+    // 1.48: el servidor (su propio modelo, el que menos se equivoca). La frase que él no pueda la hace esta computadora
+    // (1.35); si ella tampoco, el servidor si tiene llave; y si no, el navegador.
     const conServidor = (motivo) => {
       s.transcriptor?.cerrar()
       s.transcriptor = null
@@ -792,25 +813,29 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       console.warn('transcripción en esta computadora', motivo)
       if (ll.sala === s && s.transcribir) agregarNota(`Tu voz no se está transcribiendo en esta computadora: ${motivo}.`)
     }
-    if (!s.sinLocal && puedeAqui()) {
-      s.transcriptor = crearTranscriptor({
+    const oirAqui = (wav) => {
+      s.transcriptor ||= crearTranscriptor({
         estado: () => api('GET', '/api/voz-local'),
         alTexto: (texto) => { if (ll.sala === s) api('POST', `/api/llamadas/${s.id}/texto`, { texto, voz: true }).catch((e) => console.warn('transcripción', e.message)) },
         alAviso: agregarNota,
         alFallar: conServidor,
       })
-      s.transcriptor.preparar()
+      s.transcriptor.oir(wav)
     }
     while (ll.sala === s && s.transcribir && !control.signal.aborted) {
       if (!s.estado.micro) { await new Promise((r) => setTimeout(r, 500)); continue }
-      const wav = await escucharTurno(mic, { signal: control.signal, pausa: 0.8, maximo: s.transcriptor ? MAX_SEGUNDOS : 25 })
+      const wav = await escucharTurno(mic, { signal: control.signal, pausa: 1, maximo: 20, piso: 0.012 })
       if (!wav || !s.estado.micro || control.signal.aborted || s.iaHablando || Date.now() - s.iaTermino < 1500) continue
-      if (s.transcriptor) { s.transcriptor.oir(wav); continue }
+      const local = !s.sinLocal && puedeAqui()
       // No se espera la respuesta para seguir escuchando.
       aBase64(new Blob([wav], { type: 'audio/wav' }))
-        .then((datos) => api('POST', `/api/llamadas/${s.id}/audio`, { datos, formato: 'wav' }))
+        .then((datos) => api('POST', `/api/llamadas/${s.id}/audio`, { datos, formato: 'wav', aqui: local }))
+        .then((r) => {
+          if (!r.aqui) s.servidorOye = true
+          else if (!s.sinLocal && s.oyendo === control) oirAqui(wav)
+        })
         .catch((e) => {
-          if (s.avisoAudio) return
+          if (s.avisoAudio || s.servidorOye) return console.warn('transcripción', e.message) // solo se perdió esta frase
           s.avisoAudio = true
           agregarNota(`No se pudo transcribir tu voz: ${e.message}`)
           // Sin llave del servidor: en un navegador normal se intenta con el reconocimiento del navegador (gratis).
@@ -1016,6 +1041,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
       const s = ll.sala
       switch (b.id) {
         case 'll-nueva': return nueva()
+        case 'll-palabras': return await abrirPalabras()
         case 'll-micro': if (s?.mic) { s.estado.micro = !s.estado.micro; cambiarPistas(s) } return
         case 'll-camara': if (s?.cam) { s.estado.camara = !s.estado.camara; cambiarPistas(s) } else if (s) encenderCamara(); return
         case 'll-enlace': if (s) await abrirEnlace(s.id); return
@@ -1038,7 +1064,7 @@ export function iniciarLlamadas({ api, $, esc, icono, yo, aBase64, alAbrirPestan
           return
         case 'll-transcribir':
           if (s) {
-            if (!s.transcribir && !confirm('¿Encender la transcripción para todos? Lo que diga cada quien se guarda como texto en la llamada (cada pedazo de voz se pasa a texto en el servidor).')) return
+            if (!s.transcribir && !confirm('¿Encender la transcripción para todos? Lo que diga cada quien se guarda como texto en la llamada (la voz se pasa a texto en el servidor de LabCel y el audio no se guarda).')) return
             await api('POST', `/api/llamadas/${s.id}/transcribir`, { activo: !s.transcribir })
           }
           return

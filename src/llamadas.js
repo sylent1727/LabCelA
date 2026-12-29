@@ -7,6 +7,7 @@ import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
 import { costoUsd } from './llm.js'
 import { fechaHora, leerJson } from './orquestador.js'
+import { crearCorrector, leerPalabras } from './nombres.js'
 
 export const MAX_PARTICIPANTES = 8 // todos con todos: más allá de ~8 la red de cada computadora no alcanza
 export const HORAS_ACTIVA = 12 // una llamada sin terminar deja de salir como «en curso» después de esto (si está vacía)
@@ -61,6 +62,14 @@ export function motivoIa(texto) {
 }
 
 const error = (codigo, mensaje) => Object.assign(new Error(mensaje), { codigo })
+// WAV de public/voz.js (PCM 16 bits, mono, 16 kHz) → muestras; null si es otra cosa.
+export function muestrasDeWav(buf) {
+  if (buf.length <= 44 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.readUInt16LE(20) !== 1 || buf.readUInt16LE(22) !== 1 || buf.readUInt32LE(24) !== 16000 || buf.readUInt16LE(34) !== 16) return null
+  const r = new Float32Array(Math.floor((buf.length - 44) / 2))
+  for (let i = 0; i < r.length; i++) r[i] = buf.readInt16LE(44 + i * 2) / 32768
+  return r
+}
+const MAX_PALABRAS = 6000
 const esAdmin = (u) => ['admin', 'dev'].includes(u?.rol)
 // Hora local del servidor (la base guarda UTC) para la transcripción que lee la IA.
 const horaLocal = (t) => { const d = new Date(`${String(t).replace(' ', 'T')}Z`); return isNaN(d) ? String(t).slice(11, 16) : d.toTimeString().slice(0, 5) }
@@ -89,7 +98,7 @@ export function paraInvitado(ev) {
   return ['entro', 'salio', 'senal', 'estado', 'lugares', 'transcribir', 'fin', 'reemplazada', 'sin_equipo'].includes(ev.tipo) ? ev : null
 }
 
-export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs, solosMs = SOLOS_MS }) {
+export function crearLlamadas({ db, obrero = null, voz = null, oido = null, precios = {}, ice = null, turn = () => null, ahora = () => Date.now(), silencioMs, solosMs = SOLOS_MS }) {
   // STUN (encontrarse a través del router) + el relevo TURN si está configurado (pasa el video cuando la red no deja
   // conectarse directo: oficinas, datos del celular, routers sin «hairpin»).
   const iceDe = (u) => {
@@ -110,6 +119,21 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
   const grupos = new Map() // id de llamada → [{ bocina, personas, fuera: Map(id → cuándo salió) }] (audio combinado, 1.38)
   let ultimoDeFuera = 0
   const pensando = new Set() // llamadas donde la IA ya está contestando (una a la vez)
+
+  // Nombres del equipo, de los perfiles de los bots y las palabras que escribieron en Llamadas (1.48).
+  let corrector = null
+  let correctorEn = 0
+  const textoPalabras = () => db.prepare('SELECT texto FROM llamada_palabras WHERE id = 1').get()?.texto || ''
+  function corregir(texto) {
+    if (!corrector || ahora() - correctorEn > 60e3) {
+      const deBots = db.prepare('SELECT reporte FROM bots_pcs').all().flatMap((p) => { try { return (JSON.parse(p.reporte).cuentas || []).map((c) => c.nombre) } catch { return [] } })
+      const sueltas = [...db.prepare('SELECT nombre FROM usuarios').all().map((x) => x.nombre), ...deBots]
+        .flatMap((x) => String(x || '').split(/[^\p{L}]+/u)).filter((x) => x.length > 2).map((x) => x[0].toUpperCase() + x.slice(1))
+      corrector = crearCorrector({ nombres: [...new Set(sueltas)], palabras: leerPalabras(textoPalabras()) })
+      correctorEn = ahora()
+    }
+    return corrector(texto)
+  }
 
   const fila = (id) => db.prepare('SELECT * FROM llamadas WHERE id = ?').get(Number(id))
   const invitados = (id) => db.prepare('SELECT i.usuario_id AS id, u.nombre, i.entro FROM llamada_invitados i JOIN usuarios u ON u.id = i.usuario_id WHERE i.llamada_id = ? ORDER BY u.nombre').all(id)
@@ -564,8 +588,18 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
       const l = exigir(u, id, { entrar: true })
       db.prepare('UPDATE llamadas SET transcribir = ? WHERE id = ?').run(activo ? 1 : 0, l.id)
       emitir(l.id, { tipo: 'transcribir', activo: !!activo, por: u.nombre })
+      if (activo) oido?.preparar()
       registrar(db, u.id, activo ? 'llamada_transcribir' : 'llamada_transcribir_no', String(l.id))
       return { activo: !!activo }
+    },
+
+    palabras: () => ({ texto: textoPalabras() }),
+    guardarPalabras(u, texto) {
+      const t = leerPalabras(String(texto || '').slice(0, MAX_PALABRAS)).map((p) => p.palabra + (p.suena.length ? ` = ${p.suena.join(', ')}` : '')).join('\n')
+      db.prepare('INSERT INTO llamada_palabras (id, texto) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET texto = excluded.texto').run(t)
+      corrector = null
+      registrar(db, u.id, 'llamada_palabras', String(t.split('\n').filter(Boolean).length))
+      return { texto: t }
     },
 
     // Una frase ya en texto (la dijo esta persona).
@@ -617,14 +651,25 @@ export function crearLlamadas({ db, obrero = null, voz = null, precios = {}, ice
     // Inventa frases en silencio o ruido («Gracias por ver», «Subtítulos…»): se descartan.
     dicho(u, id, texto) {
       const limpio = String(texto || '').trim()
-      if (!limpio || /^(\[.*\]|\(.*\)|gracias( por ver(lo)?)?\.?|subt[ií]tulos.*|¡?suscr[ií]bete.*|\.+)$/i.test(limpio)) return null
-      return api.texto(u, id, limpio)
+      if (!limpio || /^(\[.*\]|\(.*\)|gracias( por ver(lo)?)?\.?|subt[ií]tulos.*|¡?suscr[ií]bete.*|(nos vemos )?en el pr[oó]ximo v[ií]deo\W*|yeah\.?|mm-?hmm\.?|\.+)$/i.test(limpio)) return null
+      return api.texto(u, id, corregir(limpio))
     },
 
-    // Un pedazo de audio del micrófono de esta persona → texto (oyente del servidor; cuenta en su consumo).
-    async audio(u, id, buf, formato = 'wav') {
+    // Un pedazo de audio del micrófono de esta persona → texto. Lo hace el oído del servidor (1.48, gratis). Si no puede
+    // ahora y la computadora de quien habló sí (`aqui`), contesta { aqui: true } para que lo haga ella; si no, el
+    // oyente de paga si hay llave (cuenta en su consumo).
+    async audio(u, id, buf, formato = 'wav', { aqui = false } = {}) {
       const l = exigir(u, id, { entrar: true })
       if (!l.transcribir) throw error(409, 'La transcripción está apagada en esta llamada')
+      const muestras = oido && formato === 'wav' ? muestrasDeWav(buf) : null
+      if (muestras) {
+        try {
+          return { linea: api.dicho(u, id, await oido.oir(muestras)) }
+        } catch (e) {
+          if (!e.ocupado) throw e
+        }
+      }
+      if (aqui) return { linea: null, aqui: true }
       if (!voz) throw error(503, 'La transcripción no está disponible en este servidor')
       const r = await voz.transcribir(u, buf, formato)
       return { linea: api.dicho(u, id, r.texto) }

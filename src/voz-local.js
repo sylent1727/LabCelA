@@ -39,8 +39,9 @@ export const ARCHIVOS = {
 const TIPOS = { '.json': 'application/json', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream' }
 const REINTENTO_MS = 60 * 1000
 
-export function crearVozLocal({ carpeta, archivos = ARCHIVOS, traer = fetch, ahora = () => Date.now() }) {
-  const base = path.join(carpeta, 'voz-local')
+// `sub`: carpeta donde quedan (el oído del servidor, src/oido.js, usa la suya).
+export function crearVozLocal({ carpeta, archivos = ARCHIVOS, sub = 'voz-local', traer = fetch, ahora = () => Date.now() }) {
+  const base = path.join(carpeta, sub)
   const total = Object.values(archivos).reduce((s, a) => s + a.bytes, 0)
   let bajando = null
   let llevamos = 0
@@ -51,23 +52,32 @@ export function crearVozLocal({ carpeta, archivos = ARCHIVOS, traer = fetch, aho
 
   async function bajarUno(ruta) {
     const a = archivos[ruta]
-    const r = await traer(a.url, { signal: AbortSignal.timeout(10 * 60 * 1000) })
+    const r = await traer(a.url, { signal: AbortSignal.timeout(30 * 60 * 1000) })
     if (!r.ok) throw new Error(`no se pudo bajar ${path.basename(ruta)} (${r.status})`)
-    const partes = []
-    let bytes = 0
-    for await (const p of r.body) {
-      bytes += p.length
-      if (bytes > a.bytes) throw new Error(`${path.basename(ruta)} no pesa lo esperado`)
-      llevamos += p.length
-      partes.push(p)
-    }
-    let buf = Buffer.concat(partes)
-    if (crypto.createHash('sha256').update(buf).digest('hex') !== a.sha) throw new Error(`${path.basename(ruta)} no es el archivo esperado`)
-    if (a.cambio) buf = a.cambio(buf)
+    // Directo a disco: hay archivos de más de 600 MB.
     const destino = enDisco(ruta)
+    const tmp = `${destino}.tmp`
     fs.mkdirSync(path.dirname(destino), { recursive: true })
-    fs.writeFileSync(`${destino}.tmp`, buf)
-    fs.renameSync(`${destino}.tmp`, destino)
+    const huella = crypto.createHash('sha256')
+    const f = await fs.promises.open(tmp, 'w')
+    try {
+      let bytes = 0
+      for await (const p of r.body) {
+        bytes += p.length
+        if (bytes > a.bytes) throw new Error(`${path.basename(ruta)} no pesa lo esperado`)
+        llevamos += p.length
+        huella.update(p)
+        await f.writeFile(p)
+      }
+      if (huella.digest('hex') !== a.sha) throw new Error(`${path.basename(ruta)} no es el archivo esperado`)
+      await f.close()
+      if (a.cambio) fs.writeFileSync(tmp, a.cambio(fs.readFileSync(tmp)))
+      fs.renameSync(tmp, destino)
+    } catch (e) {
+      await f.close().catch(() => {})
+      fs.rmSync(tmp, { force: true })
+      throw e
+    }
   }
 
   // Baja lo que falte (una sola vez aunque lo pidan varias personas).

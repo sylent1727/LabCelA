@@ -180,7 +180,7 @@ export async function abrirMicrofono(dispositivo = '', { pasa = null } = {}) {
 
 // Espera a que la persona hable y haga una pausa. Devuelve el WAV del turno, o null si se canceló.
 // alEstado('oyendo' | 'esperando', nivel) sirve para pintar el medidor.
-export function escucharTurno(mic, { signal, alEstado = () => {}, pausa = 1.1, minimo = 0.35, maximo = 45 } = {}) {
+export function escucharTurno(mic, { signal, alEstado = () => {}, pausa = 1.1, minimo = 0.35, maximo = 45, piso = 0.018 } = {}) {
   return new Promise((resolve) => {
     let ruido = 0.008
     let hablando = false
@@ -198,7 +198,7 @@ export function escucharTurno(mic, { signal, alEstado = () => {}, pausa = 1.1, m
     }
     signal?.addEventListener('abort', alAbortar)
     const quitar = mic.alNivel((nivel, dur) => {
-      const umbral = Math.max(0.018, ruido * 3)
+      const umbral = Math.max(piso, ruido * 3) // `piso` más bajo: también oye a quien habla quedito o lejos del micrófono
       alEstado(hablando ? 'oyendo' : 'esperando', nivel)
       if (!hablando) {
         ruido = Math.max(0.003, ruido * 0.95 + nivel * 0.05)

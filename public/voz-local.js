@@ -23,6 +23,19 @@ export function limpiarTexto(t) {
   return /^[\s\p{P}]*(y|e|o|a|de|la|el|\[.*\]|\(.*\))?[\s\p{P}]*$/iu.test(s) ? '' : s
 }
 
+// Una frase más larga que la ventana del modelo se parte donde hay menos voz, no a media palabra.
+export function partirMuestras(m, max = MAX_SEGUNDOS * 16000) {
+  if (m.length <= max) return [m]
+  const paso = 1600
+  let [mejor, menos] = [max, Infinity]
+  for (let i = Math.floor(max / 2); i + paso <= max; i += paso / 2) {
+    let e = 0
+    for (let j = i; j < i + paso; j++) e += m[j] * m[j]
+    if (e <= menos) [mejor, menos] = [i + paso / 2, e]
+  }
+  return [m.slice(0, mejor), ...partirMuestras(m.slice(mejor), max)]
+}
+
 export function crearTranscriptor({
   estado, // async () => {listo, por, error, modelo, motor} del servidor
   alTexto,
@@ -116,8 +129,7 @@ export function crearTranscriptor({
   return {
     oir(wav) {
       if (cerrado) return
-      const muestras = muestrasDeWav(wav)
-      cola.push({ id: ++n, muestras, segundos: muestras.length / 16000 })
+      for (const muestras of partirMuestras(muestrasDeWav(wav))) cola.push({ id: ++n, muestras, segundos: muestras.length / 16000 })
       while (cola.length > MAX_COLA) cola.shift() // lo más viejo: mejor perder una frase que ir minutos atrás
       seguir()
     },
