@@ -64,6 +64,10 @@ function md(texto) {
         .replace(/`([^`]+)`/g, '<code>$1</code>')
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>') // títulos de markdown
+        // Imágenes: solo las guardadas en LabCel. Ligas: solo http(s), se abren en el navegador (1.47).
+        .replace(/!\[[^\]\n]*\]\((\/api\/adjuntos\/\d+\/imagen)\)/g, '<span class="imagen-chat"><img src="$1" alt="Imagen hecha por la IA" loading="lazy"><a href="$1" download>Descargar</a></span>')
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+        .replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
         .split(/\n{2,}/)
         .map((b) => (/^\s*[-*] /m.test(b) ? `<ul>${b.split('\n').map((l) => `<li>${l.replace(/^\s*[-*] /, '')}</li>`).join('')}</ul>` : `<p>${b.replace(/\n/g, '<br>')}</p>`))
         .join('')
@@ -1806,6 +1810,13 @@ async function abrirConv(id) {
   pintarSolicitudes()
   cargarConversaciones()
 }
+// La imagen de la última respuesta llega después del texto: al cargar, se baja para que se vea completa (1.47).
+$('#mensajes').addEventListener('load', (e) => {
+  const cont = $('#mensajes')
+  const suyo = e.target.closest?.('.imagen-chat') && [...cont.children].find((x) => x.contains(e.target))
+  if (suyo && [...cont.children].indexOf(suyo) >= cont.children.length - 2) cont.lastElementChild.scrollIntoView({ block: 'end' })
+}, true)
+
 function agregarMensaje(rol, texto) {
   $('.vacio', $('#mensajes'))?.remove()
   const d = document.createElement('div')

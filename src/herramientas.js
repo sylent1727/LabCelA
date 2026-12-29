@@ -17,6 +17,7 @@ const TIPO_WA = { type: 'string', enum: ['persona', 'grupo'], description: 'si u
 const PUESTO_WA = 'nombre del puesto, o «mío» para el WhatsApp de la persona, si tiene'
 import { listarTickets, leerTicket } from './tickets.js'
 import { textoCuando } from './tareas.js'
+import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 
 export const MAX_RESULTADO = 4000
 
@@ -555,6 +556,31 @@ export const HERRAMIENTAS = [
 
   // ---------- asistentes del servidor (solo consulta: nunca escribe en su ventana) ----------
   {
+    nombre: 'ventanas_buscar',
+    grupo: 'asistentes',
+    descripcion: 'Busca en TODO lo que ya se habló en las ventanas del equipo (gratis y al momento). Úsala antes que consultar_asistente y que internet.',
+    parametros: obj({ palabras: s('2 a 6 palabras clave de lo que buscas') }),
+    ejecutar: async ({ palabras }, ctx) => textoHallazgos(buscarEnVentanas(ctx.db, ctx.usuario, palabras, { minimo: 0.3 })) || 'No se ha hablado de eso en las ventanas que esta persona puede ver.',
+  },
+  {
+    nombre: 'web_buscar',
+    grupo: 'web',
+    descripcion: 'Busca en internet y contesta con sus ligas (tarda medio minuto; una sola búsqueda con la pregunta completa). No entra a cuentas: para eso es el navegador.',
+    parametros: obj({ pregunta: s('la pregunta completa y clara, sin datos personales') }),
+    ejecutar: async ({ pregunta }, ctx) => ctx.averiguador.web(ctx.usuario, pregunta),
+  },
+  {
+    nombre: 'imagen_crear',
+    grupo: 'imagenes',
+    descripcion: 'Hace UNA imagen (tarda como un minuto y gasta mucho del plan: una sola vez). Regresa una línea ![Imagen](…): cópiala tal cual en tu entrega para que se vea.',
+    parametros: obj({ pedido: s('qué debe salir, estilo, forma y el texto exacto si lleva') }),
+    ejecutar: async ({ pedido }, ctx) => {
+      const linea = await ctx.averiguador.imagen(ctx.usuario, pedido, { conversacionId: ctx.conversacionId })
+      ctx.imagenes?.push(linea)
+      return linea
+    },
+  },
+  {
     nombre: 'consultar_asistente',
     grupo: 'asistentes',
     descripcion:
@@ -655,7 +681,7 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes', 'tareas']
+export const GRUPOS = ['web', 'imagenes', 'conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes', 'tareas']
 
 // extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar, asistentes: nº de asistentes }
 export function herramientasPara(usuario, grupos, extras = {}) {
@@ -668,5 +694,6 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')
   if (!extras.tareas) permitidos.delete('tareas')
+  if (!extras.web) for (const g of ['web', 'imagenes']) permitidos.delete(g)
   return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo))
 }

@@ -839,3 +839,7 @@ button.chip.si { background: var(--acento-claro); color: var(--acento); }
 #vt-nueva-conv p { margin: .3rem 0 .7rem; }
 #vt-nueva-conv textarea { width: 100%; }
 @media (max-width: 640px) { .tarea-titulo { flex-direction: column; gap: 0; margin-bottom: 1rem; } #p-tareas .hoja { padding: 0; } }
+
+/* Imagen hecha por la IA dentro del Chat (1.47) */
+.imagen-chat { display: inline-flex; flex-direction: column; gap: .4rem; max-width: 100%; align-items: flex-start; }
+.imagen-chat img { display: block; max-width: min(100%, 30rem); max-height: 70vh; border-radius: 10px; border: 1px solid var(--borde, #d8dde3); }

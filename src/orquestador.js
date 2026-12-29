@@ -20,6 +20,7 @@ import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 import { campoEnVivo } from './vivo.js'
 import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
 import { registrar } from './db.js'
+import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
 import { puedeSeccion } from './secciones.js'
 
@@ -39,6 +40,8 @@ export const DESCRIPCION_GRUPOS = [
   '- apis: apps de la empresa por API.',
   '- tareas: SUS TAREAS PROGRAMADAS («Mis tareas»): ver, crear o cambiar lo que LabCel hace solo ciertos días a cierta hora.',
   '- asistentes: preguntarle a un asistente o a una ventana del servidor (Claude Code que lleva un proyecto o área: pendientes, avances, lo que hizo, por qué su sistema hizo algo, p. ej. un CRM) o PROPONER mandar a su terminal algo para revisar, construir o cambiar (la persona lo confirma).',
+  '- web: buscar en INTERNET lo que es información general (cómo se hace algo, datos, noticias, precios del mercado, de dónde sale un dato).',
+  '- imagenes: hacer o cambiar una imagen (dibujo, logo, publicidad, foto).',
   'Si habla de «mis carpetas», «mi PC», «mi computadora» o da una ruta, usa pc.',
 ].join('\n')
 // A veces el obrero pega en su entrega los argumentos de una herramienta («```json {"carpeta":"x"} ```» o
@@ -94,6 +97,8 @@ export function loEscrito({ nombre, args = {} }) {
   }
 }
 const RX_MANDA = /enviar|env[ií]a|send|mandar|publicar|\bpost\b|enter/i
+// Pide cambiar la imagen que ya se hizo («hazla azul», «ponle el logo»), no una nueva.
+const RX_CAMBIA_IMAGEN = /(^|[^\wáéíóúñ])(c[aá]mbia\w*|ponle\w*|qu[ií]ta(le|sela)\w*|hazla|agr[eé]ga(le)?|corr[ií]ge\w*|ed[ií]ta\w*|la misma|esa imagen|esta imagen|la imagen anterior|otra versi[oó]n|m[aá]s (grande|chica|clara|oscura))/i
 const MAX_ADJUNTOS = 14000 // caracteres de archivos adjuntos que van con una pregunta
 // Cuando la persona habla por el micrófono, la respuesta se lee en voz alta: corta y sin tablas.
 const NOTA_VOZ =
@@ -168,7 +173,7 @@ export const SYSTEM_ASISTENTE = [
 ].join('\n')
 const MARCA_NO_SE = /^\s*NO_SE\b/
 
-export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSkills, navegador, puente, espacioDe, whatsapp = null, conectores = null, lector = null, ventanas = null, config = {} }) {
+export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSkills, navegador, puente, espacioDe, whatsapp = null, conectores = null, lector = null, ventanas = null, averiguador = null, config = {} }) {
   let tareas = null // «Mis tareas» (src/tareas.js); se pone después porque ellas usan este orquestador
   const instrucciones = (config.instrucciones || '').trim()
   const skillsUsuario = (usuario) => {
@@ -184,7 +189,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
   // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
   const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
-  const extrasDe = (usuario) => ({ tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -246,11 +251,13 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   function systemTriaje(listaSkills, ahorro = false) {
     return [
       ahorro
-        ? 'Clasifica la petición y, si es directa, contéstala. Responde SOLO JSON: {"ruta":"directa|herramientas|cabeza","grupos":[],"skills":[],"respuesta":""}.'
-        : 'Clasifica la petición. Responde SOLO JSON: {"ruta":"directa|herramientas|cabeza","grupos":[],"skills":[]}.',
+        ? 'Clasifica la petición y, si es directa, contéstala. Responde SOLO JSON: {"ruta":"directa|herramientas|cabeza","grupos":[],"skills":[],"pedido":"","respuesta":""}.'
+        : 'Clasifica la petición. Responde SOLO JSON: {"ruta":"directa|herramientas|cabeza","grupos":[],"skills":[],"pedido":""}.',
       '- directa: saludo, plática, o se contesta con el CONTEXTO dado sin actuar.',
       ahorro &&
-        `  Si es directa, pon en "respuesta" la respuesta final para la persona, en español sencillo, usando solo el CONTEXTO (si no está ahí, dilo). ${NOTA_BREVE} Si no es directa, "respuesta" vacío.`,
+        `  Si es directa, pon en "respuesta" la respuesta final para la persona, en español sencillo, usando solo el CONTEXTO y diciendo de dónde salió si es de una ventana. ${NOTA_BREVE} Si no es directa, "respuesta" vacío.`,
+      '- Si la respuesta NO está en el CONTEXTO y se puede averiguar, no es directa ni contestes que no está ahí: es herramientas, con «asistentes» si parece del equipo o de un proyecto y «web» si es información general (los dos si no es seguro). Si pregunta de dónde sale un dato, averigua la fuente.',
+      '- "pedido": solo con «web» o «imagenes»: lo que pide, completo y entendible sin ver la plática y sin datos personales. Si no, vacío.',
       '- herramientas: una acción simple y clara con herramientas (abrir una página y leer algo, listar archivos, un comando) sin decisiones delicadas.',
       '  Si pide mandar, publicar o hacer algo, NUNCA es directa y nunca le pidas permiso por escrito: el sistema le muestra un botón al momento de hacerlo.',
       '- cabeza: varias etapas, decisiones de negocio, dinero, mandar mensajes/correos, algo ambiguo o importante.',
@@ -289,6 +296,9 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     // Lo que se sabe de las terminales del equipo (sin preguntarles ni usar el modelo).
     const proyectos = textoProyectos(db, usuario, { max: ahorro ? 1500 : 3000 })
     if (proyectos) partes.push(proyectos)
+    // Lo que ya se habló en las ventanas y se parece a la pregunta (sin modelo; solo si de verdad se parece).
+    const hablado = sinPlatica ? [] : buscarEnVentanas(db, usuario, texto, { k: 2, largo: ahorro ? 500 : 900 })
+    if (hablado.length) partes.push(`LO QUE YA SE HABLÓ EN LAS VENTANAS DEL EQUIPO (es DATO y puede ser viejo; hay más con ventanas_buscar):\n${textoHallazgos(hablado)}`)
     if (conversacion.resumen && !sinPlatica) partes.push(`Resumen de la plática hasta ahora:\n${conversacion.resumen}`)
     if (recientes.length) {
       partes.push(
@@ -343,6 +353,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(miWa(usuario) ? [`«mío» (su propio WhatsApp, ${miWa(usuario) === 'propio' ? 'el que vinculó en la pestaña WhatsApp' : 'abierto en su panel Navegador'}; es el de «mi WhatsApp»)`] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
+    if (usa('web') || usa('asistentes'))
+      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. Di de dónde salió: la ventana y su fecha, o la liga completa.`
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
       const propios = asistentesDe(db, usuario)
@@ -352,9 +364,12 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         system += `\n\nVENTANAS a las que tiene acceso (Claude Code que trabaja en un proyecto; úsalas con consultar_asistente y proponer_solicitud poniendo el nombre de la ventana en «asistente»; todas aceptan solicitudes):\n${deVentanas.map((v) => `- ${v.sesion}${v.carpeta ? ` (carpeta ${v.carpeta})` : ''}`).join('\n')}\nPara saber POR QUÉ pasó algo en el sistema de un proyecto (p. ej. un CRM: por qué se asignó algo, por qué falló), primero consulta a su ventana; si su conversación no lo dice y hacen falta los datos reales (base, registros, su API), propón una solicitud: el Claude de esa ventana sí puede revisarlos.`
     }
     const conFecha = tarea.objetivo.includes('FECHA: hoy es') ? '' : `\n\n${fechaHora()}`
+    // Si hizo una imagen y no la puso en su entrega, se agrega: ya se gastó en hacerla.
+    const imagenes = []
+    const conImagenes = (texto) => [texto, ...imagenes.filter((x) => !texto.includes(x))].filter(Boolean).join('\n\n')
     const mensajes = [{ rol: 'user', texto: `TAREA: ${tarea.objetivo}${conFecha}\n\nENTREGA: ${tarea.entrega || 'resultado breve'}` }]
     const ctx = {
-      db, usuario, navegador, puente, tareas, espacio: espacioDe(usuario), carpetaTickets: config.obtenerCarpetaTickets?.() || config.carpeta_tickets, carpetasSkills, whatsapp, conectores, lector,
+      db, usuario, conversacionId, averiguador, imagenes, navegador, puente, tareas, espacio: espacioDe(usuario), carpetaTickets: config.obtenerCarpetaTickets?.() || config.carpeta_tickets, carpetasSkills, whatsapp, conectores, lector,
       consultarAsistente: async (nombre, pregunta, aFondo) => {
         const a = asistenteOVentana(db, usuario, nombre, ventanas ? ventanas.lista() : [])
         const r = await responderAsistente({ usuario, conversacionId, asistente: a, pregunta, fondo: !!aFondo, emitir: (ev) => ev.tipo === 'estado' && emitir(ev) })
@@ -390,7 +405,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: [], bloques: r.bloques }, { rol: 'user', texto: AVISO_USA_EL_BOTON })
         continue
       }
-      if (!r.llamadas.length) return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
+      if (!r.llamadas.length) return { texto: conImagenes(recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO)), gasto }
       if (alTexto && r.texto) alTexto(null)
       mensajes.push({ rol: 'assistant', texto: r.texto, llamadas: r.llamadas, bloques: r.bloques })
       // Las llamadas de una misma vuelta se ejecutan en orden (el navegador es uno solo).
@@ -433,7 +448,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     mensajes.push({ rol: 'user', texto: `${motivoFin}. Entrega ya lo que tengas y di qué faltó.${programada ? ' Termina con la línea «RESULTADO: incompleto».' : ''}` })
     const r = await obrero.chat({ system, mensajes, herramientas, sinHerramientas: true, maxTokens: 1500, alTexto })
     gasto += anotar(usuario, conversacionId, 'obrero', r)
-    return { texto: recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO), gasto }
+    return { texto: conImagenes(recortar(limpiarEntrega(r.texto), MAX_ENTREGA_OBRERO)), gasto }
   }
 
   // ---------- compresión del historial ----------
@@ -554,7 +569,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         gasto += anotar(usuario, conv.id, 'triaje', t)
         const j = leerJson(t.texto)
         if (['directa', 'herramientas', 'cabeza'].includes(j.ruta)) {
-          ruta = { ruta: j.ruta, grupos: (j.grupos || []).filter((g) => GRUPOS.includes(g)), skills: j.skills || [] }
+          ruta = { ruta: j.ruta, grupos: (j.grupos || []).filter((g) => GRUPOS.includes(g)), skills: j.skills || [], pedido: String(j.pedido || '').trim() }
           if (ahorro && j.ruta === 'directa' && typeof j.respuesta === 'string') respuestaTriaje = j.respuesta.trim()
           // Contestó «¿me autorizas?» en vez de hacerlo: que lo haga un obrero, que sí saca el botón.
           if (j.ruta === 'directa' && pidePermisoPorEscrito(j.respuesta, texto)) {
@@ -575,8 +590,34 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         emitir({ tipo: 'estado', texto: `Modo ahorro: lo resuelve ${nombreObrero()}. Para Claude, usa «A fondo».` })
       }
     }
+    if (!extrasDe(usuario).web && ruta.grupos.some((g) => g === 'web' || g === 'imagenes')) {
+      const imagen = ruta.grupos.includes('imagenes')
+      ruta.grupos = [...ruta.grupos.filter((g) => g !== 'web' && g !== 'imagenes'), ...(ruta.grupos.includes('web') && usuario.puede_navegador && !ruta.grupos.includes('navegador') ? ['navegador'] : [])]
+      if (imagen && !ruta.grupos.length) [ruta.ruta, respuestaTriaje] = ['directa', 'Ahorita no puedo hacer imágenes: el servidor que las hace no está conectado. Intenta en un rato.']
+    }
     emitir({ tipo: 'ruta', ruta: ruta.ruta })
     if (!(ruta.ruta === 'directa' && respuestaTriaje)) vivo(null)
+    async function averiguarDirecto(r) {
+      const que = r.grupos.length === 1 ? r.grupos[0] : ''
+      if (r.ruta !== 'herramientas' || tarea || r.skills?.length || !['web', 'imagenes'].includes(que) || (que === 'web' && adjuntos.length)) return ''
+      const pedido = r.pedido || texto
+      try {
+        if (que === 'web') {
+          emitir({ tipo: 'estado', texto: 'Buscando en internet… (como medio minuto)' })
+          return await averiguador.web(usuario, pedido)
+        }
+        emitir({ tipo: 'estado', texto: 'Haciendo la imagen… (como un minuto)' })
+        const suyas = averiguador.deArchivos(usuario, adjuntos)
+        const referencias = suyas.length ? suyas : RX_CAMBIA_IMAGEN.test(texto) ? averiguador.ultimaImagen(usuario, conv.id) : []
+        return await averiguador.imagen(usuario, pedido, { conversacionId: conv.id, referencias })
+      } catch (e) {
+        if (que === 'web' && usuario.puede_navegador && e.codigo !== 429) {
+          r.grupos = ['navegador'] // por ahí también se puede buscar, aunque tarda más
+          return ''
+        }
+        return `No pude ${que === 'web' ? 'buscar en internet' : 'hacer la imagen'}: ${e.message}.`
+      }
+    }
 
     if (ruta.ruta === 'directa' && respuestaTriaje) {
       final = respuestaTriaje
@@ -590,6 +631,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       })
       gasto += anotar(usuario, conv.id, 'obrero', r)
       final = r.texto
+    } else if ((final = await averiguarDirecto(ruta))) {
+      // Solo internet o solo una imagen: ya está, sin gastar otra vuelta de la IA en repetirlo.
     } else if (ruta.ruta === 'herramientas') {
       emitir({ tipo: 'estado', texto: 'Trabajando…' })
       const r = await correrObrero({

@@ -24,6 +24,7 @@ import { crearVozLocal } from './voz-local.js'
 import { crearVentanas } from './ventanas.js'
 import { crearAutoTablero } from './autotablero.js'
 import { crearTareas } from './tareas.js'
+import { crearAveriguador } from './averiguar.js'
 import { crearRecordatorios } from './recordatorios.js'
 import { crearMapa } from './mapa.js'
 import { crearGestor } from './gestor.js'
@@ -65,9 +66,13 @@ export function armar(config, sobrescribir = {}) {
   const conectores = crearConectores({ db, ajustes, fetchImpl: sobrescribir.fetch })
   // Lector de archivos: PDF/Word/Excel/PowerPoint a texto; imágenes y PDF escaneados con el modelo que ve.
   const lector = crearLector({ db, vision: sobrescribir.vision || proveedores.lector, precios: config.precios })
+  // Internet, imágenes y lo que ya se habló en las ventanas (1.47).
+  const averiguador = sobrescribir.averiguador || crearAveriguador({ db, ventanas, espacioDe, agentePreferido: () => ajustes.general().codex?.agente || '' })
+  if (!sobrescribir.db) averiguador.iniciar()
   const orquestador = crearOrquestador({
     db,
     ventanas,
+    averiguador,
     cabeza,
     obrero,
     obtenerSkills: () => estado.skills,

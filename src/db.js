@@ -453,6 +453,20 @@ CREATE TABLE IF NOT EXISTS pedidos_listos (
   creado TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (agente, sesion, clave)
 );
+-- Buscar en lo que se habló en las ventanas (1.47, src/averiguar.js). Sin copia del texto; lo de antes entra por tandas.
+CREATE VIRTUAL TABLE IF NOT EXISTS ventanas_fts USING fts5(texto, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS ventanas_vocab USING fts5vocab(ventanas_fts, 'row');
+CREATE TABLE IF NOT EXISTS ventanas_fts_avance (id INTEGER PRIMARY KEY, desde INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS chat_ventanas_fts_ai AFTER INSERT ON chat_ventanas WHEN new.quien IN ('persona', 'claude') BEGIN
+  INSERT INTO ventanas_fts (rowid, texto) VALUES (new.id, new.texto);
+END;
+CREATE TRIGGER IF NOT EXISTS chat_ventanas_fts_ad AFTER DELETE ON chat_ventanas BEGIN
+  DELETE FROM ventanas_fts WHERE rowid = old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS chat_ventanas_fts_au AFTER UPDATE OF texto ON chat_ventanas WHEN old.texto <> new.texto AND new.quien IN ('persona', 'claude') BEGIN
+  DELETE FROM ventanas_fts WHERE rowid = new.id;
+  INSERT INTO ventanas_fts (rowid, texto) VALUES (new.id, new.texto);
+END;
 DROP INDEX IF EXISTS chat_ventanas_sesion;
 CREATE INDEX IF NOT EXISTS chat_ventanas_orden ON chat_ventanas (agente, sesion, hora, id);
 -- Hasta qué byte de cada conversación ya se guardó su historial (1.41.1); completo = 1: se llegó al final.

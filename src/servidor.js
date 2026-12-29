@@ -408,6 +408,17 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     json(res, 200, { id, nombre, tipo: leido.tipo, caracteres: leido.texto.length, muestra: leido.texto.slice(0, 300) })
   }, { max: 36 * 1024 * 1024 })
 
+  // Una imagen del Chat (hecha por la IA o subida): solo su dueño, o un admin que revisa la conversación.
+  ruta('GET', '/api/adjuntos/:id/imagen', async (req, res, { u, p }) => {
+    const a = db.prepare('SELECT a.nombre, a.ruta, a.usuario_id, u.usuario FROM adjuntos a JOIN usuarios u ON u.id = a.usuario_id WHERE a.id = ?').get(Number(p.id))
+    const tipo = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }[a?.ruta.split('.').pop().toLowerCase()]
+    if (!a || !tipo || (a.usuario_id !== u.id && u.rol !== 'admin' && u.rol !== 'dev')) throw error(404, 'No existe')
+    const archivo = path.join(espacioDe(a), a.ruta)
+    if (!fs.existsSync(archivo)) throw error(404, 'Ya no está')
+    res.writeHead(200, { 'content-type': tipo, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-disposition': `inline; filename="labcel-${Number(p.id)}.${tipo.split('/')[1]}"` })
+    res.end(fs.readFileSync(archivo))
+  })
+
   // Voz → texto (el micrófono de la pantalla). El audio no se guarda: solo el texto que sale.
   ruta('POST', '/api/voz/transcribir', async (req, res, { u, cuerpo }) => {
     if (!voz) throw error(400, 'La voz no está disponible en este servidor')
@@ -599,7 +610,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const a = agenteDeToken(db, llaveDe(req))
     if (!a) throw error(401, 'Llave de ventanas inválida o quitada')
     json(res, 200, ventanas.sync(a, cuerpo))
-  }, { publica: true, sinCsrf: true, max: 8 * 1024 * 1024 })
+  }, { publica: true, sinCsrf: true, max: 16 * 1024 * 1024 }) // cabe una imagen hecha por Codex
   // Mapa de ventanas (1.25): las que esta persona puede ver, con su ficha, decisiones, pendientes, código y gasto.
   const conMapa = (u) => {
     if (!mapa) throw error(400, 'No disponible en este servidor')
