@@ -247,6 +247,7 @@ test('solo consulta permite archivo normal con aprobación y sigue bloqueando es
     consultar: async () => { escriturasApi++; return 'cambiado' },
     textoPara: () => '',
     indicePara: () => '- crm: CRM',
+    listas: async () => {},
   }
   const obrero = proveedorFalso('obrero', async (p) => {
     if (p.system.startsWith('Clasifica')) return { texto: '{"ruta":"herramientas","grupos":["archivos","apis"],"skills":[]}' }
