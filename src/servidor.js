@@ -1386,7 +1386,25 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const chat = String(cuerpo.chat || '').trim()
     if (!chat) throw error(400, 'Elige un chat')
     const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
-    json(res, 200, await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400) }))
+    if (cuerpo.rapido) return json(res, 200, whatsapp.guardada?.(id, chat, tengo) || null) // lo último que se leyó, sin esperar (1.54.1)
+    const h = cuerpo.hasta && typeof cuerpo.hasta === 'object' ? Object.fromEntries(['id', 'autor', 'texto'].map((k) => [k, String(cuerpo.hasta[k] || '').slice(0, 400)])) : null
+    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
+    json(res, 200, r)
+    revisarPalomas(id, u, r)
+  })
+  // Si a los mensajes propios no se les ven palomitas, WhatsApp cambió algo: su forma (sin textos) va una vez a la bitácora.
+  const palomasRevisadas = new Set()
+  const revisarPalomas = (id, u, r) => {
+    const mios = r.mensajes?.filter((m) => m.mio) || []
+    if (!mios.length || mios.some((m) => m.visto) || palomasRevisadas.has(id) || !whatsapp.formaDe) return
+    palomasRevisadas.add(id)
+    whatsapp.formaDe(id, '#main .message-out').then((f) => f && registrar(db, u.id, 'whatsapp_medio_falla', `palomitas: ${f}`.slice(0, 1800))).catch(() => {})
+  }
+  // A quién se puede etiquetar con «@» en ese grupo (1.54.1).
+  ruta('POST', '/api/whatsapp/:id/personas', async (req, res, { u, p, cuerpo }) => {
+    const chat = String(cuerpo.chat || '').trim().slice(0, 300)
+    if (!chat) throw error(400, 'Elige un chat')
+    json(res, 200, await whatsapp.personas(conWa(u, p.id).id, chat))
   })
   // Fotos, stickers, videos, audios y archivos (1.53.2): primero se trae del WhatsApp y luego se abre desde lo guardado.
   ruta('POST', '/api/whatsapp/:id/medio', async (req, res, { u, p, cuerpo }) => {
@@ -1394,18 +1412,19 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const [chat, mensaje, tipo] = ['chat', 'mensaje', 'tipo'].map((k) => String(cuerpo[k] || '').slice(0, 500))
     if (!chat || !mensaje || !['foto', 'sticker', 'video', 'audio', 'archivo'].includes(tipo)) throw error(400, 'Falta decir cuál')
     try {
-      const m = await whatsapp.medio(id, chat, mensaje, tipo)
+      const m = await whatsapp.medio(id, chat, mensaje, tipo, { solo: !!cuerpo.solo })
       if (!m) throw error(409, 'Este WhatsApp está abierto en otro chat.')
+      if (m.ocupado) return json(res, 200, { ocupado: true })
       json(res, 200, { nombre: m.nombre, tipo: m.tipo, tam: m.tam, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${m.clave}` })
     } catch (e) {
       if (e.codigo) throw e
-      if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${tipo}: ${e.pistas.join(', ')}`.slice(0, 900))
+      if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${tipo}: ${e.pistas.join(', ')}`.slice(0, 1800))
       throw error(502, /timeout|exceeded|closed/i.test(e.message) ? 'WhatsApp no contestó. Inténtalo otra vez.' : e.message)
     }
   })
   // Stickers (1.54): los recientes y favoritos de la cuenta; mandar uno es siempre un clic de la persona.
   const conPistas = (u, que) => (e) => {
-    if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${que}: ${e.pistas.join(', ')}`.slice(0, 900))
+    if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${que}: ${e.pistas.join(', ')}`.slice(0, 1800))
     throw error(502, e.message)
   }
   ruta('GET', '/api/whatsapp/:id/stickers', async (req, res, { u, p, url }) => {
@@ -1498,7 +1517,8 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!texto) throw error(400, 'El mensaje está vacío')
     if (texto.length > 4000) throw error(400, 'Mensaje demasiado largo')
     const cita = String(cuerpo.cita || '').slice(0, 500)
-    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto, '', true, cita).catch(conPistas(u, 'responder'))
+    const menciones = [...new Set((Array.isArray(cuerpo.menciones) ? cuerpo.menciones : []).slice(0, 20).map((n) => String(n).trim().slice(0, 100)))].filter((n) => n && texto.includes(`@${n}`))
+    const r = await whatsapp.enviar(puesto.id, String(cuerpo.chat || ''), texto, '', true, cita, menciones).catch(conPistas(u, 'responder'))
     registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${cuerpo.chat}: ${texto.slice(0, 300)}`)
     json(res, 200, { ok: true, texto: r })
   })
@@ -1571,10 +1591,22 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { dev: true })
 
   // El punto de venta (1.54): un administrador pega la llave de lectura; la dirección ya viene puesta y nunca se escribe en él.
-  const puntoVenta = conectores && crearPuntoVenta({ conectores })
+  const puntoVenta = conectores && crearPuntoVenta({ db, conectores })
   ruta('GET', '/api/admin/punto-venta', async (req, res) => {
     if (!puntoVenta) throw error(400, 'No disponible')
-    json(res, 200, puntoVenta.estado())
+    json(res, 200, { ...puntoVenta.estado(), personas: puntoVenta.personas() })
+  }, { admin: true })
+  // Dárselo a UNA persona (1.54.1), sin meterla a un puesto (eso le cambiaría el WhatsApp y el menú).
+  ruta('POST', '/api/admin/punto-venta/persona', async (req, res, { u, cuerpo }) => {
+    if (!puntoVenta) throw error(400, 'No disponible')
+    let r
+    try {
+      r = puntoVenta.darA(cuerpo.usuario_id, !!cuerpo.dar)
+    } catch (e) {
+      throw error(400, e.message)
+    }
+    registrar(db, u.id, 'app_persona', `${r.app} › ${r.usuario} › ${cuerpo.dar ? 'dar' : 'quitar'}`)
+    json(res, 200, { personas: puntoVenta.personas() })
   }, { admin: true })
   ruta('POST', '/api/admin/punto-venta', async (req, res, { u, cuerpo }) => {
     if (!puntoVenta) throw error(400, 'No disponible')

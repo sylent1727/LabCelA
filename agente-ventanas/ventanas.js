@@ -870,9 +870,12 @@ function claudeReal({ cwd, args, entrada, ms }) {
 // Tareas automáticas (1.42.1, `ligero`): modelo chico, poco razonamiento y sin buscar en internet. Si esta cuenta no tiene
 // ese modelo, se usa el de siempre y ya no se vuelve a intentar.
 const CODEX_LIGERO = ['-m', 'gpt-6-luna', '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"']
+// Alguien está esperando y la pregunta es sencilla (1.54.1): el modelo de siempre, pensando poco.
+const CODEX_PRONTO = ['-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"']
 const SIN_MODELO = /model[^\n]{0,120}(not supported|not found|does not exist|not available|no access)|(unknown|unsupported|invalid) model/i
 let sinLigero = false
 async function codexConLigero(o, correr = codexUna) {
+  if (o.pronto && !o.ligero) return correr({ ...o, extra: CODEX_PRONTO })
   if (!o.ligero || sinLigero) return correr({ ...o, extra: [] })
   const r = await correr({ ...o, extra: CODEX_LIGERO })
   if (r.codigo === 0 || !SIN_MODELO.test(`${r.errores || ''}\n${r.salida || ''}`)) return r
@@ -1304,7 +1307,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
         .filter((im) => im && typeof im.datos === 'string' && im.datos.length < 12_000_000)
         .map((im) => ({ media: String(im.media || 'image/png'), datos: im.datos }))
       const modo = Object.hasOwn(MODOS_CODEX, String(o.modo)) ? o.modo : ''
-      const r = await correrCodex({ prompt: (modo ? MODOS_CODEX[modo].aviso : AVISO_CODEX) + String(o.prompt || '').slice(0, modo ? 4000 : 400000), ms: modo === 'imagen' ? ESPERA_IMAGEN : ESPERA_CODEX, imagenes, ligero: o.ligero === true, ...(modo ? { modo } : {}) })
+      const r = await correrCodex({ prompt: (modo ? MODOS_CODEX[modo].aviso : AVISO_CODEX) + String(o.prompt || '').slice(0, modo ? 4000 : 400000), ms: modo === 'imagen' ? ESPERA_IMAGEN : ESPERA_CODEX, imagenes, ligero: o.ligero === true, ...(o.pronto === true ? { pronto: true } : {}), ...(modo ? { modo } : {}) })
       const imagen = modo === 'imagen' ? sacarImagen(r.eventos || '') : null
       if (r.codigo !== 0 || !r.salida) {
         anotar(`codex falló (${r.codigo}): ${(r.errores || '').slice(-300)}`)

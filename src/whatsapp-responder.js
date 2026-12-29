@@ -111,3 +111,73 @@ export async function reaccionar(p, emoji, mensaje) {
   }
   throw new Error('WhatsApp no confirmó la reacción. Revísala en el chat.')
 }
+
+// ---------- etiquetar personas con «@» (1.54.1) ----------
+// Al escribir «@», WhatsApp abre una lista con las personas del grupo. No se depende de cómo la llama: es lo que aparece nuevo.
+const ANTES_DE_LISTA = () => void (window.__labcelYa = new WeakSet(document.querySelectorAll('*')))
+// En la página: las opciones nuevas a la vista. buscar = marcar la de ese nombre. Regresa { nombres, cuantas }.
+const OPCIONES = (buscar) => {
+  const limpio = (s) => String(s || '').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+  for (const x of document.querySelectorAll('[data-labcel-persona]')) x.removeAttribute('data-labcel-persona')
+  const lugar = (x) => !x.closest('[role="row"]:has([data-id]), #pane-side, #side, header, [contenteditable]') && x.getClientRects().length
+  const nuevos = [...document.querySelectorAll('[role="option"], [role="listitem"], [role="menuitem"], [role="button"], button, li')].filter((x) => !window.__labcelYa?.has(x) && lugar(x) && x.offsetHeight >= 24 && x.offsetHeight <= 110)
+  const opciones = nuevos.filter((x) => !nuevos.some((y) => y !== x && y.contains(x)))
+  const vistas = opciones.map((x) => ({ x, nombre: (x.querySelector('[title]')?.getAttribute('title') || x.innerText.split('\n').map((l) => l.trim()).find((l) => l.length > 1) || '').trim() })).filter((o) => o.nombre)
+  const suyas = buscar ? vistas.filter((o) => limpio(o.nombre) === limpio(buscar)) : []
+  if (suyas.length === 1) suyas[0].x.setAttribute('data-labcel-persona', '1')
+  return { nombres: vistas.map((o) => o.nombre), cuantas: suyas.length }
+}
+// Baja un poco la lista de personas. false = ya no hay más.
+const BAJAR_LISTA = () => {
+  const una = [...document.querySelectorAll('[role="option"], [role="listitem"], [role="button"], button, li')].find((x) => !window.__labcelYa?.has(x) && x.getClientRects().length && !x.closest('[role="row"]:has([data-id]), #pane-side, header'))
+  let c = una?.parentElement
+  while (c && !(c.scrollHeight > c.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(c).overflowY))) c = c.parentElement
+  if (!c || c.contains(document.querySelector('#main'))) return false
+  const antes = c.scrollTop
+  c.scrollTop += c.clientHeight * 0.8
+  return c.scrollTop !== antes
+}
+
+// Todas las personas que WhatsApp ofrece al escribir «@». Con algo ya escrito en la caja no se toca nada.
+export async function leerPersonas(p, caja) {
+  const escrito = async () => String((await caja.evaluate((e) => e.innerText)) || '').trim()
+  if (await escrito()) return []
+  await caja.click({ timeout: 3000 })
+  await p.evaluate(ANTES_DE_LISTA)
+  await p.keyboard.type('@')
+  const juntas = new Set()
+  try {
+    for (let i = 0, sin = 0; i < 60 && sin < 15; i++) {
+      const antes = juntas.size
+      for (const n of (await p.evaluate(OPCIONES, '')).nombres) juntas.add(n)
+      sin = juntas.size > antes ? 0 : sin + 1
+      if (juntas.size && !(await p.evaluate(BAJAR_LISTA)) && sin) break
+      await p.waitForTimeout(100)
+    }
+  } finally {
+    for (let i = 0; i < 3 && (await escrito()); i++) await p.keyboard.press('Backspace')
+  }
+  return [...juntas].slice(0, 300)
+}
+
+// Escribe «@nombre» y elige a ESA persona en la lista. Si no está (o hay dos iguales) es un error: quien llama no manda nada.
+export async function etiquetar(p, caja, nombre) {
+  await p.evaluate(ANTES_DE_LISTA)
+  await p.keyboard.type('@')
+  await p.waitForTimeout(80)
+  // Con el principio del nombre basta para que la lista se acorte (los emojis no se teclean).
+  await p.keyboard.type(nombre.replace(/^[^\p{L}\p{N}]+/u, '').split(/[^\p{L}\p{N} .'-]/u)[0].trim().slice(0, 25), { delay: 12 })
+  let r = { nombres: [], cuantas: 0 }
+  let igual = 0
+  for (let i = 0; i < 40 && igual < 2; i++) {
+    await p.waitForTimeout(100)
+    r = await p.evaluate(OPCIONES, nombre)
+    igual = r.cuantas === 1 ? igual + 1 : 0
+  }
+  if (r.cuantas !== 1) throw falla(r.cuantas > 1 ? `Hay más de una persona que se llama «${nombre}» en ese grupo, así que no mandé nada. Etiquétala desde el teléfono.` : `No encontré a «${nombre}» para etiquetar en ese chat, así que no mandé nada.`, ['etiquetar', `opciones: ${r.nombres.length}`])
+  await p.locator('[data-labcel-persona]').first().click({ timeout: 3000 })
+  for (let i = 0; i < 20 && (await p.evaluate(OPCIONES, '')).nombres.length; i++) await p.waitForTimeout(100)
+  const t = await caja.evaluate((e) => e.innerText)
+  if (!t.includes('@')) throw falla('WhatsApp no puso la etiqueta, así que no mandé nada.', ['etiquetar', 'sin arroba'])
+  if (!/\s$/.test(t)) await p.keyboard.type(' ')
+}

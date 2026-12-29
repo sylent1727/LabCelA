@@ -15,6 +15,7 @@ import { iniciarTareas } from './tareas.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
 import { iniciarVistaWa } from './whatsapp-vista.js'
+import { fraseDeAvance, seguirAbajo } from './avance-chat.js'
 const escritorio = window.labcel || null
 const esAdminRol = (r) => r === 'admin' || r === 'dev'
 // Íconos de línea (mismo trazo que el texto). Los botones con data-ico="nombre" se llenan al cargar.
@@ -1815,15 +1816,11 @@ async function abrirConv(id) {
   const cont = $('#mensajes')
   cont.innerHTML = msjs.length ? '' : '<div class="vacio">¿En qué te ayudo?</div>'
   for (const m of msjs) agregarMensaje(m.rol, m.texto)
+  abajoChat.ya()
   pintarSolicitudes()
   cargarConversaciones()
 }
-// La imagen de la última respuesta llega después del texto: al cargar, se baja para que se vea completa (1.47).
-$('#mensajes').addEventListener('load', (e) => {
-  const cont = $('#mensajes')
-  const suyo = e.target.closest?.('.imagen-chat') && [...cont.children].find((x) => x.contains(e.target))
-  if (suyo && [...cont.children].indexOf(suyo) >= cont.children.length - 2) cont.lastElementChild.scrollIntoView({ block: 'end' })
-}, true)
+const abajoChat = seguirAbajo($('#mensajes'))
 
 function agregarMensaje(rol, texto) {
   $('.vacio', $('#mensajes'))?.remove()
@@ -1857,7 +1854,6 @@ function agregarMensaje(rol, texto) {
     d.append(b)
   }
   $('#mensajes').append(d)
-  d.scrollIntoView({ block: 'end' })
   return d
 }
 
@@ -2009,13 +2005,17 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
   $('#enviar').disabled = true
   const prog = document.createElement('div')
   prog.className = 'progreso'
+  prog.setAttribute('role', 'status')
+  prog.textContent = 'Pensando…'
   $('#mensajes').append(prog)
+  abajoChat.ya()
+  // Un solo renglón que se va cambiando (1.54.1); un error se queda a la vista.
   const linea = (t, clase = '') => {
+    if (clase !== 'error') return void (prog.textContent = t)
     const d = document.createElement('div')
-    d.className = clase
+    d.className = 'progreso error'
     d.textContent = t
-    prog.append(d)
-    d.scrollIntoView({ block: 'end' })
+    prog.before(d)
   }
   try {
     const r = await fetch(`/api/conversaciones/${convActual}/preguntar`, {
@@ -2039,6 +2039,7 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
         if (!dato) continue
         const ev = JSON.parse(dato.slice(6))
         if (ev.tipo === 'parcial') {
+          prog.hidden = !ev.reiniciar
           borrador.poner(ev)
           alParcial(ev.reiniciar ? null : borrador.texto)
           continue
@@ -2055,6 +2056,7 @@ async function enviarPregunta(texto, listos = [], { voz = false, fondo = false, 
     linea(`Error: ${err.message}`, 'error')
   } finally {
     borrador.quitar()
+    prog.remove()
     ocupado = false
     $('#enviar').disabled = subiendoAdjuntos()
     refrescarYo()
@@ -2083,7 +2085,6 @@ const borrador = {
       this.pendiente = false
       if (!this.div) return
       this.div.innerHTML = md(this.texto)
-      this.div.scrollIntoView({ block: 'end' })
     }, 60)
   },
   quitar() {
@@ -2106,23 +2107,10 @@ function botonOtraVez(msj, texto) {
   msj.append(b)
 }
 
-const NOMBRES_RUTA = {
-  guardada: 'Respuesta guardada por la empresa (sin IA, no gasta)',
-  directa: 'Respuesta directa del obrero',
-  herramientas: 'Obrero con herramientas',
-  cabeza: 'La cabeza reparte el trabajo',
-  sin_modelo: 'Respuesta rápida (sin IA, no gasta)',
-  asistente: 'Asistente: con su conversación reciente',
-  asistente_fondo: 'Asistente: a fondo (copia de solo lectura)',
-}
 function manejarEvento(ev, linea, alResponder = () => {}) {
-  if (ev.tipo === 'estado') linea(ev.texto)
-  else if (ev.tipo === 'ruta') linea(`Ruta: ${NOMBRES_RUTA[ev.ruta] || ev.ruta}`, 'ruta')
-  else if (ev.tipo === 'plan') {
-    if (ev.nota) linea(ev.nota)
-    ev.tareas.forEach((t) => linea(`Tarea ${t.n} [${t.grupos.join(', ') || 'sin herramientas'}]: ${t.objetivo.slice(0, 160)}`))
-  } else if (ev.tipo === 'herramienta') {
-    linea(`  · obrero ${ev.tarea} → ${ev.nombre} ${ev.args}`)
+  const frase = fraseDeAvance(ev)
+  if (frase) linea(frase)
+  if (ev.tipo === 'herramienta') {
     if (usaSuNavegador(ev)) navSolo()
   }
   else if (ev.tipo === 'aprobacion') pedirSi(ev)
@@ -2137,6 +2125,7 @@ function manejarEvento(ev, linea, alResponder = () => {}) {
     for (const p of propuestasPendientes.splice(0)) pintarPropuesta(p)
   }
   else if (ev.tipo === 'uso') {
+    if (!(ev.usd > 0)) return // con el plan no cuesta: no hay nada que decir
     const d = document.createElement('div')
     d.className = 'uso'
     d.textContent = `Costo de esta pregunta: ${ev.usd} USD · hoy: ${ev.hoy} USD`
@@ -4107,6 +4096,11 @@ $('#wa-img').addEventListener('click', (e) => {
   api('POST', `/api/whatsapp/${waId()}/clic`, { x, y }).catch(() => {})
 })
 // ---------- admin: puestos ----------
+// Quién consulta el punto de venta: a quien ya lo tiene por otro lado (admin, su puesto) no se le quita desde aquí.
+const chipsPv = (personas) => personas.map((x) => {
+  const fijo = x.por && x.por !== 'persona'
+  return `<button type="button" class="chip${x.por ? ' si' : ''}${fijo ? ' fijo' : ''}" data-persona="${x.id}" aria-pressed="${!!x.por}"${fijo ? ' disabled' : ''}>${esc(x.nombre)}${{ admin: ' (admin)', puesto: ' (por su puesto)', todos: ' (todos)' }[x.por] || ''}</button>`
+}).join('')
 async function adminPuestos(c) {
   const [d, pv] = await Promise.all([api('GET', '/api/admin/puestos'), api('GET', '/api/admin/punto-venta').catch(() => null)])
   const grupo = (titulo, tipo, opciones, elegidos, vacio) => `
@@ -4124,8 +4118,9 @@ async function adminPuestos(c) {
       <form id="f-puesto" class="fila"><input name="nombre" placeholder="Nombre del puesto" required><input name="descripcion" placeholder="Descripción">
         <label><input type="checkbox" name="whatsapp" checked> usa WhatsApp</label><button class="primario">Crear</button></form></div>
     ${pv ? `<div class="tarjeta" id="tarjeta-pv"><h3>Punto de venta <span class="etiqueta">${pv.conectado ? 'Conectado' : 'Sin conectar'}</span></h3>
-      <p class="tenue">Para que la IA pueda contestar de ventas, cortes e inventario. Solo lee: nunca cambia nada. ${pv.conectado ? `Marca «${esc(pv.nombre)}» en «Apps de la empresa» de cada puesto que deba verlo.` : 'Pega aquí la llave de lectura; se guarda cifrada en el servidor.'}</p>
-      <form id="f-pv" class="fila"><input name="llave" type="password" autocomplete="off" placeholder="${pv.conectado ? 'Cambiar la llave' : 'Llave de lectura'}" aria-label="Llave de lectura del punto de venta" required><button class="${pv.conectado ? '' : 'primario'}">${pv.conectado ? 'Cambiar' : 'Conectar'}</button></form><p id="pv-nota" class="tenue" role="status"></p></div>` : ''}
+      <p class="tenue">Para que la IA pueda contestar de ventas, cortes e inventario. Solo lee: nunca cambia nada. ${pv.conectado ? `Toca a cada persona que deba verlo; o, para todo un puesto, marca «${esc(pv.nombre)}» en sus «Apps de la empresa».` : 'Pega aquí la llave de lectura; se guarda cifrada en el servidor.'}</p>
+      <form id="f-pv" class="fila"><input name="llave" type="password" autocomplete="off" placeholder="${pv.conectado ? 'Cambiar la llave' : 'Llave de lectura'}" aria-label="Llave de lectura del punto de venta" required><button class="${pv.conectado ? '' : 'primario'}">${pv.conectado ? 'Cambiar' : 'Conectar'}</button></form><p id="pv-nota" class="tenue" role="status"></p>
+      ${pv.conectado ? `<div class="puesto-grupo"><small class="tenue">Quién lo puede consultar</small><div class="chips" id="pv-personas">${chipsPv(pv.personas)}</div></div>` : ''}</div>` : ''}
     ${
       d.puestos
         .map(
@@ -4153,6 +4148,18 @@ async function adminPuestos(c) {
     try {
       await api('POST', '/api/admin/punto-venta', { llave: new FormData(e.target).get('llave') })
       abrirAdmin('puestos')
+    } catch (err) {
+      $('#pv-nota', c).textContent = err.message
+      b.disabled = false
+    }
+  })
+  $('#pv-personas', c)?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-persona]')
+    if (!b || b.disabled) return
+    b.disabled = true
+    try {
+      const r = await api('POST', '/api/admin/punto-venta/persona', { usuario_id: Number(b.dataset.persona), dar: !b.classList.contains('si') })
+      $('#pv-personas', c).innerHTML = chipsPv(r.personas)
     } catch (err) {
       $('#pv-nota', c).textContent = err.message
       b.disabled = false

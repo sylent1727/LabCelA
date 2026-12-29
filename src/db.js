@@ -181,6 +181,13 @@ CREATE TABLE IF NOT EXISTS puesto_conectores (
   PRIMARY KEY (puesto_id, conector_id)
 );
 
+-- Una app para UNA persona, sin puesto (1.54.1).
+CREATE TABLE IF NOT EXISTS usuario_conectores (
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  conector_id INTEGER NOT NULL REFERENCES conectores(id) ON DELETE CASCADE,
+  PRIMARY KEY (usuario_id, conector_id)
+);
+
 -- Último resumen de WhatsApp por puesto (para no rehacerlo en cada inicio de sesión).
 CREATE TABLE IF NOT EXISTS wa_resumenes (
   puesto_id INTEGER PRIMARY KEY REFERENCES puestos(id) ON DELETE CASCADE,

@@ -3,6 +3,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { ESQUELETO } from './whatsapp-pagina.js'
 
 const DIAS = 2
 const MAX_TOTAL = 1024 ** 3 // 1 GB entre todos: se van los más viejos
@@ -102,89 +103,145 @@ export const marcarMensaje = (p, id) =>
   }, id)
 
 // Foto o sticker del mensaje marcado, ya en buena calidad: antes de bajarla, WhatsApp enseña una miniatura borrosa (data:).
-export const traerImagen = (p, esperaMs = 15000) =>
-  p.evaluate(
-    async ({ sel, esperaMs }) => {
-      const fin = Date.now() + esperaMs
-      let pedida = false
-      while (Date.now() < fin) {
-        const f = document.querySelector(sel)
-        if (!f) return null
-        const bajar = f.querySelector('[data-icon*="download"]')
-        if (bajar && !pedida) {
-          pedida = true
-          ;(bajar.closest('button, [role="button"]') || bajar).click()
-        }
-        const img = [...f.querySelectorAll('img')].filter((i) => i.src.startsWith('blob:') && i.naturalWidth >= 60).sort((a, b) => b.naturalWidth - a.naturalWidth)[0]
-        if (img && !bajar) {
-          const datos = await fetch(img.src).then((r) => r.blob()).catch(() => null)
-          if (datos?.size)
-            return await new Promise((ok) => {
-              const l = new FileReader()
-              l.onload = () => ok(String(l.result).split(',')[1])
-              l.onerror = () => ok(null)
-              l.readAsDataURL(datos)
-            })
-        }
-        await new Promise((r) => setTimeout(r, 200))
+// Se mira por ratitos: si ceder() dice que alguien más espera, regresa 'cede' y se pide otra vez luego.
+export async function traerImagen(p, esperaMs = 15000, ceder = () => false) {
+  const fin = Date.now() + esperaMs
+  while (Date.now() < fin) {
+    const r = await p.evaluate(async (sel) => {
+      const f = document.querySelector(sel)
+      if (!f) return { nada: true }
+      const bajar = f.querySelector('[data-icon*="download"], [aria-label^="Descargar" i], [aria-label^="Download" i]')
+      if (bajar && !f.hasAttribute('data-labcel-pedida')) {
+        f.setAttribute('data-labcel-pedida', '1')
+        ;(bajar.closest('button, [role="button"]') || bajar).click()
       }
-      return null
-    },
-    { sel: FILA, esperaMs },
-  )
+      const img = [...f.querySelectorAll('img')].filter((i) => i.src.startsWith('blob:') && i.naturalWidth >= 60).sort((x, y) => y.naturalWidth - x.naturalWidth)[0]
+      if (!img || (bajar && img.naturalWidth < 300)) return null
+      const datos = await fetch(img.src).then((x) => x.blob()).catch(() => null)
+      if (!datos?.size) return null
+      return new Promise((ok) => {
+        const l = new FileReader()
+        l.onload = () => ok({ datos: String(l.result).split(',')[1] })
+        l.onerror = () => ok(null)
+        l.readAsDataURL(datos)
+      })
+    }, FILA)
+    if (r?.nada) return null
+    if (r) return r.datos
+    if (ceder()) return 'cede'
+    await p.waitForTimeout(200)
+  }
+  return null
+}
 
-// Video, audio o archivo del mensaje marcado: lo baja con el botón de WhatsApp y devuelve la descarga de Playwright.
-// Si no encuentra cómo, el error lleva `pistas` (solo nombres de iconos y opciones del menú, nada de la plática).
-export async function traerArchivo(p, tipo, { esperaMs = 60000 } = {}) {
+const soloLetras = (t) => String(t || '').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+
+// Video, audio o archivo del mensaje marcado (1.53.2; 1.54.1): prueba, en orden, el botón del archivo, los botones que salgan
+// después («Descargar», «Guardar como»), el menú del mensaje y el visor. Regresa { descarga: promesa de la descarga }: si
+// ceder() dice que alguien más espera y WhatsApp ya la está bajando, no se queda ocupando la página.
+// Si no se puede, el error lleva `pistas` (la forma de lo que se vio, nada de lo que dice la plática).
+export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => false } = {}) {
   const fila = p.locator(FILA).first()
-  const descarga = p.waitForEvent('download', { timeout: esperaMs }).catch(() => null)
-  const opcion = () => p.getByText(RX_BAJAR).filter({ visible: true }).last()
-  const visible = (l, ms) => l.waitFor({ state: 'visible', timeout: ms }).then(() => true, () => false)
-  const medio = fila.locator('img, video, [data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]').first()
-  const sobre = (await medio.count()) ? medio : fila
   const pistas = []
+  const visible = (l, ms) => l.waitFor({ state: 'visible', timeout: ms }).then(() => true, () => false)
+  const nombre = tipo === 'archivo' ? await fila.evaluate((f) => {
+    const t = f.querySelector('[title^="Descargar" i], [title^="Download" i]')?.getAttribute('title') || [...f.querySelectorAll('span, div')].map((x) => (x.childElementCount ? '' : x.textContent.trim())).find((x) => /\.\w{2,5}$/.test(x)) || ''
+    return t.replace(/^(descargar|download)\s*/i, '').replace(/^["«“]|["»”]$/g, '')
+  }).catch(() => '') : ''
+  const esEsta = (d) => !nombre || soloLetras(d.suggestedFilename()) === soloLetras(nombre)
 
-  if (tipo === 'archivo') {
-    const boton = fila.locator('[role="button"][title^="Descargar" i], [role="button"][title^="Download" i], button[title^="Descargar" i], button[title^="Download" i], [title^="Descargar" i], [title^="Download" i], [aria-label^="Descargar" i], [aria-label^="Download" i]').first()
-    if (await boton.count()) {
-      await boton.click({ timeout: 5000 }).catch(() => {})
-      const d = await descarga
-      if (d) return d
-      throw new Error('WhatsApp no entregó el archivo. Si es viejo, puede que ya no esté en el teléfono.')
+  // Puede bajar desde esta página o desde una que WhatsApp abra solo para eso.
+  let buena = null
+  let otra = null
+  let avisar = () => {}
+  const alBajar = (d) => (esEsta(d) ? ((buena ||= d), avisar(d)) : (otra ||= d))
+  const alAbrir = (pg) => pg.on('download', alBajar)
+  p.on('download', alBajar)
+  p.context().on('page', alAbrir)
+  const soltar = () => (p.off('download', alBajar), p.context().off('page', alAbrir))
+  const esperar = async (ms) => {
+    for (const fin = Date.now() + ms; Date.now() < fin && !buena; ) await p.waitForTimeout(100)
+    return buena || otra
+  }
+  const cerrarEmergente = async () => {
+    if (await p.locator('[role="dialog"], [role="application"], [role="menu"], [data-animate-media-viewer]').filter({ visible: true }).count()) await p.keyboard.press('Escape') // sin nada abierto, Escape cierra el chat
+  }
+  // Un «Descargar» fuera de la plática: del visor, de un aviso o de un menú.
+  const afuera = p.locator('[data-icon*="download"], [aria-label="Descargar" i], [aria-label="Download" i], [title="Descargar" i], [title="Download" i]').or(p.getByText(RX_BAJAR)).filter({ visible: true }).and(p.locator(':not(#main [role="row"] *):not(#pane-side *):not(#side *)')).last()
+  const forma = async () => {
+    pistas.push(await fila.evaluate(ESQUELETO).catch(() => ''))
+    for (const d of await p.locator('[role="dialog"], [role="application"], [role="menu"]').filter({ visible: true }).all()) pistas.push('abierto: ' + (await d.evaluate(ESQUELETO).catch(() => '')).slice(0, 400))
+  }
+  const intentar = async (ms) => {
+    if (await esperar(ms)) return true
+    if (await afuera.count()) {
+      await afuera.click({ timeout: 3000 }).catch(() => {})
+      if (await esperar(ms)) return true
+    }
+    return false
+  }
+  const pasos = []
+  if (tipo === 'archivo')
+    pasos.push(async () => {
+      const boton = fila.locator('[title^="Descargar" i], [title^="Download" i], [aria-label^="Descargar" i], [aria-label^="Download" i], [data-icon*="download"]').first()
+      const ficha = fila.locator('button, [role="button"]').filter({ hasText: /\.\w{2,5}\b|\d\s?[km]?b\b/i }).last()
+      const cual = (await boton.count()) ? boton : ficha
+      if (!(await cual.count())) return false
+      await cual.click({ timeout: 4000 }).catch(() => {})
+      return intentar(6000)
+    })
+  const menu = (abrir) => async () => {
+    await abrir().catch(() => {})
+    const opcion = p.getByText(RX_BAJAR).filter({ visible: true }).last()
+    if (!(await visible(opcion, 1500))) return false
+    await opcion.click({ timeout: 3000 }).catch(() => {})
+    return intentar(6000)
+  }
+  let sobre = fila
+  for (const s of ['img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
+    const l = fila.locator(s).first()
+    if (await l.count()) {
+      sobre = l
+      break
     }
   }
-  const menuAbierto = () => p.locator('[role="application"], [role="menu"]').filter({ visible: true }).count()
-  for (const abrir of [
-    async () => {
+  pasos.push(
+    menu(async () => {
       await sobre.hover({ timeout: 3000, force: true })
       const flecha = fila.locator('[data-icon*="chevron"], [data-icon*="down-context"], [aria-label*="menú" i], [aria-label*="context menu" i]').last()
       if (await visible(flecha, 1200)) await flecha.click({ timeout: 3000 })
-    },
-    () => sobre.click({ button: 'right', timeout: 3000, force: true }),
-  ]) {
-    await abrir().catch(() => {})
-    if (await visible(opcion(), 1500)) {
-      await opcion().click({ timeout: 3000 })
-      const d = await descarga
-      if (d) return d
-      throw new Error('WhatsApp no terminó de bajarlo. Inténtalo otra vez en un momento.')
+    }),
+    menu(() => sobre.click({ button: 'right', timeout: 3000, force: true })),
+  )
+  if (tipo === 'video')
+    pasos.push(async () => {
+      await sobre.click({ timeout: 3000, force: true }).catch(() => {}) // el visor: ahí el botón siempre está a la vista
+      return (await visible(afuera, 3000)) && intentar(6000)
+    })
+
+  let queda = false // la descarga sigue mientras se atiende otra cosa
+  try {
+    for (const paso of pasos) {
+      if (await paso()) return { descarga: Promise.resolve(buena || otra) }
+      await forma()
+      await cerrarEmergente().catch(() => {})
     }
-    if (await menuAbierto()) {
-      pistas.push(...(await p.locator('[role="application"] li, [role="menu"] [role="menuitem"]').allInnerTexts().catch(() => [])).map((t) => t.trim().slice(0, 25)))
-      await p.keyboard.press('Escape') // solo con un menú abierto: sin él, Escape cierra el chat
+    // Los archivos grandes tardan: WhatsApp primero los trae del teléfono y al final los entrega.
+    const fin = Date.now() + (tipo === 'archivo' ? esperaMs - 20000 : 5000)
+    while (Date.now() < fin) {
+      if (await esperar(500)) return { descarga: Promise.resolve(buena || otra) }
+      if (nombre && ceder()) {
+        queda = true
+        return {
+          descarga: new Promise((ok, mal) => {
+            avisar = ok
+            setTimeout(() => mal(new Error('WhatsApp no entregó el archivo. Inténtalo otra vez en un momento.')), esperaMs).unref()
+          }).finally(soltar),
+        }
+      }
     }
+  } finally {
+    if (!queda) soltar()
   }
-  if (tipo === 'video') {
-    // El visor de WhatsApp: ahí el botón de descargar siempre está a la vista.
-    await sobre.click({ timeout: 3000, force: true }).catch(() => {})
-    const boton = p.locator('[data-icon*="download"], [aria-label="Descargar" i], [aria-label="Download" i], [title="Descargar" i], [title="Download" i]').filter({ visible: true }).and(p.locator(':not(#main *)')).first()
-    if (await visible(boton, 3000)) {
-      await boton.click({ timeout: 3000 }).catch(() => {})
-      const d = await descarga
-      await p.keyboard.press('Escape')
-      if (d) return d
-    }
-  }
-  pistas.unshift(...(await fila.locator('[data-icon]').evaluateAll((l) => l.map((x) => x.getAttribute('data-icon'))).catch(() => [])))
-  throw Object.assign(new Error('No encontré cómo descargarlo de WhatsApp; ábrelo en «Ver la página completa».'), { pistas: [...new Set(pistas)].slice(0, 40) })
+  throw Object.assign(new Error('WhatsApp no entregó el archivo. Si es viejo, puede que ya no esté en el teléfono.'), { pistas: [...new Set(pistas.filter(Boolean))].slice(0, 8) })
 }

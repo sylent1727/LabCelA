@@ -156,7 +156,10 @@ pre { background: var(--fondo); border: 1px solid var(--borde); padding: .6rem; 
 .msj.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--borde); }
 .msj p { margin: .3rem 0; }
 .progreso { align-self: flex-start; font-size: .85em; color: var(--tenue); display: grid; gap: .15rem; max-width: min(52rem, 100%); overflow-wrap: anywhere; }
-.progreso .ruta { font-weight: 600; }
+.progreso[hidden] { display: none; }
+.progreso[role="status"] { animation: avance 1.6s ease-in-out infinite; }
+@keyframes avance { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .progreso[role="status"] { animation: none; } }
 .aprobar-contenido { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; border-left: 2px solid var(--acento); padding-left: .7rem; }
 .aprobar { align-self: flex-start; border: 1px solid var(--acento); background: var(--acento-claro); border-radius: var(--radio); padding: .7rem .9rem; display: grid; gap: .5rem; max-width: 40rem; }
 .uso { align-self: flex-start; font-size: .78em; color: var(--tenue); }
@@ -346,7 +349,13 @@ a { color: var(--acento); }
 .wa-acciones button { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--wa-fondo) 80%, transparent); color: var(--wa-tenue); }
 .wa-acciones button:hover { background: var(--wa-activa); color: var(--texto); }
 .wa-acciones svg { width: 18px; height: 18px; }
-.wa-emojis, .wa-stickers { position: fixed; inset: auto; margin: 0; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }
+.wa-arroba { width: min(22rem, calc(100vw - 16px)); max-height: min(20rem, 50vh); overflow: auto; padding: .3rem; border-radius: 12px; }
+.wa-arroba button { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .4rem .5rem; border: 0; border-radius: 8px; background: none; text-align: left; }
+.wa-arroba button[aria-selected="true"], .wa-arroba button:hover { background: var(--wa-activa, var(--fondo)); }
+.wa-arroba .wa-cara { position: static; flex: none; }
+.wa-arroba button > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-arroba p { margin: .3rem .5rem; font-size: .88em; }
+.wa-emojis, .wa-stickers, .wa-arroba { position: fixed; inset: auto; margin: 0; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); }
 .wa-emojis { padding: .3rem .4rem; border-radius: 999px; }
 .wa-emojis button { padding: .15rem .3rem; border: 0; border-radius: 50%; background: none; font-size: 1.5rem; line-height: 2.1rem; }
 .wa-emojis button:hover { background: var(--wa-activa, var(--fondo)); }

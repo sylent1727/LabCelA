@@ -22,6 +22,7 @@ import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, f
 import { registrar } from './db.js'
 import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
+import { PREGUNTA_DE_VENTAS, PUNTO_VENTA } from './punto-venta.js'
 import { puedeSeccion } from './secciones.js'
 
 const TURNOS_RECIENTES = 6
@@ -382,6 +383,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
       system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('whatsapp') && puestosWa(usuario).length ? '; si es algo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos), búscalo PRIMERO en WhatsApp: whatsapp_chats con «buscar» para hallar el grupo y whatsapp_leer con «dias»; suma solo lo que diga y entrega el detalle por fecha' : ''}${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
+    if (usa('apis')) await conectores.listas(usuario)
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
       const propios = asistentesDe(db, usuario)
@@ -419,6 +421,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     // Usar una app de la PC (abrir, mirar, clic, escribir, volver a mirar) lleva más pasos que el tope de ahorro.
     if (usa('pc')) maxPasos = Math.max(maxPasos, MAX_PASOS_OBRERO)
+    // Consultar una app es buscar el dato y decirlo: no necesita pensar mucho (la suma la hace api_sumar, no el modelo).
+    const soloApis = tarea.grupos.length > 0 && tarea.grupos.every((g) => g === 'apis') && !programada
     const usadas = new Set()
     const consultados = new Set()
     let avisadoWeb = false
@@ -427,7 +431,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       if (programada?.parar()) { motivoFin = 'La persona detuvo la tarea'; break }
       if (programada && gasto >= programada.tope) { motivoFin = 'Se llegó al tope de gasto de esta tarea'; break }
       if (programada) emitir({ tipo: 'estado', texto: `Paso ${paso + 1}…` })
-      const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000, alTexto })
+      const r = await obrero.chat({ system, mensajes, herramientas, maxTokens: 3000, alTexto, ...(soloApis && { pronto: true }) })
       gasto += anotar(usuario, conversacionId, 'obrero', r)
       if (!r.llamadas.length && !avisado && paso + 1 < maxPasos && (usa('navegador') || usa('pc') || usa('whatsapp')) && pidePermisoPorEscrito(r.texto, tarea.peticion || tarea.objetivo)) {
         avisado = true
@@ -605,6 +609,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     let respuestaTriaje = ''
     if (ahorro && !tarea && !adjuntos.length && (puestosWa(usuario).length || gruposWa(usuario).length) && PREGUNTA_DE_GRUPO(texto)) {
       ruta = { ruta: 'herramientas', grupos: ['whatsapp', 'conocimiento'], skills: [] }
+    } else if (ahorro && !tarea && !adjuntos.length && !fondo && PREGUNTA_DE_VENTAS(texto) && appsDe(usuario).some((c) => c.base_url === PUNTO_VENTA.base_url)) {
+      ruta = { ruta: 'herramientas', grupos: ['apis'], skills: [] }
     } else if (tarea || (modoActual() !== 'siempre_cabeza' && !fondo)) {
       emitir({ tipo: 'estado', texto: ahorro ? 'Pensando…' : 'Clasificando…' })
       try {
@@ -613,6 +619,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
           mensajes: [{ rol: 'user', texto: entrada }],
           maxTokens: ahorro ? 900 : 200,
           esquemaJson: true,
+          pronto: true,
           // En ahorro el triaje contesta lo simple: su "respuesta" se va mostrando mientras llega.
           ...(ahorro ? { alTexto: campoEnVivo('respuesta', vivo) } : {}),
         })

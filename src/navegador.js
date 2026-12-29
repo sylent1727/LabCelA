@@ -92,7 +92,9 @@ export function crearGestorNavegador({ carpetaDatos, canal = 'msedge', rutaEjecu
         // Las sesiones de WhatsApp trabajan en UNA página (1.53.2): Edge abre sola su pestaña de «Descargas» al bajar algo, y
         // seguir en ella dejaba al puesto sin WhatsApp hasta que volvía a cargar.
         const interna = () => /^(edge|chrome):/.test(nueva.url())
-        if (usuario.unaPagina || interna()) return void nueva.close().catch(() => {})
+        if (interna()) return void nueva.close().catch(() => {})
+        // Un archivo puede bajar en una página que se abre solo para eso (1.54.1): cerrarla al instante cortaba la descarga.
+        if (usuario.unaPagina) return void setTimeout(() => nueva.close().catch(() => {}), 4000).unref()
         const antes = n.pagina
         nueva.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {}).then(() => {
           if (!interna()) return

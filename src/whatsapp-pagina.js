@@ -1,0 +1,49 @@
+// Lo que LabCel necesita saber de la página de WhatsApp Web sin depender del nombre de sus iconos (1.54.1): WhatsApp los quitó.
+
+// Se ejecuta en la página: deja a mano window.__labcel.paloma(elemento) = '' | espera | enviado | entregado | leido.
+export const AYUDAS = () => {
+  if (window.__labcel) return
+  const plano = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+  const DICE = { leido: 'leido', read: 'leido', visto: 'leido', reproducido: 'leido', entregado: 'entregado', delivered: 'entregado', enviado: 'enviado', sent: 'enviado', pendiente: 'espera', pending: 'espera' }
+  window.__labcel = {
+    paloma(f, salta = () => false) {
+      const todos = [...f.querySelectorAll('[data-icon], [aria-label], svg title')].filter((x) => !salta(x))
+      for (const x of todos) {
+        const d = DICE[plano(x.getAttribute('aria-label'))]
+        if (d) return d
+      }
+      for (const x of todos) {
+        const n = x.dataset?.icon || (x.nodeName.toLowerCase() === 'title' ? x.textContent : '')
+        if (/(^|[-_])(time|pending|clock)$/.test(n) && /msg|status|ic-/.test(n)) return 'espera'
+        if (!/check(-ack|-light)?$/.test(n) || /circle|box/.test(n)) continue
+        if (!/dbl|double|all|read/.test(n)) return 'enviado'
+        const [r, , b] = (getComputedStyle(x.closest('svg, span') || x).color.match(/\d+/g) || []).map(Number)
+        return /ack|read/.test(n) || b > r + 70 ? 'leido' : 'entregado'
+      }
+      return ''
+    },
+  }
+}
+
+// La forma de un pedazo de la página SIN nada de lo que dice (ni nombres, ni textos, ni archivos): para la bitácora, cuando
+// WhatsApp cambia algo y hay que saber cómo quedó.
+export const ESQUELETO = (n) => {
+  const CONOCIDAS = /^(descargar|download|leido|entregado|enviado|pendiente|read|delivered|sent|pending|reaccionar|react|menu|reenviar|sticker|stickers|emojis|emoji|gif|abrir|open|reproducir|play|cancelar|cerrar|close|guardar|favoritos|recientes|enviar|mensaje|selector|buscar|adjuntar|video|foto|imagen)$/
+  const palabra = (t) => {
+    const w = String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().split(/[^a-z]+/)[0]
+    return CONOCIDAS.test(w) ? w : '?'
+  }
+  const forma = (e, h) => {
+    const t = e.nodeName.toLowerCase()
+    if (t === 'path' || h > 14) return ''
+    if (t === 'title') return `<${/^[\w-]{1,40}$/.test(e.textContent) ? e.textContent : '?'}>`
+    let s = ''
+    for (const k of ['role', 'data-icon', 'data-testid']) if (/^[\w -]{1,40}$/.test(e.getAttribute(k) || '')) s += `[${k}=${e.getAttribute(k)}]`
+    for (const k of ['aria-label', 'title']) if (e.getAttribute(k)) s += `[${k}~${palabra(e.getAttribute(k))}]`
+    if (/^(img|video|canvas)$/.test(t)) s += `(${String(e.src || '').split(/[:/]+/).slice(0, 2).join(':').replace(/^data:.*/, 'data').replace(/^blob:.*/, 'blob')} ${e.clientWidth}x${e.clientHeight})`
+    const hijos = [...e.children].map((x) => forma(x, h + 1)).filter(Boolean)
+    if (!s && !/^(button|svg|a)$/.test(t)) return hijos.length > 1 ? `{${hijos.join(' ')}}` : hijos[0] || ''
+    return `${t}${s}${hijos.length ? `{${hijos.join(' ')}}` : ''}`
+  }
+  return n ? forma(n, 0).slice(0, 800) : ''
+}

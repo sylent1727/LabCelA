@@ -8,7 +8,7 @@ const plano = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g
 // «total», «sucursal.nombre» o «productos.precio» (una lista dentro del registro): siempre regresa una lista de valores.
 const valores = (o, campo) => String(campo).split('.').reduce((l, k) => l.flatMap((x) => (x && typeof x === 'object' ? (Array.isArray(x[k]) ? x[k] : [x[k]]) : [])), [o]).filter((x) => x !== undefined && x !== null)
 const numero = (x) => (typeof x === 'number' ? x : typeof x === 'string' && /^-?\$?\s?-?[\d,]*\.?\d+$/.test(x.trim()) ? Number(x.replace(/[$,\s]/g, '')) : NaN)
-const camposDe = (o, antes = '', nivel = 0) => Object.entries(o || {}).flatMap(([k, v]) => {
+export const camposDe = (o, antes = '', nivel = 0) => Object.entries(o || {}).flatMap(([k, v]) => {
   const x = Array.isArray(v) ? v[0] : v
   return x && typeof x === 'object' && nivel < 2 ? camposDe(x, `${antes}${k}.`, nivel + 1) : [antes + k]
 })
@@ -38,9 +38,23 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
       .prepare(
         `SELECT c.* FROM conectores c WHERE c.para_todos = 1
            OR c.id IN (SELECT pc.conector_id FROM puesto_conectores pc JOIN puesto_miembros pm ON pm.puesto_id = pc.puesto_id WHERE pm.usuario_id = ?)
+           OR c.id IN (SELECT conector_id FROM usuario_conectores WHERE usuario_id = ?)
          ORDER BY c.nombre`,
       )
-      .all(usuario.id)
+      .all(usuario.id, usuario.id)
+  }
+
+  // Lo que conviene saber de una app sin que la IA lo tenga que averiguar cada vez (1.54.1), p. ej. sus sucursales. Se
+  // refresca cada 6 horas; si falla, la app sirve igual y se reintenta a los 5 minutos.
+  const notas = new Map() // base_url -> { traer, texto, hasta, yendo }
+  function refrescar(c) {
+    const n = c.credencial && notas.get(c.base_url)
+    if (!n || n.yendo || Date.now() < n.hasta) return n?.yendo
+    n.yendo = Promise.resolve().then(() => n.traer((ruta) => llamar(c, { ruta }))).then(
+      (t) => ((n.texto = String(t || '').slice(0, 6000)), (n.hasta = Date.now() + 6 * 3600e3)),
+      () => (n.hasta = Date.now() + 300e3),
+    ).finally(() => (n.yendo = null))
+    return n.yendo
   }
 
   async function llamar(c, { metodo = 'GET', ruta = '/', cuerpo }) {
@@ -181,13 +195,21 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
       return partes.join('\n')
     },
     esEscritura: (metodo) => String(metodo || 'GET').toUpperCase() !== 'GET',
+    anotar: (base_url, traer) => notas.set(base_url, { traer, texto: '', hasta: 0, yendo: null }),
+    olvidarNota: (base_url) => notas.has(base_url) && Object.assign(notas.get(base_url), { texto: '', hasta: 0 }),
+    // Espera un poco a que estén las notas (solo la primera vez).
+    listas: (usuario, ms = 4000) => {
+      const van = de(usuario).filter((c) => !notas.get(c.base_url)?.texto).map(refrescar).filter(Boolean)
+      return van.length ? Promise.race([Promise.all(van), new Promise((r) => setTimeout(r, ms).unref())]) : Promise.resolve()
+    },
     // Para el system del obrero cuando su tarea usa el grupo «apis».
     textoPara(usuario) {
       return de(usuario)
-        .map((c) => `### App «${c.nombre}»${c.escritura ? '' : ' (solo lectura)'}\n${c.descripcion}\n${recortar(c.documentacion, 3000)}`)
+        .map((c) => `### App «${c.nombre}»${c.escritura ? '' : ' (solo lectura)'}\n${c.descripcion}\n${recortar(c.documentacion, 3000)}${notas.get(c.base_url)?.texto ? `\n${notas.get(c.base_url).texto}` : ''}`)
         .join('\n\n')
     },
     indicePara(usuario) {
+      de(usuario).forEach(refrescar) // de una vez, mientras se clasifica la pregunta
       return de(usuario)
         .map((c) => `- ${c.nombre}: ${c.descripcion.slice(0, 160)}`)
         .join('\n')

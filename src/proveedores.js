@@ -50,9 +50,9 @@ export function proveedorCodexVentanas({ ventanas, agente, timeoutMs = 180000 })
   const p = proveedorCodex({
     modo: 'exec',
     timeoutMs,
-    ejecutar: async (_comando, args, { timeout, imagenes = [], auto }) => {
+    ejecutar: async (_comando, args, { timeout, imagenes = [], auto, pronto }) => {
       if (!ventanas) throw new Error('No hay servidor de ventanas para Codex')
-      const orden = { tipo: 'codex', prompt: args.at(-1), ...(imagenes.length ? { imagenes } : {}), ...(auto ? { ligero: true } : {}) } // ligero: tarea sin nadie esperando, con el modelo chico
+      const orden = { tipo: 'codex', prompt: args.at(-1), ...(imagenes.length ? { imagenes } : {}), ...(auto ? { ligero: true } : pronto ? { pronto: true } : {}) } // ligero: tarea sin nadie esperando, con el modelo chico
       const r = await ventanas.pedirAgente(agente, orden, (timeout || timeoutMs) + 15000)
       return { stdout: taparSecretos(String(r.texto || '')) } // por si leyó algo con llaves o contraseñas
     },
