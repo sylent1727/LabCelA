@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { adjuntar } from './whatsapp-adjuntar.js'
-import { crearAlmacenMedios, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
+import { crearAlmacenMedios, ENCIMA, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
 import { citar, etiquetar, leerPersonas, quitarCita, REACCIONES, reaccionar } from './whatsapp-responder.js'
 import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
 import { AYUDAS, ESQUELETO } from './whatsapp-pagina.js'
@@ -239,7 +239,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           if (!(await abiertoEs(p, ultimo))) return // alguien ya abrió el suyo
           const fila = previo && conLlave(id, await leerLista(p, 40)).find((x) => x.chat === previo)
           if (fila && !fila.noLeidos && (await abrirDeLista(p, id, previo))) return
-          if (!(await p.locator('[role="dialog"], [role="menu"], [role="application"]').filter({ visible: true }).count())) await p.keyboard.press('Escape')
+          if (!(await p.locator(ENCIMA).filter({ visible: true }).count())) await p.keyboard.press('Escape')
         }, 2)
     } catch {} // es solo un adelanto: se abre como siempre
     adelantando.delete(id)

@@ -91,8 +91,8 @@ export function crearAlmacenMedios(raiz) {
 }
 
 // Lo que WhatsApp abre encima (menús, visor, avisos). La barra de reacciones de un mensaje también dice ser menú, pero sale solo
-// con pasar el ratón: con ella a la vista, Escape cierra el CHAT (1.56).
-export const ENCIMA = ['[role="dialog"]', '[role="application"]', '[role="menu"]', '[data-animate-media-viewer]'].map((s) => `${s}:not(#main [role="row"] *)`).join(', ')
+// con pasar el ratón: con ella a la vista, Escape cierra el CHAT (1.56). Igual el letrero del mensaje fijado, que está siempre (1.56.2).
+export const ENCIMA = ['[role="dialog"]', '[role="application"]', '[role="menu"]', '[data-animate-media-viewer]'].map((s) => `${s}:not(#main [role="row"] *):not(:has([data-testid="conversation-subheader"]))`).join(', ')
 const conTope = (promesa, ms, texto) => {
   let t
   return Promise.race([promesa, new Promise((_, mal) => (t = setTimeout(() => mal(new Error(texto)), ms)))]).finally(() => clearTimeout(t))
@@ -197,6 +197,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
 
   // Puede bajar desde esta página o desde una que WhatsApp abra solo para eso.
   let buena = null
+  const notas = [] // lo que pasó en este intento, para medir
   let otra = null
   let avisar = () => {}
   const alBajar = (d) => (esEsta(d) ? ((buena ||= d), avisar(d)) : (otra ||= d))
@@ -204,10 +205,11 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
   p.on('download', alBajar)
   p.context().on('page', alAbrir)
   const soltar = () => (p.off('download', alBajar), p.context().off('page', alAbrir))
-  // Lo que la página entregó y el navegador no avisó (se le da un segundo para que avise).
+  // Lo que la página entregó y el navegador no avisó (se le da un momento para que avise).
   const deVigia = async () => {
-    const l = await p.evaluate((desde) => (window.__labcelBaja?.l || []).filter((x) => x.n > desde && x.blob && Date.now() - x.cuando > 1000).map(({ n, nombre, blob }) => ({ n, nombre, tam: blob.size })), desde).catch(() => [])
+    const l = await p.evaluate((desde) => (window.__labcelBaja?.l || []).filter((x) => x.n > desde && x.blob && Date.now() - x.cuando > 400).map(({ n, nombre, blob }) => ({ n, nombre, tam: blob.size })), desde).catch(() => [])
     const x = l.find((y) => esEsta({ suggestedFilename: () => y.nombre })) || (nombre ? null : l[0])
+    if (x) notas.push('de la página')
     return x ? deLaPagina(p, x) : null
   }
   const esperar = async (ms) => {
@@ -243,7 +245,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       const cual = (await boton.count()) ? boton : ficha
       if (!(await cual.count())) return false
       // La barra de reacciones puede quedar encima y tapar el clic: entonces se le da directo.
-      await cual.click({ timeout: 2000 }).catch(() => cual.evaluate((e) => e.click())).catch(() => {})
+      await cual.click({ timeout: 800 }).catch(() => (notas.push('tapado'), cual.evaluate((e) => e.click()))).catch(() => {})
       return intentar(2500) // si tarda más, sigue contando aunque ya se esté probando por el menú
     })
   const menu = (abrir) => async () => {
@@ -281,13 +283,14 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
     for (const { via, hacer } of pasos) {
       const t0 = Date.now()
       const salio = await hacer()
-      como.push(`${via} ${Date.now() - t0}`)
+      como.push([via, Date.now() - t0, ...notas.splice(0)].join(' '))
       if (salio) {
         gano.set(tipo, via)
         return { descarga: Promise.resolve(buena || otra), como: como.join(', ') }
       }
       await forma()
       await cerrarEmergente().catch(() => {})
+      if (!(await fila.count())) pistas.push(`se cerró el chat tras ${via}`)
       if (Date.now() > limite || !(await fila.count())) break // sin el mensaje a la vista no hay a qué darle
     }
     // Los archivos grandes tardan: WhatsApp primero los trae del teléfono y al final los entrega.

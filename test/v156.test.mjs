@@ -90,7 +90,7 @@ test('con navegador real: bajan los archivos que se quedaban cargando y se manda
   // La siguiente vez empieza por el camino que sí funcionó, sin volver a esperar al otro (1.56.1).
   await marcarMensaje(await p(), de('Nomina.xlsx').id)
   const otra = await traerArchivo(await p(), 'archivo')
-  assert.match(otra.como, /^menu \d+$/)
+  assert.match(otra.como, /^menu \d+/)
   await (await otra.descarga).delete()
   // El que no se puede: mientras se espera, el WhatsApp sigue libre para lo demás.
   const t0 = Date.now()
