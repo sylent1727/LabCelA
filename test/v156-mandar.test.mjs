@@ -23,6 +23,10 @@ test('con navegador real: se mandan fotos y archivos, y lo que no cuadra no sale
   const wa = crearWhatsApp({ db, navegador: nav, url: `http://127.0.0.1:${pagina.address().port}/?nuevo`, carpetaMedios: temporal(), traerUrl: async () => new Response('') })
   const p = async () => nav.pagina({ id: `puesto-${id}`, usuario: `puesto-${id}` })
 
+  // Un mensaje viejo que WhatsApp se brinca al subir también se encuentra (1.56.4): se llega a él aunque no sea una foto.
+  await wa.ver(id, 'Bodega')
+  const viejo = await (await nav.pagina({ id: `puesto-${id}`, usuario: `puesto-${id}` })).evaluate(() => { const x = globo({ a: 'Caro', d: 14 - 7, h: '9:10 a.m.', t: 'x' }, 'b70', 'Bodega'); return x.querySelector('[data-id]').dataset.id })
+  await assert.rejects(wa.medio(id, 'Bodega', viejo, 'foto', { solo: true }), /no pudo cargarla/)
   // Mandar: fotos juntas con comentario, y un documento contestando a un mensaje.
   const dir = temporal()
   const archivo = (nombre) => { const ruta = path.join(dir, nombre); fs.writeFileSync(ruta, 'x'); return { ruta, nombre } }

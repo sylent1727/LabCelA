@@ -319,14 +319,39 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   }
 
   // Sube hasta encontrar un mensaje que la pantalla ya enseñó, y lo deja marcado.
+  // WhatsApp solo tiene puesto un pedazo de la plática: se busca de lo más reciente hacia arriba, pantalla por pantalla, y si
+  // al traer lo anterior se brinca mensajes, se baja hasta tocar lo ya visto (1.56.4; antes 12 brincos y podía pasarse).
   async function irAlMensaje(p, mensaje) {
-    let esta = await marcarMensaje(p, mensaje)
-    for (let i = 0; i < 12 && !esta; i++) {
-      await subir(p)
-      await p.waitForTimeout(500)
-      esta = await marcarMensaje(p, mensaje)
+    const esta = () => marcarMensaje(p, mensaje)
+    if (await esta()) return
+    const ids = () => p.evaluate(() => [...document.querySelectorAll('#main [data-id]')].map((x) => x.getAttribute('data-id')))
+    const fin = Date.now() + 25000
+    await alFinal(p, 1)
+    if (await esta()) return
+    const vistos = new Set(await ids())
+    for (let quietas = 0; quietas < 3 && Date.now() < fin; ) {
+      if (await mover(p, 'sube')) {
+        // Hasta arriba de lo cargado: se pide lo anterior y se espera a que llegue.
+        const habia = (await ids()).join()
+        await subir(p)
+        let llego = false
+        for (let i = 0; i < 12 && !llego; i++) {
+          await p.waitForTimeout(100)
+          llego = (await ids()).join() !== habia
+        }
+        quietas = llego ? 0 : quietas + 1
+      } else await p.waitForTimeout(90)
+      if (await esta()) return
+      let hoy = await ids()
+      for (let i = 0; i < 40 && hoy.length && !hoy.some((x) => vistos.has(x)) && Date.now() < fin; i++) {
+        await mover(p, 'baja')
+        await p.waitForTimeout(100)
+        if (await esta()) return
+        hoy = [...new Set([...hoy, ...(await ids())])]
+      }
+      for (const x of hoy) vistos.add(x)
     }
-    if (!esta) throw new Error('No encontré ese mensaje en WhatsApp.')
+    throw new Error('No encontré ese mensaje en WhatsApp.')
   }
   const listaStickers = new Map() // id -> [{ clave, huella }]
   // Fotos de perfil: a la pantalla le llega una clave; la dirección (con su firma) se queda aquí.
@@ -841,7 +866,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     )
   }
 
-  // Mueve la plática abierta: 'arriba' (WhatsApp va trayendo lo anterior), 'baja' (un poco) o 'final'. true = ya estaba hasta abajo.
+  // Mueve la plática abierta: 'arriba' (WhatsApp va trayendo lo anterior), 'sube' o 'baja' (un poco) o 'final'. true = ya estaba hasta abajo ('sube': hasta arriba).
   const mover = (p, como) =>
     p.evaluate(({ sel, como }) => {
       const primero = document.querySelector(sel)
@@ -852,10 +877,15 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         if (antes) antes.click()
       }
       if (!caja || caja.id === 'main') {
-        if (como === 'arriba') primero?.scrollIntoView()
+        if (como === 'arriba' || como === 'sube') primero?.scrollIntoView()
         return true
       }
       const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 40
+      if (como === 'sube') {
+        const tope = caja.scrollTop < 5
+        caja.scrollTop -= caja.clientHeight * 0.8
+        return tope
+      }
       if (como === 'arriba') caja.scrollTop = 0
       else if (como === 'baja') caja.scrollTop += caja.clientHeight * 0.7
       else {
