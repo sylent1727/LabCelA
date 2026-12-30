@@ -14,6 +14,9 @@ GET /<colección>?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&orden=desc&limit=50&contar=1
 GET /sale?desde=…&hasta=…&orden=desc&contar=1 → ventas. franchiseLocation es el id de la sucursal.
 GET /cashsession?desde=…&hasta=…&campoFecha=closeDateTime&orden=desc&limit=50&contar=1 → cortes (cierres de caja) del día en que se cerraron.
 GET /franchiselocation?limit=100 → sucursales (name y _id).
+EQUIVALENCIAS (si piden las tablas de «la oficina», el dato está aquí): cruce_cortes = /cashsession; pv_cierre = closing_cash_mxn (efectivo de cierre); pv_tarjeta = card_amount; tabla ventas = /sale.
+En /sale, «concept» es el tipo: CashSale = contado, Liquidation = liquidación, Hitch = enganche, Parciality = abono, Accessory = accesorio, Other = otro. «finance» es la financiera: Payjoy, Lespago. Para un tipo usa el filtro {"concept":"Hitch"}, y agrupa por franchiseLocation,finance. Di cuántos son y cuánto suman (amount).
+Puede haber dos cortes de la misma sucursal el mismo día: dilo y enséñalos por separado. La bitácora y las decisiones de David no están en esta app: haz lo demás y di que eso faltó.
 GET /logventa?orden=desc&limit=50 → log de ventas.
 GET /historialventa?desde=AAAA-MM-DDT00:00:00Z&limit=200 → cambios de las ventas (fechas en UTC; sigue con after=nextAfter).
 GET /solicitudcorreccion?desde=…&campoFecha=actualizada_en → solicitudes de corrección.
@@ -26,8 +29,10 @@ Si abajo ya vienen las SUCURSALES y los CAMPOS, úsalos: no pidas /indice, /fran
 export const PREGUNTA_DE_VENTAS = (t) =>
   t.length < 300 &&
   /(?<!\p{L})(ventas?|vend(i[oó]|ieron|imos|ido|e|en)|cortes?|inventario|existencias?|punto de venta)(?!\p{L})/iu.test(t) &&
-  /(cu[aá]nt|qu[eé]|cu[aá]l|qui[eé]n|\b(total|dame|dime|hubo|fue|fueron|hay|de cu[aá]ndo)\b)/i.test(t) &&
+  /(cu[aá]nt|qu[eé]|cu[aá]l|qui[eé]n|\b(total|dame|dime|hubo|fue|fueron|hay|de cu[aá]ndo|ind[ií]ca\w*|mu[eé]stra\w*|p[aá]same|ens[eé][nñ]a\w*)(?!\p{L}))/iu.test(t) &&
   !/\b(manda|m[aá]nda|env[ií]a|escr[ií]be|cr[eé]a|programa|av[ií]sa|publica|genera|haz|hazme|imagen|foto|excel|archivo|whats\w*|correo|grupos?|chats?|bots?|facebook|marketplace|internet|navegador|ventanas?|recu[eé]rda)/i.test(t)
+
+export const HABLA_DE_VENTAS = /(?<!\p{L})(ventas?|vend(i[oó]|ieron|imos|ido)|cortes?|inventario|existencias?|punto de venta|cruce_cortes|pv_\w+)(?!\p{L})/iu
 
 // Las sucursales y cómo se llaman los campos (solo los nombres, ningún dato): lo que la IA tenía que averiguar en cada pregunta.
 async function loDeSiempre(pedir) {

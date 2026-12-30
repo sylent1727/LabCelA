@@ -1,4 +1,5 @@
 {
+  "1.56.8": "Chat y Mis tareas: las preguntas de ventas y cortes entienden también los nombres de «la oficina»; si te falta un permiso te dice cuál y quién lo da, y la IA ya solo ofrece lo que de verdad puede hacer.",
   "1.56.7": "WhatsApp: la lista sale en el mismo orden que en WhatsApp, con los fijados marcados arriba, y se actualiza sola cuando llega algo.",
   "1.56.6": "WhatsApp: la lista siempre enseña primero los chats más recientes (a veces se quedaba en los viejos).",
   "1.56.5": "WhatsApp: si algo se queda abierto encima (el visor de un PDF o una foto), LabCel lo cierra solo y los chats se siguen viendo al corriente.",

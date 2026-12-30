@@ -20,11 +20,13 @@ import { buscarGuardadas, anotarUso, bloqueGuardadas } from './respuestas.js'
 import { campoEnVivo } from './vivo.js'
 import { asistentesDe, asistentePara, asistenteOVentana, ventanasConsultables, fondoHoy, MAX_FONDO_DIA } from './asistentes.js'
 import { registrar } from './db.js'
+import { listarTickets } from './tickets.js'
 import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
-import { PREGUNTA_DE_VENTAS, PUNTO_VENTA } from './punto-venta.js'
+import { HABLA_DE_VENTAS, PREGUNTA_DE_VENTAS, PUNTO_VENTA } from './punto-venta.js'
 import { puedeSeccion } from './secciones.js'
 
+const PREGUNTA_QUE_PUEDE = /qu[eé]\s+(?:\S+\s+){0,2}(?:puedes|sabes|haces)|(?:en|con|para)\s+qu[eé]\s+(?:me\s+)?(?:ayudas|sirves|puedes)|(?:tu|cu[aá]l es tu)\s+funci[oó]n/i
 const TURNOS_RECIENTES = 6
 const RESUMIR_DESDE = 12 // mensajes sin resumir antes de comprimir
 const MAX_PASOS_OBRERO = 12
@@ -200,7 +202,17 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
   const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
   const gruposWa = (usuario) => whatsapp?.compartidosCon?.(usuario) || [] // los que otros le dejan leer (1.51)
-  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), wa_compartidos: gruposWa(usuario).length, apis: appsDe(usuario).length, tickets: true, asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  // Con la carpeta vacía no se ofrecen tickets (1.56.8): la IA los prometía y no había ninguno.
+  const hayTickets = () => {
+    try {
+      return listarTickets(config.obtenerCarpetaTickets?.() || config.carpeta_tickets).length > 0
+    } catch {
+      return false
+    }
+  }
+  const tieneVentas = (usuario) => appsDe(usuario).some((c) => c.base_url === PUNTO_VENTA.base_url)
+  const hayVentas = () => !!conectores?.listar().some((c) => c.base_url === PUNTO_VENTA.base_url && c.credencial)
+  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), wa_compartidos: gruposWa(usuario).length, apis: appsDe(usuario).length, tickets: hayTickets(), asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -280,6 +292,23 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       .join('\n')
   }
 
+  function loQuePuede(usuario) {
+    const x = extrasDe(usuario)
+    return [
+      ...appsDe(usuario).map((c) => `${c.nombre}: ${c.descripcion}`),
+      x.whatsapp ? 'Leer y resumir los chats del WhatsApp de su puesto, y preparar mensajes' : x.wa_mio && 'Su WhatsApp, cuando lo vincule en la pestaña WhatsApp',
+      x.wa_compartidos && 'Los grupos de WhatsApp que le compartieron',
+      x.asistentes && 'Preguntar a los asistentes y ventanas que tiene asignados',
+      paquetesDe(db, usuario).length && 'Buscar en los documentos que le compartieron',
+      x.tickets && 'Revisar los tickets de la empresa',
+      usuario.puede_navegador && 'Entrar a páginas web por la persona, en el panel Navegador',
+      usuario.puede_pc && 'Trabajar con los archivos y programas de su computadora, si la tiene conectada',
+      x.web && 'Buscar en internet y hacer imágenes',
+      x.tareas && 'Dejar tareas programadas que corren solas',
+      'Leer los archivos que adjunte, redactar textos y hacer cuentas',
+    ].filter(Boolean).map((t) => `- ${t}`).join('\n')
+  }
+
   // ---------- contexto compacto ----------
   // sinPlatica: una tarea programada empieza siempre limpia, sin lo que pasó las veces anteriores.
   function contexto(usuario, conversacion, texto, ahorro = false, sinPlatica = false) {
@@ -306,6 +335,10 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     if (suyas.length) partes.push(`Sus tareas programadas: ${suyas.join(', ')}`)
     const apps = appsDe(usuario)
     if (apps.length) partes.push(`Apps de la empresa conectadas:\n${conectores.indicePara(usuario)}`)
+    // Sin permiso se dice cuál falta y quién lo da (1.56.8); antes contestaba «no tengo acceso» y ofrecía otras cosas.
+    if (HABLA_DE_VENTAS.test(texto) && hayVentas() && !tieneVentas(usuario))
+      partes.push('PERMISO QUE LE FALTA: las ventas, cortes e inventario están en la app «Punto de venta», pero esta persona no la tiene. Si lo que pide es de ahí, dile exactamente eso: «Tu usuario todavía no tiene permiso para el Punto de venta. Un administrador te lo da en Administración → Puestos → Punto de venta → Quién lo puede consultar». No digas que el dato no existe.')
+    if (PREGUNTA_QUE_PUEDE.test(texto)) partes.push(`LO QUE SÍ PUEDES HACER PARA ESTA PERSONA (ofrece solo esto, con un ejemplo de pregunta de cada cosa; no menciones lo demás):\n${loQuePuede(usuario)}`)
     // Lo que se sabe de las terminales del equipo (sin preguntarles ni usar el modelo).
     const proyectos = textoProyectos(db, usuario, { max: ahorro ? 1500 : 3000 })
     if (proyectos) partes.push(proyectos)
@@ -647,6 +680,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
         emitir({ tipo: 'estado', texto: `Modo ahorro: lo resuelve ${nombreObrero()}. Para Claude, usa «A fondo».` })
       }
     }
+    // Una tarea de ventas siempre lleva el punto de venta, aunque la clasificación no lo haya puesto (1.56.8).
+    if (ruta.ruta === 'herramientas' && (tarea || !ruta.grupos.length) && !ruta.grupos.includes('apis') && HABLA_DE_VENTAS.test(texto) && tieneVentas(usuario)) ruta.grupos = [...ruta.grupos, 'apis']
     if (!extrasDe(usuario).web && ruta.grupos.some((g) => g === 'web' || g === 'imagenes')) {
       const imagen = ruta.grupos.includes('imagenes')
       ruta.grupos = [...ruta.grupos.filter((g) => g !== 'web' && g !== 'imagenes'), ...(ruta.grupos.includes('web') && usuario.puede_navegador && !ruta.grupos.includes('navegador') ? ['navegador'] : [])]
