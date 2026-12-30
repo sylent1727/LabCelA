@@ -25,6 +25,7 @@ import { crearDiagnostico } from './diagnostico-navegador.js'
 import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots, controlPara, problemasBots } from './bots.js'
 import { resumenBots, marcarChat, borradorChat } from './bots-resumen.js'
 import { AVISO_HORAS } from './gasto-ventanas.js'
+import { crearSubidas, MAX_ARCHIVOS, MAX_SUBIDA } from './whatsapp-adjuntar.js'
 import { gastos, gastoMes, avisoDelMes, guardarAvisoDelMes, AVISO_DESDE } from './gastos.js'
 import { diaDe, inicioHoySql, msDeSql } from './zona.js'
 import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
@@ -1454,6 +1455,32 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!chat || !clave) throw error(400, 'Falta decir cuál')
     await whatsapp.enviarSticker(puesto.id, chat, clave, vistosDe(cuerpo)).catch(conPistas(u, 'sticker'))
     registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${nombreDeChat(chat)}: (sticker)`)
+    json(res, 200, { ok: true })
+  })
+  // Mandar fotos, videos y archivos (1.56): primero se suben y al darle Enviar salen juntos, con su comentario.
+  const subidas = crearSubidas(path.join(config.datos, 'whatsapp-subidas'))
+  ruta('POST', '/api/whatsapp/:id/subir', async (req, res, { u, p, cuerpo }) => {
+    conWa(u, p.id)
+    let nombre = ''
+    try { nombre = decodeURIComponent(String(req.headers['x-nombre'] || '')) } catch {}
+    try {
+      json(res, 200, subidas.guardar(u.id, nombre, cuerpo))
+    } catch (e) {
+      throw error(400, e.message)
+    }
+  }, { crudo: true, max: MAX_SUBIDA })
+  ruta('POST', '/api/whatsapp/:id/archivos', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const chat = String(cuerpo.chat || '').slice(0, 500)
+    const claves = (Array.isArray(cuerpo.claves) ? cuerpo.claves : []).slice(0, MAX_ARCHIVOS + 1).map(String)
+    const texto = String(cuerpo.texto || '').trim()
+    if (!chat) throw error(400, 'Elige un chat')
+    if (texto.length > 1000) throw error(400, 'El comentario es muy largo (máximo 1,000 letras). Mándalo como mensaje aparte.')
+    let l
+    try { l = subidas.tomar(u.id, claves) } catch (e) { throw error(400, e.message) }
+    const ensayo = cuerpo.ensayo === true
+    await whatsapp.enviarArchivos(puesto.id, chat, l, texto, { cita: String(cuerpo.cita || '').slice(0, 500), vistos: vistosDe(cuerpo), ensayo }).catch(conPistas(u, 'adjuntar')).finally(() => subidas.quitar(claves)) // si no salió, la pantalla los vuelve a subir
+    if (!ensayo) registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${nombreDeChat(chat)}: (${l.map((x) => x.nombre).join(', ').slice(0, 200)}) ${texto.slice(0, 200)}`.trim())
     json(res, 200, { ok: true })
   })
   // Foto de perfil de un chat o de quien escribe (1.54). Sin foto = 404 y la pantalla deja las iniciales.

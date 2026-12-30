@@ -93,7 +93,7 @@ test('con navegador real: ver, responder, reaccionar, sticker y dos personas a l
   assert.equal(wa.medioGuardado(id, st[1].clave).tipo, 'image/webp')
   assert.deepEqual(await wa.stickers(id, '', true), st)
   await wa.enviarSticker(id, 'Avisos Redes', st[1].clave)
-  assert.equal((await leer()).at(-1).tipo, 'sticker')
+  assert.equal((await leer()).findLast((x) => x.texto !== 'esto llegó solo').tipo, 'sticker')
   await assert.rejects(wa.enviarSticker(id, 'Avisos Redes', 'x'), /elige otra vez/)
 
   // Dos personas: una en «Avisos Redes» y otra en «Gerencia». A la primera le escriben mientras está abierto el de la segunda.

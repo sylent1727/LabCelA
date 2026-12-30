@@ -1,19 +1,19 @@
 // Responder y reaccionar a UN mensaje de WhatsApp Web (1.54). El mensaje ya viene marcado por `marcarMensaje`; aquí nada se da
 // por hecho: si WhatsApp no enseña la cita abajo no se escribe nada, y una reacción cuenta solo si se ve puesta.
-import { ABRE_MENU } from './whatsapp-medios.js'
+import { ABRE_MENU, ENCIMA } from './whatsapp-medios.js'
 
 const FILA = '[data-labcel-medio]'
 const CITA_ABAJO = '#main footer .quoted-mention, #main footer [aria-label*="mensaje citado" i], #main footer [aria-label*="quoted message" i]'
 export const REACCIONES = ['👍', '❤️', '😂', '😮', '😢', '🙏'] // las que WhatsApp ofrece de un toque
 
 const visible = (l, ms) => l.waitFor({ state: 'visible', timeout: ms }).then(() => true, () => false)
-const menuAbierto = (p) => p.locator('[role="application"], [role="menu"]').filter({ visible: true }).count()
+const menuAbierto = (p) => p.locator(ENCIMA).filter({ visible: true }).count()
 const iconos = (l) => l.locator('[data-icon]').evaluateAll((x) => x.map((i) => i.getAttribute('data-icon'))).catch(() => [])
 const falla = (texto, pistas) => Object.assign(new Error(texto), { pistas: [...new Set(pistas)].slice(0, 40) })
 
 // El globo del mensaje (no toda la fila: en una fila ancha el ratón caería fuera de él).
 async function globo(fila) {
-  for (const s of ['[data-pre-plain-text]', '.message-in, .message-out', 'img, video, [data-icon]']) {
+  for (const s of ['[data-pre-plain-text]', '[data-testid="msg-container"]', '.message-in, .message-out', 'img, video, [data-icon]']) {
     const l = fila.locator(s).first()
     if (await l.count()) return l
   }
@@ -79,31 +79,37 @@ export async function reaccionar(p, emoji, mensaje) {
   const fila = p.locator(FILA).first()
   const pistas = []
   // Por su identificador, no por la marca: al cambiar la reacción WhatsApp puede volver a dibujar el mensaje.
-  const puestas = () => p.evaluate((id) => [...([...document.querySelectorAll('#main [data-id]')].find((x) => x.getAttribute('data-id') === id)?.closest('[role="row"]')?.querySelectorAll('[aria-label*="reacci" i], [aria-label*="reaction" i]') || [])].filter((x) => !/^\s*reaccionar/i.test(x.getAttribute('aria-label'))).map((x) => x.getAttribute('aria-label') + x.textContent + [...x.querySelectorAll('img')].map((i) => i.alt)).join('|'), mensaje)
+  const puestas = () => p.evaluate((id) => [...([...document.querySelectorAll('#main [data-id]')].find((x) => x.getAttribute('data-id') === id)?.closest('[role="row"]')?.querySelectorAll('[aria-label*="reacci" i], [aria-label*="reaction" i]') || [])].filter((x) => !/^\s*reaccionar/i.test(x.getAttribute('aria-label')) && !x.closest('[data-testid^="reactions_hover"], [role="menu"]')).map((x) => x.getAttribute('aria-label') + x.textContent + [...x.querySelectorAll('img')].map((i) => i.alt)).join('|'), mensaje)
   const antes = await puestas()
   await (await globo(fila)).hover({ timeout: 3000, force: true }).catch(() => {})
   const boton = fila.locator('[aria-label^="Reaccionar" i], [aria-label="React" i], [data-icon="react"], [data-icon^="react-"]').last()
-  if (await visible(boton, 1200)) await boton.click({ timeout: 3000 }).catch(() => {})
-  else await delMenu(p, fila, /^\s*(reaccionar|react)\s*$/i, pistas)
-  let esta = false
-  for (let i = 0; i < 20 && !esta; i++) {
-    esta = await p.evaluate((emoji) => {
+  const marcar = () => p.evaluate((emoji) => {
       const plano = (t) => String(t || '').replace(/\ufe0f/g, '').trim()
       const e = plano(emoji)
       for (const x of document.querySelectorAll('[data-labcel-emoji]')) x.removeAttribute('data-labcel-emoji')
       const lista = [...document.querySelectorAll('button, [role="button"], [role="option"], [role^="menuitem"], img')].filter((x) => {
-        if (x.closest('[role="row"], #pane-side, #main footer, #main header') || !x.getClientRects().length) return false
+        // La barra que sale con el ratón va dentro del mensaje y ya trae las seis de siempre (1.56).
+        const deLaBarra = x.closest('[data-labcel-medio] [role="menu"]')
+        if ((!deLaBarra && x.closest('[role="row"], #pane-side, #main footer, #main header')) || !x.getClientRects().length) return false
         return [x.alt, x.getAttribute('aria-label'), x.textContent].some((t) => plano(t) === e || plano(t).startsWith(`${e} `) || plano(t).endsWith(` ${e}`))
       })
       if (!lista.length) return false
       ;(lista[0].closest('button, [role="button"], [role="option"]') || lista[0]).setAttribute('data-labcel-emoji', '1')
       return true
     }, emoji)
-    if (!esta) await p.waitForTimeout(100)
+  let esta = false
+  const buscar = async (veces) => {
+    for (let i = 0; i < veces && !esta; i++) if (!(esta = await marcar())) await p.waitForTimeout(100)
+  }
+  await buscar(3)
+  if (!esta) {
+    if (await visible(boton, 1200)) await boton.click({ timeout: 3000 }).catch(() => {})
+    else await delMenu(p, fila, /^\s*(reaccionar|react)\s*$/i, pistas)
+    await buscar(20)
   }
   if (!esta) {
     pistas.push(...(await iconos(fila)))
-    if (await p.locator('[role="application"], [role="menu"], [role="dialog"]').filter({ visible: true }).count()) await p.keyboard.press('Escape')
+    if (await p.locator(ENCIMA).filter({ visible: true }).count()) await p.keyboard.press('Escape')
     throw falla('No encontré las reacciones en WhatsApp; puedes ponerla en «Ver la página completa».', pistas)
   }
   await p.locator('[data-labcel-emoji]').first().click({ timeout: 3000 })
@@ -168,13 +174,23 @@ export async function etiquetar(p, caja, nombre) {
   await p.keyboard.type('@')
   await p.waitForTimeout(80)
   // Con el principio del nombre basta para que la lista se acorte (los emojis no se teclean).
-  await p.keyboard.type(nombre.replace(/^[^\p{L}\p{N}]+/u, '').split(/[^\p{L}\p{N} .'-]/u)[0].trim().slice(0, 25), { delay: 12 })
+  const principio = nombre.replace(/^[^\p{L}\p{N}]+/u, '').split(/[^\p{L}\p{N} .'-]/u)[0].trim().slice(0, 25)
+  await p.keyboard.type(principio, { delay: 12 })
   let r = { nombres: [], cuantas: 0 }
   let igual = 0
   for (let i = 0; i < 40 && igual < 2; i++) {
     await p.waitForTimeout(100)
     r = await p.evaluate(OPCIONES, nombre)
     igual = r.cuantas === 1 ? igual + 1 : 0
+  }
+  // Escribiendo el nombre no salió (a veces WhatsApp busca por otro): se busca en la lista completa (1.56).
+  if (!r.cuantas) {
+    for (let i = 0; i < principio.length; i++) await p.keyboard.press('Backspace')
+    for (let i = 0; i < 40 && !r.cuantas; i++) {
+      await p.waitForTimeout(120)
+      r = await p.evaluate(OPCIONES, nombre)
+      if (!r.cuantas && r.nombres.length && !(await p.evaluate(BAJAR_LISTA))) break
+    }
   }
   if (r.cuantas !== 1) throw falla(r.cuantas > 1 ? `Hay más de una persona que se llama «${nombre}» en ese grupo, así que no mandé nada. Etiquétala desde el teléfono.` : `No encontré a «${nombre}» para etiquetar en ese chat, así que no mandé nada.`, ['etiquetar', `opciones: ${r.nombres.length}`])
   await p.locator('[data-labcel-persona]').first().click({ timeout: 3000 })

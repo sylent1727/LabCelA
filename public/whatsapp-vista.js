@@ -134,7 +134,7 @@ const normal = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/
 
 export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   const caja = $('#wa-mensajes')
-  const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), medios: new Map(), vistas: new Map(), grupo: null, turno: 0, salen: [], pintado: '', sinCara: new Set(), gente: '', cara: '', responde: null, stickers: [], personas: new Map(), menciones: new Set() }
+  const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), medios: new Map(), vistas: new Map(), grupo: null, turno: 0, salen: [], pintado: '', sinCara: new Set(), gente: '', cara: '', responde: null, stickers: [], personas: new Map(), menciones: new Set(), adjuntos: [] }
   const vista = Math.random().toString(36).slice(2) // esta pantalla: si abre otro chat, lo que pidió del anterior ya no se atiende
   const ruta = (r) => `/api/whatsapp/${idWa()}/${r}`
   const cara = (clave) => (clave && !e.sinCara.has(clave) ? ruta(`cara/${clave}`) : '')
@@ -347,6 +347,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
       const v = e.vistas.get(nombre)
       Object.assign(e, { mensajes: v?.mensajes || [], grupo: v?.grupo ?? null, fotos: v?.fotos || new Map(), medios: v?.medios || new Map(), gente: v?.gente || '', cara: v?.cara || '', pintado: '' })
       responderA(null)
+      ponerAdjuntos([])
       e.menciones.clear()
       cerrarPersonas()
       $('#wa-borrador').value = ''
@@ -578,8 +579,76 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     mandar({ tipo: 'sticker', foto: { clave }, texto: '' }, 'sticker', { clave: s.clave })
   })
 
+  // ---------- fotos y archivos por mandar (1.56) ----------
+  // Se eligen, se pegan o se arrastran; salen hasta que la persona le da Enviar, con lo que haya escrito como comentario.
+  const MB = 1024 * 1024
+  const pesoDe = (n) => (n >= MB ? `${(n / MB).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} kB`)
+  function ponerAdjuntos(l) {
+    const caja = $('#wa-adjuntos')
+    e.adjuntos = l
+    caja.hidden = !l.length
+    caja.innerHTML = l.map((x, i) => `<div>${x.url ? `<img src="${esc(x.url)}" alt="">` : HOJA}<span>${esc(x.archivo.name)}<small>${pesoDe(x.archivo.size)}</small></span><button type="button" data-quitar="${i}" aria-label="Quitar ${esc(x.archivo.name)}">&#10005;</button></div>`).join('')
+  }
+  function agregarArchivos(lista) {
+    if (!e.chat || !lista.length) return
+    const grandes = lista.filter((x) => x.size > 64 * MB)
+    const buenos = lista.filter((x) => x.size && x.size <= 64 * MB)
+    const caben = buenos.slice(0, 10 - e.adjuntos.length)
+    ponerAdjuntos([...e.adjuntos, ...caben.map((archivo) => ({ archivo, url: /^image\/(jpeg|png|webp|gif)$/.test(archivo.type) ? URL.createObjectURL(archivo) : '' }))])
+    nota(grandes.length ? `«${grandes[0].name}» pesa más de 64 MB: mándalo desde el teléfono.` : caben.length < buenos.length ? 'Se pueden mandar hasta 10 archivos a la vez.' : '')
+    texto.focus()
+  }
+  $('#wa-adjuntos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-quitar]')
+    if (b) ponerAdjuntos(e.adjuntos.filter((_, i) => i !== Number(b.dataset.quitar)))
+  })
+  $('#wa-adjuntar').addEventListener('click', () => $('#wa-archivos').click())
+  $('#wa-archivos').addEventListener('change', (ev) => {
+    agregarArchivos([...ev.target.files])
+    ev.target.value = ''
+  })
+  const zona = $('#wa-trabajo .wa-chat')
+  const traeArchivos = (ev) => e.chat && [...(ev.dataTransfer?.types || [])].includes('Files')
+  zona.addEventListener('dragover', (ev) => traeArchivos(ev) && (ev.preventDefault(), zona.classList.add('soltar')))
+  zona.addEventListener('dragleave', (ev) => !zona.contains(ev.relatedTarget) && zona.classList.remove('soltar'))
+  zona.addEventListener('drop', (ev) => {
+    zona.classList.remove('soltar')
+    if (!traeArchivos(ev)) return
+    ev.preventDefault()
+    agregarArchivos([...ev.dataTransfer.files])
+  })
+  async function subir(donde, archivo) {
+    const r = await fetch(donde, { method: 'POST', headers: { 'x-mesa': '1', 'content-type': 'application/octet-stream', 'x-nombre': encodeURIComponent(archivo.name) }, body: archivo })
+    const d = await r.json().catch(() => null)
+    if (!r.ok || !d) throw new Error(d?.error || `no se pudo subir «${archivo.name}»`)
+    return d.clave
+  }
+  function mandarArchivos(l, t, r) {
+    const donde = ruta('subir')
+    const chat = e.chat
+    const [uno] = l
+    const clave = `mio:${uno.url}`
+    if (uno.url) e.fotos.set(clave, uno.url)
+    const mas = l.length > 1 ? ` y ${l.length - 1} más` : ''
+    mandar(
+      uno.url ? { tipo: 'foto', foto: { clave }, texto: [t, mas && `(${l.length} archivos)`].filter(Boolean).join(' ') } : { tipo: 'archivo', archivo: uno.archivo.name + mas, peso: pesoDe(uno.archivo.size), foto: null, texto: t },
+      'archivos', { texto: t, ...(r && { cita: r.id }) }, r,
+      {
+        preparar: async () => ({ claves: await Promise.all(l.map((x) => subir(donde, x.archivo))) }),
+        // No salió: los archivos regresan a su lugar para reintentar.
+        volver: () => e.chat === chat && !e.adjuntos.length && ponerAdjuntos(l),
+      },
+    )
+  }
+
   // ---------- escribir ----------
   const texto = $('#wa-borrador')
+  texto.addEventListener('paste', (ev) => {
+    const l = [...(ev.clipboardData?.files || [])]
+    if (!l.length || ev.clipboardData.getData('text/plain')) return // desde Excel viene texto con su imagen: se pega el texto
+    ev.preventDefault()
+    agregarArchivos(l)
+  })
   function crecer() {
     texto.style.height = 'auto'
     texto.style.height = `${Math.min(texto.scrollHeight + 2, 180)}px`
@@ -653,17 +722,26 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   $('#wa-escribir').addEventListener('submit', (ev) => {
     ev.preventDefault()
     const t = texto.value.trim()
-    if (!t || !e.chat) return
+    const l = e.adjuntos
+    if ((!t && !l.length) || !e.chat) return
     const r = e.responde
     const menciones = [...e.menciones].filter((n) => t.includes(`@${n}`))
     cerrarPersonas()
     texto.value = ''
     crecer()
     responderA(null)
+    texto.focus()
+    // Con archivos, lo escrito va de comentario; si etiqueta a alguien o es largo, va aparte como mensaje normal.
+    if (l.length) {
+      const aparte = menciones.length || t.length > 1000
+      ponerAdjuntos([])
+      mandarArchivos(l, aparte ? '' : t, r)
+      if (!aparte) return
+    }
     mandar({ tipo: '', texto: t, foto: null, ...(r && { cita: { autor: r.mio ? 'Tú' : r.autor || nombreWa(e.chat), texto: enCorto(r) } }) }, 'enviar', { texto: t, ...(r && { cita: r.id }), ...(menciones.length && { menciones }) }, r)
     texto.focus()
   })
-  function mandar(como, que, cuerpo, r = null) {
+  function mandar(como, que, cuerpo, r = null, { preparar, volver } = {}) {
     const chat = e.chat
     const t = cuerpo.texto
     const hoy = new Date()
@@ -676,7 +754,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     pintar(true)
     filaEnvios = filaEnvios.then(async () => {
       try {
-        await api('POST', donde, { chat, vistos, ...cuerpo })
+        await api('POST', donde, { chat, vistos, ...cuerpo, ...(preparar && (await preparar())) })
         const turno = e.turno
         const v = e.chat === chat ? await pedir({ abierto: true }).catch(() => null) : null
         if (v && turno === e.turno) recibir(v)
@@ -684,7 +762,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
       } catch (er) {
         suyo.estado = 'No se envió'
         suyo.visto = ''
-        if (!t) e.salen = e.salen.filter((x) => x !== suyo)
+        if (!t || volver) e.salen = e.salen.filter((x) => x !== suyo)
+        volver?.()
         if (e.chat === chat) {
           nota(`No se envió: ${er.message}`)
           // De vuelta a la caja (con lo que contestaba), para corregir o reintentar.
@@ -733,6 +812,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     if (visor.open) visor.close()
     e.vistas.clear()
     e.personas.clear()
+    ponerAdjuntos([])
     e.menciones.clear()
     cerrarPersonas()
     for (const s of ['#wa-chats', '#wa-mensajes', '#wa-resumen']) $(s).innerHTML = ''

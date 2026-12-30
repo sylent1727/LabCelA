@@ -15,7 +15,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { crearAlmacenMedios, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
+import { adjuntar } from './whatsapp-adjuntar.js'
+import { crearAlmacenMedios, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
 import { citar, etiquetar, leerPersonas, quitarCita, REACCIONES, reaccionar } from './whatsapp-responder.js'
 import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
 import { AYUDAS, ESQUELETO } from './whatsapp-pagina.js'
@@ -634,7 +635,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           // Lo citado y las reacciones van aparte: su foto o su texto no son de este mensaje (1.54).
           const dentro = f.querySelector('.quoted-mention')
           const cita = f.querySelector('[aria-label*="mensaje citado" i], [aria-label*="quoted message" i]') || dentro?.closest('[role="button"], button') || dentro?.parentElement
-          const reacs = [...f.querySelectorAll('[aria-label*="reacci" i], [aria-label*="reaction" i]')].filter((x) => !/^\s*reaccionar/i.test(x.getAttribute('aria-label')) && !x.parentElement.closest('[aria-label*="reacci" i], [aria-label*="reaction" i]'))
+          const reacs = [...f.querySelectorAll('[aria-label*="reacci" i], [aria-label*="reaction" i]')].filter((x) => !/^\s*reaccionar/i.test(x.getAttribute('aria-label')) && !x.closest('[data-testid^="reactions_hover"], [role="menu"]') && !x.parentElement.closest('[aria-label*="reacci" i], [aria-label*="reaction" i]'))
           const aparte = (e) => !!cita?.contains(e) || reacs.some((r) => r.contains(e))
           for (const x of [cita, ...reacs]) for (const l of x?.innerText.split('\n') || []) { const i = lineas.indexOf(l.trim()); if (l.trim() && i >= 0) lineas.splice(i, 1) }
           const textos = [...f.querySelectorAll('.selectable-text')].filter((e) => !e.parentElement.closest('.selectable-text') && !e.closest('[role="button"]') && !aparte(e))
@@ -683,21 +684,23 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           // Un video de verdad (1.54.5): la miniatura va de fondo, no como imagen, y a veces solo queda lo que dura.
           const { fondo, dibujo } = window.__labcel
           const suelta = dura && dura !== m.hora && !m.texto.split('\n').includes(dura) && !lineas.some((l) => /llamada|\bcall\b/i.test(l))
-          const deVideo = hay('video') || dibujo(f, /video|media-play/i, aparte)
+          const deVideo = hay('video, [data-testid="video-content"]') || dibujo(f, /video|media-play/i, aparte)
           const mini = !img && (suelta || deVideo || !textos.length) ? fondo(f, aparte) : null
           if (mini) img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(undefined); i.src = mini.src; setTimeout(() => ok(undefined), 1500) })
           if (hay('[data-icon*="ptt"], [data-icon*="audio"], [aria-label*="mensaje de voz" i], [aria-label*="voice message" i]') || dibujo(f, /ptt|audio/i, aparte) || (suelta && !img && !deVideo && !textos.length && (hay('[role="slider"]') || f.clientHeight < 130))) m.tipo = 'audio' // un audio es bajito; un video no
-          else if (hay('[data-icon^="document"], [data-icon*="-document"], [title^="Descargar" i], [title^="Download" i]')) m.tipo = 'archivo'
+          else if (hay('[data-testid="document-thumb"], [data-icon^="document"], [data-icon*="-document"], [title^="Descargar" i], [title^="Download" i]')) m.tipo = 'archivo'
           else if (deVideo || suelta || (img && dura && dura !== m.hora)) m.tipo = 'video'
+          else if (hay('[data-testid="sticker-container"], [data-testid="sticker_media_control"]')) m.tipo = 'sticker'
           else if (img) m.tipo = /sticker/i.test(img.alt + (img.closest('[aria-label]')?.getAttribute('aria-label') || '')) ? 'sticker' : 'foto'
+          else if (hay('[data-testid="image-thumb"]')) m.tipo = 'foto' // todavía no carga ni la miniatura
           if (/audio|video/.test(m.tipo) && dura && (dura !== m.hora || lineas.filter((l) => l === dura).length > 1)) m.dura = dura
           // Sin texto no viene escrito quién lo mandó: es el primer renglón (antes salía como si fuera el mensaje).
           if (/foto|video|sticker|audio/.test(m.tipo) && !m.mio && !m.autor) {
-            const l = lineas.find((x) => !/^(reenviado|forwarded)/i.test(x)) || ''
+            const l = f.querySelector('[data-testid="author"]')?.innerText.trim() || lineas.find((x) => !/^(reenviado|forwarded)/i.test(x)) || ''
             if (l.length < 80 && !RX_HORA.test(l) && l !== dura && !/^\d|^gif$/i.test(l) && !m.texto.startsWith(l)) m.autor = l
           }
           if (m.tipo === 'archivo' && peso && peso.length < 40) m.peso = peso
-          if (m.tipo === 'foto' && !img.src.startsWith('blob:')) m.borrosa = true
+          if (m.tipo === 'foto' && !img?.src.startsWith('blob:')) m.borrosa = true
           if (m.tipo === 'archivo') {
             const de = (f.querySelector('[title^="Descargar" i], [title^="Download" i]')?.getAttribute('title') || '').replace(/^\S+\s*/, '').replace(/^["«“]|["»”]$/g, '')
             m.archivo = de || lineas.find((l) => /\.\w{2,5}$/.test(l)) || '' // con comentario, «texto» es el comentario
@@ -1270,9 +1273,9 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         if (!r.bajando) return almacen.guardar(id, clave, r.nombre, r.escribir)
         const d = await r.bajando.descarga // si alguien más esperaba, WhatsApp la termina mientras atiende lo otro
         try {
-          return await almacen.guardar(id, clave, d.suggestedFilename(), (f) => d.saveAs(f))
+          return await almacen.guardar(id, clave, d.suggestedFilename(), (f) => guardarDescarga(d, f))
         } finally {
-          await d.delete().catch(() => {})
+          d.delete().catch(() => {}) // borrarla también espera a que termine
         }
       })()
       trayendo.set(clave, trabajo)
@@ -1382,6 +1385,20 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       }),
     // cita = id del mensaje al que se contesta (1.54); si no se puede citar, no se manda nada.
     // menciones = a quiénes se etiqueta: cada «@Nombre» del texto se elige de la lista de WhatsApp; si uno no está, no sale nada (1.54.1).
+    // Fotos, videos y archivos (1.56). archivos = [{ ruta, nombre }]; ensayo = llega a la vista previa y la quita, sin mandar.
+    enviarArchivos: (id, chat, archivos, texto = '', { cita = '', vistos = [], ensayo = false } = {}) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        await quitarNovedades(p)
+        await abrir(p, id, chat, '', true)
+        await mismoChat(p, vistos)
+        if (cita) {
+          await irAlMensaje(p, cita)
+          await citar(p)
+        } else await quitarCita(p)
+        await adjuntar(p, archivos, String(texto || '').trim(), { ensayo })
+      }),
     enviar: (id, chat, texto, tipo = '', lista = false, cita = '', menciones = [], vistos = []) =>
       enFila(id, async () => {
         const t = String(texto || '').trim()

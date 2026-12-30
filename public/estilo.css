@@ -365,6 +365,16 @@ a { color: var(--acento); }
 .wa-stickers button { aspect-ratio: 1; padding: .3rem; border: 0; border-radius: 8px; background: none; }
 .wa-stickers button:hover, .wa-stickers button:focus-visible { background: var(--fondo); }
 .wa-stickers img { width: 100%; height: 100%; object-fit: contain; }
+.wa-adjuntos { display: flex; gap: .5rem; padding: .55rem .8rem 0; overflow-x: auto; background: var(--panel); border-top: 1px solid var(--borde); }
+.wa-adjuntos[hidden] { display: none; }
+.wa-adjuntos:not([hidden]) ~ .wa-escribir { border-top: 0; }
+.wa-adjuntos > div { position: relative; flex: none; display: flex; align-items: center; gap: .5rem; max-width: 15rem; min-height: 3.5rem; padding: .4rem 2.2rem .4rem .5rem; border: 1px solid var(--borde); border-radius: 8px; background: var(--fondo); }
+.wa-adjuntos img { width: 3rem; height: 3rem; object-fit: cover; border-radius: 5px; }
+.wa-adjuntos > div > svg { flex: none; width: 2rem; height: 2rem; color: var(--tenue); }
+.wa-adjuntos span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-adjuntos small { display: block; color: var(--tenue); }
+.wa-adjuntos button { position: absolute; top: .2rem; right: .2rem; width: 1.8rem; height: 1.8rem; padding: 0; border: 0; background: none; }
+.wa-chat.soltar { outline: 3px dashed var(--acento); outline-offset: -8px; }
 .wa-escribir .wa-icono { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border-radius: 50%; }
 .wa-foto-chat { display: block; padding: 0; border: 0; border-radius: 7px; background: none; overflow: hidden; margin: .1rem 0 .25rem; cursor: zoom-in; }
 .wa-foto-chat img { display: block; max-width: 100%; max-height: 17rem; }

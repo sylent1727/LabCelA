@@ -93,7 +93,7 @@ test('con navegador real: el WhatsApp nuevo (palomitas, fotos, stickers, archivo
   assert.match(await wa.formaDe(id, '#main [data-labcel-raro="video"]'), /svg/)
   assert.deepEqual(await wa.medio(id, 'Avisos Redes', 'x', 'foto', { solo: true }), { ocupado: true }, 'una que se pide sola no cambia de chat')
   await marcarMensaje(p, secreto.id)
-  await assert.rejects(traerArchivo(p, 'archivo', { esperaMs: 20500 }), (e) => e.pistas.join().includes('title~descargar') && !/secreto/i.test(e.pistas.join()))
+  await assert.rejects(traerArchivo(p, 'archivo', { esperaMs: 20500 }).then((r) => r.descarga), (e) => e.pistas.join().includes('title~descargar') && !/secreto/i.test(e.pistas.join()))
 })
 
 test('con navegador real: los chats salen de memoria, sin abrir los pendientes, y lo citado se busca solo', REAL, async (t) => {

@@ -50,6 +50,39 @@ export const AYUDAS = () => {
   }
 }
 
+// Se ejecuta en la página: anota los archivos que WhatsApp entrega (1.56). A veces el navegador no avisa de la descarga, pero
+// los bytes ya están aquí. Solo guarda los últimos tres y los suelta al minuto.
+export const VIGIA = () => {
+  if (window.__labcelBaja) return
+  const g = (window.__labcelBaja = { n: 0, l: [] })
+  const blobs = new Map()
+  const crear = URL.createObjectURL
+  URL.createObjectURL = function (o) {
+    const u = crear.apply(this, arguments)
+    if (o instanceof Blob) {
+      blobs.set(u, new WeakRef(o))
+      if (blobs.size > 60) blobs.delete(blobs.keys().next().value)
+    }
+    return u
+  }
+  const anotar = (a) => {
+    if (!a?.hasAttribute?.('download') || !/^blob:/.test(a.href) || g.l.some((x) => x.u === a.href)) return
+    const x = { n: ++g.n, u: a.href, nombre: a.download || '', cuando: Date.now(), blob: blobs.get(a.href)?.deref() || null }
+    g.l.push(x)
+    if (g.l.length > 3) g.l.shift()
+    if (!x.blob) fetch(x.u).then((r) => r.blob()).then((b) => (x.blob = b), () => {})
+    setTimeout(() => (g.l = g.l.filter((y) => y !== x)), 60000)
+  }
+  // Suele ser un enlace que nunca se pone en la página: se mira al darle clic.
+  const clic = HTMLElement.prototype.click
+  HTMLAnchorElement.prototype.click = function () { anotar(this); return clic.apply(this, arguments) }
+  const mandar = EventTarget.prototype.dispatchEvent
+  HTMLAnchorElement.prototype.dispatchEvent = function (ev) { if (ev?.type === 'click') anotar(this); return mandar.apply(this, arguments) }
+  window.addEventListener('click', (ev) => anotar(ev.target?.closest?.('a[download]')), true)
+  // Preguntar dónde guardarlo abre una ventana del sistema, y en el servidor no hay quién la conteste.
+  try { window.showSaveFilePicker = undefined } catch {}
+}
+
 // La forma de un pedazo de la página SIN nada de lo que dice (ni nombres, ni textos, ni archivos): para la bitácora, cuando
 // WhatsApp cambia algo y hay que saber cómo quedó.
 export const ESQUELETO = (n) => {

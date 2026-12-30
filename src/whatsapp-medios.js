@@ -3,7 +3,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ESQUELETO } from './whatsapp-pagina.js'
+import { ESQUELETO, VIGIA } from './whatsapp-pagina.js'
 
 const DIAS = 2
 const MAX_TOTAL = 1024 ** 3 // 1 GB entre todos: se van los más viejos
@@ -26,6 +26,9 @@ export function tipoDeBytes(b) {
 }
 const EXTENSION = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'application/pdf': 'pdf' }
 export const nombreLimpio = (n) => String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(-120)
+
+// Guarda una descarga; si no termina en minuto y medio se deja de esperar (antes se quedaba «Cargando…» para siempre).
+export const guardarDescarga = (d, f, ms = 90000) => conTope(d.saveAs(f), ms, TARDO)
 
 export function crearAlmacenMedios(raiz) {
   const carpeta = (id) => path.join(raiz, String(id).replace(/[^\w-]/g, '_'))
@@ -86,6 +89,36 @@ export function crearAlmacenMedios(raiz) {
     borrar: (id) => fs.rmSync(carpeta(id), { recursive: true, force: true }),
   }
 }
+
+// Lo que WhatsApp abre encima (menús, visor, avisos). La barra de reacciones de un mensaje también dice ser menú, pero sale solo
+// con pasar el ratón: con ella a la vista, Escape cierra el CHAT (1.56).
+export const ENCIMA = ['[role="dialog"]', '[role="application"]', '[role="menu"]', '[data-animate-media-viewer]'].map((s) => `${s}:not(#main [role="row"] *)`).join(', ')
+const conTope = (promesa, ms, texto) => {
+  let t
+  return Promise.race([promesa, new Promise((_, mal) => (t = setTimeout(() => mal(new Error(texto)), ms)))]).finally(() => clearTimeout(t))
+}
+export const TARDO = 'WhatsApp no terminó de entregar el archivo. Tócalo otra vez en un momento.'
+// Un archivo que la página ya tiene, con la misma forma que una descarga de Playwright.
+const PEDAZO = 3 * 1024 * 1024
+const deLaPagina = (p, x) => ({
+  suggestedFilename: () => x.nombre,
+  delete: async () => {},
+  async saveAs(ruta) {
+    const f = await fs.promises.open(ruta, 'w')
+    try {
+      for (let desde = 0; desde < x.tam; desde += PEDAZO) {
+        const b = await p.evaluate(async ([n, a, z]) => {
+          const b = window.__labcelBaja?.l.find((y) => y.n === n)?.blob
+          return b ? new Promise((ok) => Object.assign(new FileReader(), { onload: (e) => ok(String(e.target.result).split(',')[1] || ''), onerror: () => ok('') }).readAsDataURL(b.slice(a, z))) : ''
+        }, [x.n, desde, desde + PEDAZO])
+        if (!b) throw new Error(TARDO)
+        await f.write(Buffer.from(b, 'base64'))
+      }
+    } finally {
+      await f.close()
+    }
+  },
+})
 
 const RX_BAJAR = /^\s*(descargar|download|guardar como|save as)(…|\.\.\.)?\s*$/i
 const FILA = '[data-labcel-medio]'
@@ -149,6 +182,9 @@ const soloLetras = (t) => String(t || '').normalize('NFKD').replace(/[^\p{L}\p{N
 export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => false } = {}) {
   const fila = p.locator(FILA).first()
   const pistas = []
+  const limite = Date.now() + 30000 // lo que se queda ocupando la página, con todo y los intentos
+  await p.evaluate(VIGIA)
+  const desde = await p.evaluate(() => window.__labcelBaja.n)
   const visible = (l, ms) => l.waitFor({ state: 'visible', timeout: ms }).then(() => true, () => false)
   const nombre = tipo === 'archivo' ? await fila.evaluate((f) => {
     const t = f.querySelector('[title^="Descargar" i], [title^="Download" i]')?.getAttribute('title') || [...f.querySelectorAll('span, div')].map((x) => (x.childElementCount ? '' : x.textContent.trim())).find((x) => /\.\w{2,5}$/.test(x)) || ''
@@ -165,18 +201,27 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
   p.on('download', alBajar)
   p.context().on('page', alAbrir)
   const soltar = () => (p.off('download', alBajar), p.context().off('page', alAbrir))
+  // Lo que la página entregó y el navegador no avisó (se le da un segundo para que avise).
+  const deVigia = async () => {
+    const l = await p.evaluate((desde) => (window.__labcelBaja?.l || []).filter((x) => x.n > desde && x.blob && Date.now() - x.cuando > 1000).map(({ n, nombre, blob }) => ({ n, nombre, tam: blob.size })), desde).catch(() => [])
+    const x = l.find((y) => esEsta({ suggestedFilename: () => y.nombre })) || (nombre ? null : l[0])
+    return x ? deLaPagina(p, x) : null
+  }
   const esperar = async (ms) => {
-    for (const fin = Date.now() + ms; Date.now() < fin && !buena; ) await p.waitForTimeout(100)
+    for (const fin = Date.now() + ms; Date.now() < fin && !buena; ) {
+      await p.waitForTimeout(150)
+      if (!buena) buena = await deVigia()
+    }
     return buena || otra
   }
   const cerrarEmergente = async () => {
-    if (await p.locator('[role="dialog"], [role="application"], [role="menu"], [data-animate-media-viewer]').filter({ visible: true }).count()) await p.keyboard.press('Escape') // sin nada abierto, Escape cierra el chat
+    if (await p.locator(ENCIMA).filter({ visible: true }).count()) await p.keyboard.press('Escape') // sin nada abierto, Escape cierra el chat
   }
   // Un «Descargar» fuera de la plática: del visor, de un aviso o de un menú.
   const afuera = p.locator('[data-icon*="download"], [aria-label="Descargar" i], [aria-label="Download" i], [title="Descargar" i], [title="Download" i]').or(p.getByText(RX_BAJAR)).filter({ visible: true }).and(p.locator(':not(#main [role="row"] *):not(#pane-side *):not(#side *)')).last()
   const forma = async () => {
     pistas.push(await fila.evaluate(ESQUELETO).catch(() => ''))
-    for (const d of await p.locator('[role="dialog"], [role="application"], [role="menu"]').filter({ visible: true }).all()) pistas.push('abierto: ' + (await d.evaluate(ESQUELETO).catch(() => '')).slice(0, 400))
+    for (const d of await p.locator(ENCIMA).filter({ visible: true }).all()) pistas.push('abierto: ' + (await d.evaluate(ESQUELETO).catch(() => '')).slice(0, 400))
   }
   const intentar = async (ms) => {
     if (await esperar(ms)) return true
@@ -193,18 +238,19 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       const ficha = fila.locator('button, [role="button"]').filter({ hasText: /\.\w{2,5}\b|\d\s?[km]?b\b/i }).last()
       const cual = (await boton.count()) ? boton : ficha
       if (!(await cual.count())) return false
-      await cual.click({ timeout: 4000 }).catch(() => {})
-      return intentar(6000)
+      // La barra de reacciones puede quedar encima y tapar el clic: entonces se le da directo.
+      await cual.click({ timeout: 2000 }).catch(() => cual.evaluate((e) => e.click())).catch(() => {})
+      return intentar(7000)
     })
   const menu = (abrir) => async () => {
     await abrir().catch(() => {})
     const opcion = p.getByText(RX_BAJAR).filter({ visible: true }).last()
-    if (!(await visible(opcion, 1500))) return false
+    if (!(await visible(opcion, 1500))) return pistas.push(`menu sin descargar: ${await p.locator(ENCIMA).filter({ visible: true }).count()}`), false
     await opcion.click({ timeout: 3000 }).catch(() => {})
     return intentar(tipo === 'video' ? 25000 : 6000) // ya se pidió: un video primero llega del teléfono
   }
   let sobre = fila
-  for (const s of ['[data-labcel-mini]', 'img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
+  for (const s of ['[data-labcel-mini]', '[data-testid="document-thumb"], [data-testid="video-content"]', 'img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
     const l = fila.locator(s).first()
     if (await l.count()) {
       sobre = l
@@ -225,29 +271,32 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       return (await visible(afuera, 3000)) && intentar(6000)
     })
 
+  const noLlego = () => Object.assign(new Error('WhatsApp no entregó el archivo. Si es viejo, puede que ya no esté en el teléfono.'), { pistas: [...new Set(pistas.filter(Boolean))].slice(0, 8) })
   let queda = false // la descarga sigue mientras se atiende otra cosa
   try {
     for (const paso of pasos) {
       if (await paso()) return { descarga: Promise.resolve(buena || otra) }
       await forma()
       await cerrarEmergente().catch(() => {})
+      if (Date.now() > limite || !(await fila.count())) break // sin el mensaje a la vista no hay a qué darle
     }
     // Los archivos grandes tardan: WhatsApp primero los trae del teléfono y al final los entrega.
-    const fin = Date.now() + (tipo === 'archivo' ? esperaMs - 20000 : 5000)
-    while (Date.now() < fin) {
-      if (await esperar(500)) return { descarga: Promise.resolve(buena || otra) }
-      if (nombre && ceder()) {
-        queda = true
-        return {
-          descarga: new Promise((ok, mal) => {
-            avisar = ok
-            setTimeout(() => mal(new Error('WhatsApp no entregó el archivo. Inténtalo otra vez en un momento.')), esperaMs).unref()
-          }).finally(soltar),
-        }
+    // Se esperan sin ocupar la página (1.56): los demás siguen usando ese WhatsApp.
+    if (!nombre || !ceder()) if (await esperar(nombre ? 2000 : 5000)) return { descarga: Promise.resolve(buena || otra) }
+    if (nombre) {
+      queda = true
+      let vuelta
+      return {
+        descarga: conTope(new Promise((ok) => {
+          avisar = ok
+          vuelta = setInterval(() => deVigia().then((x) => x && ok(x)), 1000)
+        }), Math.max(3000, esperaMs - 20000), '').catch(() => {
+          throw noLlego()
+        }).finally(() => (clearInterval(vuelta), soltar())),
       }
     }
   } finally {
     if (!queda) soltar()
   }
-  throw Object.assign(new Error('WhatsApp no entregó el archivo. Si es viejo, puede que ya no esté en el teléfono.'), { pistas: [...new Set(pistas.filter(Boolean))].slice(0, 8) })
+  throw noLlego()
 }
