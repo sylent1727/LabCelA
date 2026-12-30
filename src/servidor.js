@@ -1429,7 +1429,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       const m = await whatsapp.medio(id, chat, mensaje, tipo, { solo: !!cuerpo.solo })
       if (!m) throw error(409, 'Este WhatsApp está abierto en otro chat.')
       if (m.ocupado) return json(res, 200, { ocupado: true })
-      json(res, 200, { nombre: m.nombre, tipo: m.tipo, tam: m.tam, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${m.clave}` })
+      json(res, 200, { nombre: m.nombre, tipo: m.tipo, tam: m.tam, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${m.clave}`, ...(m.como && { como: m.como }) })
     } catch (e) {
       if (e.codigo) throw e
       if (e.pistas) registrar(db, u.id, 'whatsapp_medio_falla', `${tipo}: ${e.pistas.join(', ')}`.slice(0, 1800))

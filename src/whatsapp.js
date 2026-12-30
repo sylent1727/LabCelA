@@ -1245,6 +1245,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     // Una foto, sticker, video, audio o archivo de la plática (1.53.2). Regresa { clave, nombre, tipo, tam }.
     // solo = se pidió sola al quedar a la vista: si alguien toca algo, le deja el lugar ({ ocupado }) y se pide otra vez luego.
     async medio(id, chat, mensaje, tipo, { solo = false } = {}) {
+      const pedido = Date.now()
+      let listo = 0
       const clave = almacen.claveDe(id, chat, mensaje)
       const ya = almacen.leer(id, clave)
       if (ya) return ya
@@ -1266,6 +1268,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             if (!datos) throw new Error('WhatsApp no pudo cargarla. Si es vieja, puede que ya no esté en el teléfono.')
             return { escribir: (f) => fs.promises.writeFile(f, Buffer.from(datos, 'base64')), nombre: '' }
           }
+          listo = Date.now() - pedido // esperar turno, abrir el chat y llegar al mensaje
           return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id) }) }
         }, solo ? 1 : 0)
         if (!r) return null
@@ -1273,7 +1276,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         if (!r.bajando) return almacen.guardar(id, clave, r.nombre, r.escribir)
         const d = await r.bajando.descarga // si alguien más esperaba, WhatsApp la termina mientras atiende lo otro
         try {
-          return await almacen.guardar(id, clave, d.suggestedFilename(), (f) => guardarDescarga(d, f))
+          return { ...(await almacen.guardar(id, clave, d.suggestedFilename(), (f) => guardarDescarga(d, f))), como: `llegar ${listo}, ${r.bajando.como || 'esperando'}` }
         } finally {
           d.delete().catch(() => {}) // borrarla también espera a que termine
         }

@@ -12,7 +12,7 @@ import { proveedorFalso } from '../src/llm.js'
 import { crearGestorNavegador } from '../src/navegador.js'
 import { crearWhatsApp } from '../src/whatsapp.js'
 import { crearSubidas, esVisual } from '../src/whatsapp-adjuntar.js'
-import { guardarDescarga } from '../src/whatsapp-medios.js'
+import { guardarDescarga, marcarMensaje, traerArchivo } from '../src/whatsapp-medios.js'
 
 const temporal = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wa156-'))
 const REAL = { skip: process.env.MESA_PRUEBA_NAVEGADOR !== '1' }
@@ -87,6 +87,11 @@ test('con navegador real: bajan los archivos que se quedaban cargando y se manda
   // Tocarlo no hace nada: baja por el menú de los tres puntos, y Escape no cerró el chat.
   assert.equal((await wa.medio(id, 'Medios', de('Nomina.xlsx').id, 'archivo')).nombre, 'Nomina.xlsx')
   assert.equal(await (await p()).locator('#main').count(), 1)
+  // La siguiente vez empieza por el camino que sí funcionó, sin volver a esperar al otro (1.56.1).
+  await marcarMensaje(await p(), de('Nomina.xlsx').id)
+  const otra = await traerArchivo(await p(), 'archivo')
+  assert.match(otra.como, /^menu \d+$/)
+  await (await otra.descarga).delete()
   // El que no se puede: mientras se espera, el WhatsApp sigue libre para lo demás.
   const t0 = Date.now()
   const malo = wa.medio(id, 'Medios', de('Secreto.pdf').id, 'archivo').then(() => 0, (e) => e)

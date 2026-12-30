@@ -175,6 +175,9 @@ export async function traerImagen(p, esperaMs = 15000, ceder = () => false) {
 
 const soloLetras = (t) => String(t || '').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
 
+// Por dónde bajó el último de cada tipo (1.56.1): se empieza por ahí, sin esperar otra vez a lo que WhatsApp no contesta.
+const gano = new Map()
+
 // Video, audio o archivo del mensaje marcado (1.53.2; 1.54.1): prueba, en orden, el botón del archivo, los botones que salgan
 // después («Descargar», «Guardar como»), el menú del mensaje y el visor. Regresa { descarga: promesa de la descarga }: si
 // ceder() dice que alguien más espera y WhatsApp ya la está bajando, no se queda ocupando la página.
@@ -232,15 +235,16 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
     return false
   }
   const pasos = []
+  const paso = (via, hacer) => pasos.push({ via, hacer })
   if (tipo === 'archivo')
-    pasos.push(async () => {
+    paso('clic', async () => {
       const boton = fila.locator('[title^="Descargar" i], [title^="Download" i], [aria-label^="Descargar" i], [aria-label^="Download" i], [data-icon*="download"]').first()
       const ficha = fila.locator('button, [role="button"]').filter({ hasText: /\.\w{2,5}\b|\d\s?[km]?b\b/i }).last()
       const cual = (await boton.count()) ? boton : ficha
       if (!(await cual.count())) return false
       // La barra de reacciones puede quedar encima y tapar el clic: entonces se le da directo.
       await cual.click({ timeout: 2000 }).catch(() => cual.evaluate((e) => e.click())).catch(() => {})
-      return intentar(7000)
+      return intentar(2500) // si tarda más, sigue contando aunque ya se esté probando por el menú
     })
   const menu = (abrir) => async () => {
     await abrir().catch(() => {})
@@ -257,25 +261,31 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       break
     }
   }
-  pasos.push(
-    menu(async () => {
-      await sobre.hover({ timeout: 3000, force: true })
-      const flecha = fila.locator(ABRE_MENU).last()
-      if (await visible(flecha, 1200)) await flecha.click({ timeout: 3000 })
-    }),
-    menu(() => sobre.click({ button: 'right', timeout: 3000, force: true })),
-  )
+  paso('menu', menu(async () => {
+    await sobre.hover({ timeout: 3000, force: true })
+    const flecha = fila.locator(ABRE_MENU).last()
+    if (await visible(flecha, 1200)) await flecha.click({ timeout: 3000 })
+  }))
+  paso('derecho', menu(() => sobre.click({ button: 'right', timeout: 3000, force: true })))
   if (tipo === 'video')
-    pasos.push(async () => {
+    paso('visor', async () => {
       await sobre.click({ timeout: 3000, force: true }).catch(() => {}) // el visor: ahí el botón siempre está a la vista
       return (await visible(afuera, 3000)) && intentar(6000)
     })
 
   const noLlego = () => Object.assign(new Error('WhatsApp no entregó el archivo. Si es viejo, puede que ya no esté en el teléfono.'), { pistas: [...new Set(pistas.filter(Boolean))].slice(0, 8) })
+  pasos.sort((a, b) => (b.via === gano.get(tipo)) - (a.via === gano.get(tipo)))
+  const como = [] // cuánto tardó cada intento
   let queda = false // la descarga sigue mientras se atiende otra cosa
   try {
-    for (const paso of pasos) {
-      if (await paso()) return { descarga: Promise.resolve(buena || otra) }
+    for (const { via, hacer } of pasos) {
+      const t0 = Date.now()
+      const salio = await hacer()
+      como.push(`${via} ${Date.now() - t0}`)
+      if (salio) {
+        gano.set(tipo, via)
+        return { descarga: Promise.resolve(buena || otra), como: como.join(', ') }
+      }
       await forma()
       await cerrarEmergente().catch(() => {})
       if (Date.now() > limite || !(await fila.count())) break // sin el mensaje a la vista no hay a qué darle
