@@ -16,6 +16,7 @@ const path = require('path')
 const { execFile, spawn } = require('child_process')
 
 const { crearAbiertas, opcionesDe: opcionesDeClaude, ordenDe } = require('./abiertas.js')
+const { crearGasto } = require('./gasto.js')
 const CONFIG = path.join(os.homedir(), '.labcel-ventanas.json')
 const BITACORA = path.join(os.homedir(), '.labcel-ventanas.log')
 const LINEAS_HISTORIA = 300
@@ -685,7 +686,7 @@ function jsonlsDe(dir, desde, viejos = new Map(), hondo = 0) {
       if (viejos.get(ruta) > Date.now()) continue
       try {
         const st = fs.statSync(ruta)
-        if (st.mtimeMs >= desde) r.push({ ruta, tam: st.size })
+        if (st.mtimeMs >= desde) r.push({ ruta, tam: st.size, cuando: st.mtimeMs })
         else viejos.set(ruta, Date.now() + CADA_VIEJOS + Math.random() * CADA_VIEJOS) // que no toquen todas a la vez
       } catch {}
     }
@@ -709,6 +710,7 @@ function sumarLinea(linea, horas, vistos, desdeMs) {
     if (vistos.has(id)) return
     vistos.add(id)
   }
+  // Regresa lo que sumó, para la cuenta por conversación (1.55).
   const t = Date.parse(o.timestamp)
   if (!Number.isFinite(t) || t < desdeMs) return
   const hora = new Date(t).toISOString().slice(0, 13)
@@ -720,30 +722,56 @@ function sumarLinea(linea, horas, vistos, desdeMs) {
   const modelo = /^claude-haiku-5-5/.test(m.model) && entrada > 100000 ? 'claude-haiku-5-5 (>100K)' : m.model
   const porModelo = (horas[hora] ||= {})
   const c = (porModelo[modelo] ||= [0, 0, 0, 0, 0, 0])
-  c[0] += Number(u.input_tokens) || 0
-  c[1] += Number(u.cache_read_input_tokens) || 0
-  c[2] += cw5
-  c[3] += cw1
-  c[4] += Number(u.output_tokens) || 0
-  c[5] += 1
+  const campos = [Number(u.input_tokens) || 0, Number(u.cache_read_input_tokens) || 0, cw5, cw1, Number(u.output_tokens) || 0, 1]
+  campos.forEach((n, i) => (c[i] += n))
+  return { t, hora, modelo, campos }
 }
 // Lleva la cuenta por carpeta sin volver a leer lo ya leído (offset por archivo).
 // guardar (1.50.1): archivo donde recuerda por dónde iba. Sin eso, cada reinicio volvía a leer gigas de conversaciones
 // (medio minuto con un procesador al tope y las ventanas sin actualizarse).
 const CADA_GUARDAR = 5 * 60000
 const FORMATO_CONSUMO = 1 // cambiarlo si cambia cómo se cuenta: así se vuelve a leer todo
-function crearContador({ casa, guardar = '' }) {
+const SUELTA = 'dir:' // carpeta de ~/.claude/projects sin ventana: solo se sabe su nombre ahí
+const CADA_SUELTAS = 5 * 60000
+// Líneas completas de un archivo entre dos bytes; regresa hasta dónde llegó.
+function leerLineas(ruta, desde, tam, fn) {
+  const fd = fs.openSync(ruta, 'r')
+  try {
+    while (desde < tam) {
+      const buf = Buffer.alloc(Math.min(4 * 1024 * 1024, tam - desde))
+      const n = fs.readSync(fd, buf, 0, buf.length, desde)
+      if (!n) break
+      const corte = buf.subarray(0, n).lastIndexOf(0x0a)
+      if (corte < 0) {
+        if (n < buf.length || desde + n >= tam) break // línea a medias: en la siguiente vuelta
+        desde += n // una sola línea gigante (> 4 MB): se salta
+        continue
+      }
+      for (const linea of buf.subarray(0, corte).toString('utf8').split('\n')) fn(linea)
+      desde += corte + 1
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return desde
+}
+function crearContador({ casa, guardar = '', cadaSueltas = CADA_SUELTAS }) {
   const archivos = new Map() // ruta → { offset, vistos, carpeta }
   const horasDe = new Map() // carpeta → { hora: { modelo: [..] } }
   const viejos = new Map()
   let guardado = Date.now()
   let sucio = false
+  let gasto = crearGasto()
+  let alDia = false
+  let revisoSueltas = 0
   if (guardar) {
     try {
       const d = JSON.parse(fs.readFileSync(guardar, 'utf8'))
       if (d.formato === FORMATO_CONSUMO && d.casa === casa) {
         for (const [ruta, offset, vistos, carpeta] of d.archivos) archivos.set(ruta, { offset, vistos: new Set(vistos), carpeta })
         for (const [carpeta, horas] of d.horas) horasDe.set(carpeta, horas)
+        gasto = crearGasto(d.gasto)
+        alDia = !d.gasto
       }
     } catch {
       archivos.clear()
@@ -756,7 +784,7 @@ function crearContador({ casa, guardar = '' }) {
     try {
       const vivos = [...archivos].filter(([ruta]) => !viejos.has(ruta))
       // Las repeticiones de una respuesta van en líneas seguidas: con los últimos ids basta para no contarla dos veces.
-      const texto = JSON.stringify({ formato: FORMATO_CONSUMO, casa, archivos: vivos.map(([ruta, a]) => [ruta, a.offset, [...a.vistos].slice(-60), a.carpeta]), horas: [...horasDe] })
+      const texto = JSON.stringify({ formato: FORMATO_CONSUMO, casa, archivos: vivos.map(([ruta, a]) => [ruta, a.offset, [...a.vistos].slice(-60), a.carpeta]), horas: [...horasDe], gasto: gasto.guardar() })
       fs.writeFileSync(`${guardar}.nuevo`, texto, { mode: 0o600 })
       fs.renameSync(`${guardar}.nuevo`, guardar)
     } catch (e) {
@@ -765,49 +793,71 @@ function crearContador({ casa, guardar = '' }) {
   }
   return {
     // Lee lo nuevo de las carpetas; devuelve las carpetas que cambiaron.
-    leer(carpetas, ahora = Date.now()) {
+    leer(ventanas, ahora = Date.now()) {
       const desdeMs = ahora - DIAS_CONSUMO * 86400000
       const cambiaron = new Set()
-      for (const carpeta of carpetas) {
+      const reciente = ahora - 86400000
+      const vistas = new Set()
+      const cubiertas = (c) => (c.startsWith(SUELTA) ? [path.join(casa, '.claude', 'projects', c.slice(SUELTA.length))] : carpetasProyecto(casa, c))
+      // También lo que gasta fuera de una ventana abierta (1.55): las de antes y cualquier otra carpeta con movimiento de hoy.
+      // Son muchas y casi nunca se mueven: esas, cada 5 minutos.
+      const todas = [...new Set(ventanas)]
+      if (ahora - revisoSueltas >= cadaSueltas) {
+        revisoSueltas = ahora
+        const sueltas = []
+        for (const c of horasDe.keys()) if (!c.startsWith(SUELTA) && !todas.includes(c)) todas.push(c)
+        for (const c of todas) for (const dir of cubiertas(c)) vistas.add(dir)
+        try {
+          for (const n of fs.readdirSync(path.join(casa, '.claude', 'projects'), { withFileTypes: true })) if (n.isDirectory()) sueltas.push(SUELTA + n.name)
+        } catch {}
+        for (const s of sueltas) if (!vistas.has(cubiertas(s)[0])) todas.push(s)
+      }
+      for (const carpeta of todas) {
+        const suelta = carpeta.startsWith(SUELTA)
         const horas = horasDe.get(carpeta) || {}
         horasDe.set(carpeta, horas)
-        for (const dir of carpetasProyecto(casa, carpeta)) {
-          for (const { ruta, tam } of jsonlsDe(dir, desdeMs, viejos)) {
+        for (const dir of cubiertas(carpeta)) {
+          // Era suelta y ya tiene ventana: lo contado pasa a su carpeta (sus archivos ya no se vuelven a leer).
+          const deAntes = !suelta && horasDe.get(SUELTA + path.basename(dir))
+          if (deAntes) {
+            for (const [h, ms] of Object.entries(deAntes)) for (const [m, v] of Object.entries(ms)) v.forEach((n, i) => ((((horas[h] ||= {})[m] ||= [0, 0, 0, 0, 0, 0]))[i] += n))
+            horasDe.delete(SUELTA + path.basename(dir))
+          }
+          // Primero las conversaciones y luego sus ayudantes: lo de un ayudante lo pidió quien pidió ese turno.
+          const partes = (r) => path.relative(dir, r).split(path.sep)
+          for (const { ruta, tam, cuando } of jsonlsDe(dir, desdeMs, viejos).sort((x, y) => partes(x.ruta).length - partes(y.ruta).length)) {
+            if (suelta && cuando < reciente) continue
+            const [primera, ...dentro] = partes(ruta)
+            const conv = primera.replace(/\.jsonl$/, '')
             let a = archivos.get(ruta)
+            const alGasto = (linea, suma) => {
+              if (!dentro.length) gasto.turno(conv, carpeta.replace(SUELTA, ''), linea)
+              if (suma) gasto.sumar(conv, carpeta.replace(SUELTA, ''), suma, ahora)
+            }
+            // La cuenta guardada es de antes de la 1.55: lo de hoy se lee otra vez, solo para saber quién gastó.
+            if (alDia && a && a.offset <= tam && cuando >= reciente) {
+              const ids = new Set()
+              leerLineas(ruta, 0, a.offset, (linea) => alGasto(linea, sumarLinea(linea, {}, ids, desdeMs)))
+            }
             if (!a || tam < a.offset) archivos.set(ruta, (a = { offset: 0, vistos: new Set(), carpeta }))
             if (tam === a.offset) continue
             const antes = a.offset
-            const fd = fs.openSync(ruta, 'r')
-            try {
-              while (a.offset < tam) {
-                const buf = Buffer.alloc(Math.min(4 * 1024 * 1024, tam - a.offset))
-                const n = fs.readSync(fd, buf, 0, buf.length, a.offset)
-                if (!n) break
-                const texto = buf.subarray(0, n).toString('utf8')
-                const fin = texto.lastIndexOf('\n')
-                if (fin < 0) {
-                  if (n < buf.length || a.offset + n >= tam) break // línea a medias: en la siguiente vuelta
-                  a.offset += n // una sola línea gigante (> 4 MB): se salta
-                  continue
-                }
-                for (const linea of texto.slice(0, fin).split('\n')) sumarLinea(linea, horas, a.vistos, desdeMs)
-                a.offset += Buffer.byteLength(texto.slice(0, fin + 1))
-              }
-            } finally {
-              fs.closeSync(fd)
-            }
+            a.offset = leerLineas(ruta, a.offset, tam, (linea) => alGasto(linea, sumarLinea(linea, horas, a.vistos, desdeMs)))
             if (a.offset !== antes) cambiaron.add(carpeta)
           }
         }
         // Fuera lo que ya pasó de los días que se llevan.
         const corte = new Date(desdeMs).toISOString().slice(0, 13)
         for (const h of Object.keys(horas)) if (h < corte) delete horas[h]
+        if (!Object.keys(horas).length && !ventanas.includes(carpeta)) horasDe.delete(carpeta)
       }
-      if (cambiaron.size) sucio = true
+      if (cambiaron.size || alDia) sucio = true
+      alDia = false
       if (guardar && sucio && (Date.now() - guardado >= CADA_GUARDAR || !fs.existsSync(guardar))) escribirMemoria()
       return cambiaron
     },
     horas: (carpeta) => horasDe.get(carpeta) || {},
+    gasto: () => gasto.paraServidor(),
     desde: (ahora = Date.now()) => new Date(ahora - DIAS_CONSUMO * 86400000).toISOString().slice(0, 13),
   }
 }
@@ -1644,6 +1694,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
   }
 
   // Consumo: cada CADA_CONSUMO, las carpetas que cambiaron (o que el servidor no tiene), con sus horas de los últimos días.
+  let gastoEnviado = false
   function consumoNuevo() {
     if (Date.now() - revisoConsumo < CADA_CONSUMO) return {}
     revisoConsumo = Date.now()
@@ -1663,7 +1714,7 @@ function crearAgente({ servidor, llave, solo = [], consumoEn = '', tmux, fetch: 
       r[c] = horas
       consumoEnviado.add(c)
     }
-    return Object.keys(r).length ? { consumo: { desde: contador.desde(), carpetas: r } } : {}
+    return { ...(Object.keys(r).length && { consumo: { desde: contador.desde(), carpetas: r } }), ...((cambiaron.size || !gastoEnviado) && { gasto: ((gastoEnviado = true), contador.gasto()) }) }
   }
   // Notas y páginas: cada CADA_INFO (no en cada vuelta rápida de 0.3 s).
   function archivosNuevos() {

@@ -24,6 +24,7 @@ import { skillsDe, guardarSkill, textoSkill, cargarSkills, leerFrontmatter } fro
 import { crearDiagnostico } from './diagnostico-navegador.js'
 import { crearLlaveBots, pcDeToken, borrarPcBots, syncBots, panelBots, alertasBots, cambiarCuentaBots, cambiarGeneralBots, controlPara, problemasBots } from './bots.js'
 import { resumenBots, marcarChat, borradorChat } from './bots-resumen.js'
+import { AVISO_HORAS } from './gasto-ventanas.js'
 import { gastos, gastoMes, avisoDelMes, guardarAvisoDelMes, AVISO_DESDE } from './gastos.js'
 import { diaDe, inicioHoySql, msDeSql } from './zona.js'
 import { subirFotoDeBot, subirFotoBanco, cambiarFotoBanco, archivoFoto, bancoFotos, tipoContenido, chatsBots, chatBots, responderChatBots, cancelarSalidaBots, rendimientoBots, motivosBots, sugerirMejoraBots, ultimaSugerenciaBots } from './bots-mejora.js'
@@ -1017,6 +1018,9 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
     const sinPlan = proveedores.obrero.limite?.()
     if (sinPlan) avisos.push({ clave: `plan:${sinPlan}`, tipo: 'plan', ir: 'gastos', titulo: 'El plan de Codex llegó a su límite', detalle: `La IA de LabCel vuelve ${textoVuelve(sinPlan)}. Los bots de Facebook siguen trabajando.${proveedores.creditos.estado().length ? '' : ' Para no esperar, el dueño del plan puede activar su crédito mensual en Modo dev.'}` })
+    // Una ventana que gasta sin que nadie le pida nada (1.55).
+    for (const v of ventanas.quienGasta?.().ventanas || [])
+      if (v.sola) avisos.push({ clave: `ventana-sola:${v.agente}:${v.sesion || v.carpeta}`, tipo: 'gasto', ir: 'ventanas', titulo: `«${v.sesion || 'Una conversación cerrada'}» está gastando sola`, detalle: `Lleva $${v.soloReciente.toFixed(2)} en ${AVISO_HORAS} horas por avisos automáticos, sin que nadie le pida nada.` })
     json(res, 200, { avisos })
   }, { admin: true })
   ruta('GET', '/api/admin/instrucciones', async (req, res) => json(res, 200, { texto: config.instrucciones || '' }), { admin: true })

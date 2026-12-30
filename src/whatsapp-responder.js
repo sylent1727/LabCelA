@@ -1,5 +1,7 @@
 // Responder y reaccionar a UN mensaje de WhatsApp Web (1.54). El mensaje ya viene marcado por `marcarMensaje`; aquí nada se da
 // por hecho: si WhatsApp no enseña la cita abajo no se escribe nada, y una reacción cuenta solo si se ve puesta.
+import { ABRE_MENU } from './whatsapp-medios.js'
+
 const FILA = '[data-labcel-medio]'
 const CITA_ABAJO = '#main footer .quoted-mention, #main footer [aria-label*="mensaje citado" i], #main footer [aria-label*="quoted message" i]'
 export const REACCIONES = ['👍', '❤️', '😂', '😮', '😢', '🙏'] // las que WhatsApp ofrece de un toque
@@ -25,7 +27,7 @@ async function delMenu(p, fila, rx, pistas) {
   for (const abrir of [
     async () => {
       await sobre.hover({ timeout: 3000, force: true })
-      const flecha = fila.locator('[data-icon*="chevron"], [data-icon*="down-context"], [aria-label*="menú" i], [aria-label*="context menu" i]').last()
+      const flecha = fila.locator(ABRE_MENU).last()
       if (await visible(flecha, 1000)) await flecha.click({ timeout: 3000 })
     },
     () => sobre.click({ button: 'right', timeout: 3000, force: true }),

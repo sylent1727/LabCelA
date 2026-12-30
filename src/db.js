@@ -386,6 +386,11 @@ CREATE TABLE IF NOT EXISTS consumo_carpetas (
   sesion TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (agente, carpeta)
 );
+-- Gasto de los últimos dos días por conversación (1.55): lo último que mandó cada agente. Solo cuentas.
+CREATE TABLE IF NOT EXISTS gasto_ventanas (
+  agente TEXT PRIMARY KEY,
+  datos TEXT NOT NULL
+);
 -- Dirección de una página que ya existe en otro lado (p. ej. la web de un proyecto), por agente + sesión.
 CREATE TABLE IF NOT EXISTS paginas_enlaces (
   agente TEXT NOT NULL,

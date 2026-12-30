@@ -9,6 +9,7 @@ import crypto from 'node:crypto'
 import { tokenNuevo } from './auth.js'
 import { registrar } from './db.js'
 import { taparSecretos } from './conocimiento.js'
+import { limpiarGasto, quienGasta } from './gasto-ventanas.js'
 import { guardarConsumo, resumenConsumo, detalleConsumo } from './consumo.js'
 import { pendientesDeAgente, aplicarReportes } from './solicitudes.js'
 import { pedidosDe, marcarPedido, proyectosDe } from './pedidos-ventana.js'
@@ -495,7 +496,9 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
         ).run(e.nombre, c, datos)
       }
       // Consumo (usage) de las carpetas que cambiaron.
-      if (cuerpo.consumo) guardarConsumo(db, e.nombre, cuerpo.consumo, (c) => e.ventanas.find((v) => v.carpeta === c)?.sesion || '')
+      if (cuerpo.consumo) guardarConsumo(db, e.nombre, cuerpo.consumo, (c) => (e.ventanas.find((v) => v.carpeta === c && !v.labcel) || e.ventanas.find((v) => v.carpeta === c))?.sesion || '')
+      const gasto = limpiarGasto(cuerpo.gasto)
+      if (gasto) db.prepare('INSERT OR REPLACE INTO gasto_ventanas (agente, datos) VALUES (?, ?)').run(e.nombre, JSON.stringify(gasto))
       // Tableros de pendientes que cambiaron (por carpeta): { lista } | { error } | { borrado: true }.
       for (const [carpeta, t] of Object.entries(cuerpo.tableros || {}).slice(0, 50)) {
         if (!t || typeof t !== 'object') continue
@@ -718,10 +721,21 @@ export function crearVentanas({ db, ahora = () => Date.now() }) {
       const r = resumenConsumo(db, dias)
       for (const x of r.ventanas) {
         const e = [...agentes.values()].find((a) => a.nombre === x.agente && vivo(a))
-        const v = e?.ventanas.find((w) => w.carpeta === x.carpeta)
+        const v = e?.ventanas.find((w) => w.carpeta === x.carpeta && !w.labcel) || e?.ventanas.find((w) => w.carpeta === x.carpeta)
         Object.assign(x, { agenteId: e?.id ?? null, pane: v?.pane ?? null, sesion: v?.sesion || x.sesion })
       }
       return r
+    },
+    // Quién está gastando en las últimas 24 horas (1.55): por conversación, con lo que se disparó solo aparte.
+    quienGasta() {
+      const filas = [...agentes.values()].filter(vivo).flatMap((e) => {
+        const d = db.prepare('SELECT datos FROM gasto_ventanas WHERE agente = ?').get(e.nombre)
+        if (!d) return []
+        const nombre = db.prepare('SELECT sesion FROM chat_historial WHERE agente = ? AND archivo IN (?, ?) ORDER BY actualizado DESC LIMIT 1')
+        const vs = e.ventanas.map((v) => ({ ...v, sinClaude: ES_TERMINAL_SOLA.test(v.programa || '') }))
+        return quienGasta(JSON.parse(d.datos), vs, { ahora: ahora(), nombreDe: (id) => nombre.get(e.nombre, id, `${id}.jsonl`)?.sesion || '' }).map((f) => ({ ...f, agente: e.nombre, agenteId: e.id }))
+      })
+      return { ventanas: filas, total: filas.reduce((s, f) => s + f.usd, 0), solo: filas.reduce((s, f) => s + f.solo, 0), veces: filas.reduce((s, f) => s + f.veces, 0) }
     },
     consumoVentana(agenteId, pane, dias = 7) {
       const { e, v } = buscar(agenteId, pane)

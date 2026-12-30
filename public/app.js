@@ -472,6 +472,20 @@ function verConsumoTodas(d) {
       </tbody></table><p class="tenue">${NOTA_CONSUMO}${d.estimado ? ' Algunos modelos no están en la tabla de precios: su costo es aproximado.' : ''}</p>`
     : '<p class="tenue">Todavía no hay consumo registrado.</p>'
 }
+// Quién está gastando (1.55): por ventana, con lo que se disparó solo aparte.
+function htmlGastando(g) {
+  if (!g?.ventanas.length) return ''
+  const gastan = g.ventanas.filter((v) => v.usd >= 0.01)
+  const quietas = g.ventanas.filter((v) => v.abierta && v.usd < 0.01)
+  const cuando = (ms) => (ms ? esc(hace(new Date(ms).toISOString())) : 'sin dato')
+  return `<section class="vt-avisos vt-gastando"><h3>Quién está gastando <small class="tenue" title="${NOTA_CONSUMO}">últimas 24 horas · equivalente en API</small></h3>
+    <p>${gastan.length ? `<b>${usd(g.total)}</b> en total. ${g.solo >= 0.01 ? `De eso, <b>${usd(g.solo)}</b> se gastó sin que una persona escribiera: ${g.veces} aviso${g.veces === 1 ? '' : 's'} o tareas automáticas despertaron a Claude.` : 'Todo lo pidió una persona.'}` : 'Ninguna ventana ha gastado.'}</p>
+    ${gastan.length ? `<ul>${gastan.map((v) => `<li class="${v.sola ? 'sola' : ''}"><div class="vt-gasta-nombre">${v.abierta ? `<button type="button" class="enlace" data-gasta="${v.agenteId}:${esc(v.pane)}">${esc(v.sesion)}</button>` : `<b>${esc(v.sesion || 'Sin ventana')}</b> <span class="tenue">ya cerrada</span>`}${v.sola ? ' <span class="etiqueta">Gastando sola</span>' : ''}</div>
+      <div class="vt-gasta-barra" aria-hidden="true"><i style="width:${(((v.usd - v.solo) / gastan[0].usd) * 100).toFixed(1)}%"></i><i class="solo" style="width:${((v.solo / gastan[0].usd) * 100).toFixed(1)}%"></i></div>
+      <div class="tenue"><b>${usd(v.usd)}</b>${v.solo >= 0.01 ? ` · ${usd(v.solo)} sola (${v.veces} ${v.veces === 1 ? 'vez' : 'veces'})` : ''} · última respuesta ${cuando(v.ult)} · le escribieron ${cuando(v.persona)}</div></li>`).join('')}</ul>
+    <p class="tenue vt-gasta-clave"><i></i> Lo pidió una persona <i class="solo"></i> Se disparó solo</p>` : ''}
+    ${quietas.length ? `<p class="tenue">Abiertas sin gastar: ${quietas.map((v) => esc(v.sesion)).join(', ')}. Una ventana quieta no gasta saldo.</p>` : ''}</section>`
+}
 // Detalle de una ventana: cifras, una barra por día y la tabla con los tokens.
 async function vtLeerConsumo(agente, pane) {
   if (vt.consumo && Date.now() - vt.consumo.cuando < 30000) return
@@ -697,7 +711,7 @@ async function pintarMapa() {
       <div class="vt-tarjeta-datos tenue">
         ${t.compartida ? '' : `<span>Pendientes: ${t.pendientes.abiertos}${t.pendientes.enCurso ? ` (${t.pendientes.enCurso} en curso)` : ''}${t.pendientes.quienes.length ? ` · ${t.pendientes.quienes.map(esc).join(', ')}` : ''}</span>`}
         ${t.compartida ? '' : codigo(t.repo)}
-        ${t.gastoHoy !== null && t.gastoHoy > 0 ? `<span>Gasto hoy: ${usd(t.gastoHoy)}</span>` : ''}
+        ${t.gasto24 !== null && t.gasto24 !== undefined ? `<span>Gasto en 24 horas: ${usd(t.gasto24)}</span>` : t.gastoHoy > 0 ? `<span>Gasto hoy: ${usd(t.gastoHoy)}</span>` : ''}
         <span class="vt-tarjeta-carpeta">${esc(t.carpeta)}</span>
       </div>
       ${t.compartida ? '' : detalleCodigo(t.repo)}
@@ -728,6 +742,7 @@ async function pintarMapa() {
         ? `<ul>${equipo.map((p) => `<li><b>${esc(p.via === 'terminal' ? `${p.quien} (terminal)` : p.quien)}</b> <span class="tenue">· ${esc(hace(new Date(p.cuando).toISOString()))}</span> — ${p.ventanas.map((v) => `<button type="button" class="enlace" data-ir-ventana="${esc(v.sesion)}">${esc(v.sesion)}</button>${v.proyecto ? ` <span class="tenue">(${esc(v.proyecto)})</span>` : ''}`).join(', ')}</li>`).join('')}</ul>`
         : '<p class="tenue">Nadie ha escrito en las ventanas en la última hora.</p>'}
     </section>
+    ${htmlGastando(d.gasto)}
     <div class="fila vt-filtros">${Object.entries(FILTROS_MAPA).map(([k, n]) => `<button type="button" data-filtro="${k}" class="${k === filtro ? 'activa' : ''}">${n}</button>`).join('')}</div>
     ${ahora.length ? `<section class="vt-area vt-ahora"><h3>Trabajando ahora <small class="tenue">${ahora.length} · se movieron en la última hora</small></h3><div class="vt-tarjetas">${ahora.map(tarjeta).join('')}</div></section>` : ''}
     ${d.decisiones.length ? `<section class="vt-decisiones"><h3>Decisiones que esperan (${d.decisiones.length})</h3><ul>${d.decisiones.map(decision).join('')}</ul>
@@ -735,6 +750,7 @@ async function pintarMapa() {
     ${areas.length || ahora.length
       ? areas.map((a) => `<section class="vt-area"><h3>${esc(a.area || 'Sin área todavía')} <small class="tenue">${a.ventanas.length}</small></h3><div class="vt-tarjetas">${a.ventanas.map(tarjeta).join('')}</div></section>`).join('')
       : `<p class="tenue">${d.areas.length ? 'Ninguna ventana con ese filtro.' : 'No hay ventanas conectadas que puedas ver.'}</p>`}`
+  caja.querySelectorAll('[data-gasta]').forEach((b) => b.addEventListener('click', () => { const t = todas.find((x) => `${x.agenteId}:${x.pane}` === b.dataset.gasta); if (t) abrirDesdeMapa(t) }))
   caja.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => abrirDesdeMapa(todas[Number(b.dataset.abrir)])))
   const conCerradas = async (l, olvidar = false) => {
     try {

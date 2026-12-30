@@ -89,6 +89,8 @@ export function crearAlmacenMedios(raiz) {
 
 const RX_BAJAR = /^\s*(descargar|download|guardar como|save as)(…|\.\.\.)?\s*$/i
 const FILA = '[data-labcel-medio]'
+// Lo que abre el menú de un mensaje al pasar el ratón: la flechita, o los tres puntos de la barra de reacciones (1.55).
+export const ABRE_MENU = '[data-icon*="chevron"], [data-icon*="down-context"], [aria-label*="menú" i], [aria-label*="context menu" i], [role="menu"] button[aria-label^="Abrir" i], [role="menu"] button[aria-label^="Open" i], [role="menu"] button[aria-label^="Más" i], [role="menu"] button[aria-label^="More" i]'
 
 // Marca el mensaje para trabajar solo con él. false = WhatsApp no lo tiene cargado (está más arriba).
 export const marcarMensaje = (p, id) =>
@@ -199,7 +201,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
     const opcion = p.getByText(RX_BAJAR).filter({ visible: true }).last()
     if (!(await visible(opcion, 1500))) return false
     await opcion.click({ timeout: 3000 }).catch(() => {})
-    return intentar(6000)
+    return intentar(tipo === 'video' ? 25000 : 6000) // ya se pidió: un video primero llega del teléfono
   }
   let sobre = fila
   for (const s of ['[data-labcel-mini]', 'img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
@@ -212,7 +214,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
   pasos.push(
     menu(async () => {
       await sobre.hover({ timeout: 3000, force: true })
-      const flecha = fila.locator('[data-icon*="chevron"], [data-icon*="down-context"], [aria-label*="menú" i], [aria-label*="context menu" i]').last()
+      const flecha = fila.locator(ABRE_MENU).last()
       if (await visible(flecha, 1200)) await flecha.click({ timeout: 3000 })
     }),
     menu(() => sobre.click({ button: 'right', timeout: 3000, force: true })),

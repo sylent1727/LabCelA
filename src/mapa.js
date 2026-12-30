@@ -111,6 +111,7 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
   function tarjetas(usuario) {
     const admin = ['admin', 'dev'].includes(usuario.rol)
     const escritores = escritoresLabcel()
+    const porVentana = admin ? ventanas.quienGasta?.().ventanas || [] : [] // de cada una (1.55); con un agente viejo, el de la carpeta
     const gasto = admin ? new Map(resumenConsumo(db, 1).ventanas.map((x) => [`${x.agente}\0${x.carpeta}`, x.hoy])) : new Map()
     const r = []
     const vivas = ventanas.vivas()
@@ -169,6 +170,7 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
         persona,
         personas: personas.sort((a, b) => b.cuando - a.cuando),
         repo: repo ? { ...leerJsonSeguro(repo.datos, {}), actualizado: repo.actualizado } : null,
+        gasto24: porVentana.find((x) => x.agenteId === e.id && x.pane === v.pane)?.usd ?? null,
         gastoHoy: admin ? gasto.get(`${e.nombre}\0${v.carpeta}`) || 0 : null,
       })
     }
@@ -193,6 +195,7 @@ export function crearMapa({ db, ventanas, obrero, precios, ahora = () => Date.no
         equipo: equipoAhora(ts),
         avisos: choques(ts),
         cerradas: ventanas.cerradas?.(usuario) || [],
+        gasto: ['admin', 'dev'].includes(usuario.rol) ? ventanas.quienGasta?.() || null : null,
         total: ts.length,
         sinFicha: ts.filter((t) => !t.fichaActualizada).length,
       }

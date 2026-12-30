@@ -631,6 +631,14 @@ a.boton.primario { background: var(--acento, #c0582b); color: #fff; }
 .vt-avisos.vt-cerradas ul { list-style: none; padding: 0; margin-bottom: .4rem; }
 .vt-cerradas li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; overflow-wrap: anywhere; }
 .vt-cerradas p { margin: 0 0 .4rem; }
+.vt-avisos.vt-gastando ul { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .6rem; }
+.vt-gastando p { margin: 0 0 .4rem; }
+.vt-gasta-nombre { overflow-wrap: anywhere; }
+.vt-gasta-barra { display: flex; gap: 2px; height: 8px; margin: .25rem 0; }
+.vt-gasta-barra i, .vt-gasta-clave i { background: #4b8fd6; border-radius: 2px; }
+.vt-gasta-barra i.solo, .vt-gasta-clave i.solo { background: #d9822b; }
+.vt-gasta-clave i { display: inline-block; width: .7rem; height: .7rem; vertical-align: -1px; }
+.vt-gasta-clave i.solo { margin-left: .8rem; }
 .vt-equipo h3, .vt-avisos h3 { margin: 0 0 .4rem; font-size: 1rem; }
 .vt-equipo ul, .vt-avisos ul { margin: 0; padding-left: 1.1rem; }
 .vt-equipo li, .vt-avisos li { margin: .2rem 0; }
