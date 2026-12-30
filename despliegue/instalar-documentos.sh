@@ -41,6 +41,7 @@ pon admin_console.enable false
 pon security.enable_macros_execution false
 pon security.capabilities true
 pon home_mode.enable false
+pon welcome.onboarding.enable false # el recorrido sale en inglés
 pon per_document.idle_timeout_secs 1800
 pon per_document.autosave_duration_secs 60
 pon num_prespawn_children 1
