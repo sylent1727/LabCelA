@@ -1392,6 +1392,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
     json(res, 200, r)
     revisarPalomas(id, u, r)
+    revisarRaros(id, u, r)
   })
   // Si a los mensajes propios no se les ven palomitas, WhatsApp cambió algo: su forma (sin textos) va una vez a la bitácora.
   const palomasRevisadas = new Set()
@@ -1400,6 +1401,13 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     if (!mios.length || mios.some((m) => m.visto) || palomasRevisadas.has(id) || !whatsapp.formaDe) return
     palomasRevisadas.add(id)
     whatsapp.formaDe(id, '#main .message-out').then((f) => f && registrar(db, u.id, 'whatsapp_medio_falla', `palomitas: ${f}`.slice(0, 1800))).catch(() => {})
+  }
+  // Un mensaje que no se reconoció (1.54.5): su forma, una vez por tipo.
+  const revisarRaros = (id, u, r) => {
+    const raro = r?.mensajes?.findLast((m) => m.raro)?.raro
+    if (!raro || palomasRevisadas.has(`${id} ${raro}`) || !whatsapp.formaDe) return
+    palomasRevisadas.add(`${id} ${raro}`)
+    whatsapp.formaDe(id, `#main [data-labcel-raro="${raro}"]`).then((f) => f && registrar(db, u.id, 'whatsapp_medio_falla', `sin reconocer (${raro}): ${f}`.slice(0, 1800))).catch(() => {})
   }
   // A quién se puede etiquetar con «@» en ese grupo (1.54.1).
   ruta('POST', '/api/whatsapp/:id/personas', async (req, res, { u, p, cuerpo }) => {

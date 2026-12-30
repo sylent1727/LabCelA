@@ -84,6 +84,13 @@ test('con navegador real: el WhatsApp nuevo (palomitas, fotos, stickers, archivo
   assert.equal((await wa.medio(id, 'Medios', acta.id, 'archivo')).nombre, 'Acta administrativa.docx')
   assert.equal((await wa.medio(id, 'Medios', cortes.id, 'archivo')).nombre, 'Cortes.xlsx')
   assert.equal((await wa.medio(id, 'Medios', m[0].id, 'foto')).tipo, 'image/jpeg')
+  // Un video de verdad (1.54.5): la miniatura va de fondo (o no hay) y arriba dice quién lo mandó. No es un mensaje «Victoria T».
+  const [con, sin] = ['false_9', 'false_0'].map((x) => m.find((y) => y.id === x))
+  for (const x of [con, sin]) assert.deepEqual([x.tipo, x.dura, x.autor, x.texto], ['video', '0:13', 'Victoria T', ''])
+  assert.deepEqual(['false_4', 'false_6'].map((x) => m.find((y) => y.id === x).tipo), ['audio', 'audio'], 'una nota de voz sin icono también trae solo lo que dura')
+  assert.deepEqual([!!con.foto?.datos, con.raro, sin.foto, sin.raro], [true, undefined, undefined, 'video'])
+  assert.deepEqual([(await wa.medio(id, 'Medios', con.id, 'video')).nombre, (await wa.medio(id, 'Medios', sin.id, 'video')).nombre], ['VID9.mp4', 'VID0.mp4'])
+  assert.match(await wa.formaDe(id, '#main [data-labcel-raro="video"]'), /svg/)
   assert.deepEqual(await wa.medio(id, 'Avisos Redes', 'x', 'foto', { solo: true }), { ocupado: true }, 'una que se pide sola no cambia de chat')
   await marcarMensaje(p, secreto.id)
   await assert.rejects(traerArchivo(p, 'archivo', { esperaMs: 20500 }), (e) => e.pistas.join().includes('title~descargar') && !/secreto/i.test(e.pistas.join()))

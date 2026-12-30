@@ -98,6 +98,10 @@ export const marcarMensaje = (p, id) =>
     if (!n) return false
     const f = n.closest('[role="row"]') || n
     f.setAttribute('data-labcel-medio', '1')
+    for (const x of document.querySelectorAll('[data-labcel-mini]')) x.removeAttribute('data-labcel-mini')
+    const cita = f.querySelector('.quoted-mention')?.closest('[role="button"], button')
+    const mini = [...f.querySelectorAll('img, video')].find((x) => x.clientWidth >= 60 && !cita?.contains(x)) || window.__labcel?.fondo(f, (e) => cita?.contains(e))?.e
+    mini?.setAttribute('data-labcel-mini', '1')
     f.scrollIntoView({ block: 'center' })
     return true
   }, id)
@@ -198,7 +202,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
     return intentar(6000)
   }
   let sobre = fila
-  for (const s of ['img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
+  for (const s of ['[data-labcel-mini]', 'img, video', '[data-icon*="audio"], [data-icon*="ptt"], [data-icon*="document"], [data-icon*="video"], [data-icon*="play"]', 'button, [role="button"]', '[data-pre-plain-text], .message-in, .message-out']) {
     const l = fila.locator(s).first()
     if (await l.count()) {
       sobre = l

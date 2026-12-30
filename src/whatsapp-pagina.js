@@ -20,6 +20,17 @@ export const AYUDAS = () => {
       if (/^https:\/\/[\w.-]+\.whatsapp\.net\//.test(src)) return 'f' + huella(new URL(src).pathname.split('/').pop())
       return 's' + huella(src.startsWith('blob:') ? '' : src || a.querySelector('path')?.getAttribute('d') || '')
     },
+    // Miniatura puesta de fondo (así pone WhatsApp la de los videos, 1.54.5): { e, src } o null.
+    fondo(f, salta = () => false) {
+      const r = [...f.querySelectorAll('div, span, button')].flatMap((e) => {
+        if (salta(e) || e.clientWidth < 60 || e.clientHeight < 60) return []
+        const src = /url\(["']?((?:blob|data):[^"')]+)/.exec(getComputedStyle(e).backgroundImage)?.[1]
+        return src ? [{ e, src }] : []
+      })
+      return r.sort((a, b) => b.src.startsWith('blob:') - a.src.startsWith('blob:'))[0] || null
+    },
+    // ¿Alguno de sus iconos se llama así? (data-icon o el título del dibujo)
+    dibujo: (f, rx, salta = () => false) => [...f.querySelectorAll('[data-icon], svg title')].some((x) => !salta(x) && rx.test(x.dataset?.icon || x.textContent)),
     paloma(f, salta = () => false) {
       const todos = [...f.querySelectorAll('[data-icon], [aria-label], svg title')].filter((x) => !salta(x))
       for (const x of todos) {

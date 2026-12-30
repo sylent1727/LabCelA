@@ -677,14 +677,25 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           if (hay('[data-icon="forwarded"], [data-icon^="ic-forwarded"]') || lineas.some((l) => /^(reenviado|forwarded)/i.test(l) && l.length < 30)) m.reenviado = true
           if (lineas.some((l) => /^(editado|edited)$/i.test(l))) m.editado = true
           // La miniatura borrosa de una foto sin bajar mide menos de 60 px, pero se ve grande.
-          const img = [...f.querySelectorAll('img')].filter((i) => !aparte(i) && /^(blob|data):/.test(i.src) && i.naturalWidth >= 16 && i.clientWidth >= 60).sort((a, b) => b.src.startsWith('blob:') - a.src.startsWith('blob:') || b.naturalWidth - a.naturalWidth)[0]
+          let img = [...f.querySelectorAll('img')].filter((i) => !aparte(i) && /^(blob|data):/.test(i.src) && i.naturalWidth >= 16 && i.clientWidth >= 60).sort((a, b) => b.src.startsWith('blob:') - a.src.startsWith('blob:') || b.naturalWidth - a.naturalWidth)[0]
           const dura = lineas.find((l) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(l))
           const peso = lineas.find((l) => /\d\s?([kmg]b|bytes)\b/i.test(l))
-          if (hay('[data-icon*="ptt"], [data-icon*="audio"], [aria-label*="mensaje de voz" i], [aria-label*="voice message" i]')) m.tipo = 'audio'
+          // Un video de verdad (1.54.5): la miniatura va de fondo, no como imagen, y a veces solo queda lo que dura.
+          const { fondo, dibujo } = window.__labcel
+          const suelta = dura && dura !== m.hora && !m.texto.split('\n').includes(dura) && !lineas.some((l) => /llamada|\bcall\b/i.test(l))
+          const deVideo = hay('video') || dibujo(f, /video|media-play/i, aparte)
+          const mini = !img && (suelta || deVideo || !textos.length) ? fondo(f, aparte) : null
+          if (mini) img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(undefined); i.src = mini.src; setTimeout(() => ok(undefined), 1500) })
+          if (hay('[data-icon*="ptt"], [data-icon*="audio"], [aria-label*="mensaje de voz" i], [aria-label*="voice message" i]') || dibujo(f, /ptt|audio/i, aparte) || (suelta && !img && !deVideo && !textos.length && (hay('[role="slider"]') || f.clientHeight < 130))) m.tipo = 'audio' // un audio es bajito; un video no
           else if (hay('[data-icon^="document"], [data-icon*="-document"], [title^="Descargar" i], [title^="Download" i]')) m.tipo = 'archivo'
-          else if (hay('[data-icon*="video"], [data-icon*="media-play"]') || (img && dura && dura !== m.hora)) m.tipo = 'video'
+          else if (deVideo || suelta || (img && dura && dura !== m.hora)) m.tipo = 'video'
           else if (img) m.tipo = /sticker/i.test(img.alt + (img.closest('[aria-label]')?.getAttribute('aria-label') || '')) ? 'sticker' : 'foto'
           if (/audio|video/.test(m.tipo) && dura && (dura !== m.hora || lineas.filter((l) => l === dura).length > 1)) m.dura = dura
+          // Sin texto no viene escrito quién lo mandó: es el primer renglón (antes salía como si fuera el mensaje).
+          if (/foto|video|sticker|audio/.test(m.tipo) && !m.mio && !m.autor) {
+            const l = lineas.find((x) => !/^(reenviado|forwarded)/i.test(x)) || ''
+            if (l.length < 80 && !RX_HORA.test(l) && l !== dura && !/^\d|^gif$/i.test(l) && !m.texto.startsWith(l)) m.autor = l
+          }
           if (m.tipo === 'archivo' && peso && peso.length < 40) m.peso = peso
           if (m.tipo === 'foto' && !img.src.startsWith('blob:')) m.borrosa = true
           if (m.tipo === 'archivo') {
@@ -716,6 +727,11 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             m.texto = lineas.filter((l) => !RX_HORA.test(l) && l !== m.autor && l !== `${m.autor}:` && !/^(reenviado|forwarded|editado|edited)$/i.test(l)).join(' ').slice(0, 400)
             m.tipo = m.hora ? (m.texto ? '' : 'otro') : 'aviso' // sin hora: «Hoy», «Fulano salió del grupo»…
             if (m.tipo === 'aviso' && !m.texto) continue
+          }
+          // Lo que no se reconoció se marca, para anotar su forma (sin lo que dice) y saber qué cambió WhatsApp.
+          if (m.hora && !textos.length && !m.borrado && (!m.tipo || m.tipo === 'otro' || (m.tipo === 'video' && !m.foto))) {
+            m.raro = m.tipo || 'texto'
+            f.setAttribute('data-labcel-raro', m.raro)
           }
           if (!m.id) m.id = [m.fecha, m.hora, m.autor, m.tipo, m.texto].join('|')
           r.unshift(m)
