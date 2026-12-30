@@ -35,6 +35,13 @@ test('con navegador real: lo que tapa los chats se quita solo, sin contestar pre
   assert.equal(await (await p()).evaluate(() => window.nueva), 1, 'sin recargar')
   await (await p()).evaluate(() => tapar('<canvas></canvas>'))
   assert.ok((await wa.ver(id, 'Supervisión CCF')).mensajes.length)
+  // La lista quedó abajo (1.56.6): se lee desde arriba, lo más reciente primero, y así se queda.
+  const deArriba = (await wa.chats(id, 40)).map((c) => c.nombre)
+  await (await p()).evaluate(() => { for (let i = 0; i < 40; i++) chats.push(['Viejo ' + i, '1/10/2026', 'x', 0]); pintarLista(''); document.getElementById('pane-side').scrollTop = 1e6 })
+  await (await p()).waitForFunction(() => !!document.querySelector('[title="Viejo 39"]'))
+  assert.equal((await wa.chats(id, 40))[0].nombre, deArriba[0])
+  assert.ok((await wa.masChats(id, 30)).chats.length >= 30)
+  assert.equal(await (await p()).evaluate(() => document.getElementById('pane-side').scrollTop), 0)
   // Una pregunta la contesta una persona: no se toca ni se recarga.
   await (await p()).evaluate(() => (tapar('<div role="dialog"><h1>Condiciones</h1><button onclick="window.mal = 1">Aceptar</button></div>'), (window.sigo = 1)))
   await assert.rejects(wa.ver(id, 'Gerencia'), /aviso encima/)

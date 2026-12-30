@@ -471,9 +471,29 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     }
   }
 
-  // Lee la lista de chats visible (los más recientes). No abre ningún chat.
+  // Mueve la lista de chats: 'arriba' o 'abajo' (casi una pantalla). true = se movió. La que se desplaza es la propia lista o
+  // algo que la envuelve, según la versión de WhatsApp.
+  const moverLista = (p, como) =>
+    p.evaluate(({ sel, como }) => {
+      let caja = document.querySelector(sel)
+      while (caja && caja !== document.body && caja.scrollHeight <= caja.clientHeight + 5) caja = caja.parentElement
+      if (!caja || caja === document.body) return false
+      const antes = caja.scrollTop
+      caja.scrollTop = como === 'arriba' ? 0 : antes + caja.clientHeight * 0.8
+      return caja.scrollTop !== antes
+    }, { sel: SELECTORES.listaChats, como })
+  // WhatsApp solo dibuja los chats que se ven: si la lista quedó abajo, se leían puros chats viejos (1.56.6). Se sube y se
+  // espera a que dibuje los de arriba; a veces, al cargar más, la regresa.
+  async function listaArriba(p) {
+    for (let i = 0; i < 4 && (await moverLista(p, 'arriba')); i++) await listaQuieta(p, 150, 1200)
+  }
+
+  // Lee la lista de chats, los más recientes primero. No abre ningún chat.
   async function leerLista(p, max = 30, { conBusqueda = false } = {}) {
-    if (!conBusqueda) await limpiarBusqueda(p)
+    if (!conBusqueda) {
+      await limpiarBusqueda(p)
+      await listaArriba(p)
+    }
     await p.evaluate(AYUDAS)
     return p.evaluate(
       ({ sel, max, rxTxt, lista }) => {
@@ -514,27 +534,19 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   // juntándolas y al final la deja arriba. No abre ninguno. `fin` = ya no hay más abajo.
   async function leerListaLarga(p, cuantos) {
     await limpiarBusqueda(p)
-    const irA = (como) =>
-      p.evaluate(({ sel, como }) => {
-        const lista = document.querySelector(sel)
-        // La que se desplaza es la propia lista o algo que la envuelve, según la versión de WhatsApp.
-        let caja = lista
-        while (caja && caja !== document.body && caja.scrollHeight <= caja.clientHeight + 5) caja = caja.parentElement
-        if (!caja || caja === document.body) return false
-        const antes = caja.scrollTop
-        caja.scrollTop = como === 'arriba' ? 0 : antes + caja.clientHeight * 0.8
-        return caja.scrollTop !== antes
-      }, { sel: SELECTORES.listaChats, como })
-    if (await irA('arriba')) await p.waitForTimeout(300)
+    await listaArriba(p)
     const juntos = new Map()
     let fin = false
-    for (let i = 0; i < 80 && juntos.size < cuantos && !fin; i++) {
-      for (const c of await leerLista(p, 80, { conBusqueda: true })) if (c.nombre && ![...juntos.values()].some((x) => x.nombre === c.nombre && (x.marca === c.marca || Math.abs(x.y - c.y) < 30))) juntos.set(juntos.size, c)
-      if (juntos.size >= cuantos) break
-      fin = !(await irA('abajo'))
-      await p.waitForTimeout(250)
+    try {
+      for (let i = 0; i < 80 && juntos.size < cuantos && !fin; i++) {
+        for (const c of await leerLista(p, 80, { conBusqueda: true })) if (c.nombre && ![...juntos.values()].some((x) => x.nombre === c.nombre && (x.marca === c.marca || Math.abs(x.y - c.y) < 30))) juntos.set(juntos.size, c)
+        if (juntos.size >= cuantos) break
+        fin = !(await moverLista(p, 'abajo'))
+        await p.waitForTimeout(250)
+      }
+    } finally {
+      await listaArriba(p).catch(() => {}) // aunque algo falle: si no, los demás ven chats viejos
     }
-    await irA('arriba')
     return { chats: [...juntos.values()], fin }
   }
 
