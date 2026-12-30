@@ -112,6 +112,22 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
     .join('')
 }
 
+// Lo buscado, marcado en el resultado, sin importar acentos ni mayúsculas.
+export function resaltado(texto, buscado, esc) {
+  const llano = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const letras = [...texto]
+  const plano = letras.map((l) => llano(l) || ' ')
+  const marcas = letras.map(() => false)
+  for (const w of llano(buscado).split(/\s+/).filter(Boolean)) {
+    for (let i = 0; i < plano.length; i++) {
+      let [k, junto] = [i, '']
+      while (k < plano.length && junto.length < w.length) junto += plano[k++]
+      if (junto.startsWith(w)) for (let q = i; q < k; q++) marcas[q] = true
+    }
+  }
+  return letras.map((l, i) => `${marcas[i] && !marcas[i - 1] ? '<mark>' : ''}${esc(l)}${marcas[i] && !marcas[i + 1] ? '</mark>' : ''}`).join('')
+}
+
 // Los fijados van arriba aunque sean de otro día: se marcan, como en WhatsApp (1.56.7).
 const PIN = '<svg class="wa-pin" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Fijado"><path d="M8 4h8M9 4v6l-3 4h12l-3-4V4M12 14v6"/></svg>'
 export function filasWa(chats, elegido, esc, cara = () => '') {
@@ -220,14 +236,15 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
 
   // ---------- plática ----------
   function pintar(alFinal = false) {
-    const html = globosWa([...e.mensajes, ...e.salen.filter((m) => m.chat === e.chat)], { esc, fotos: e.fotos, grupo: e.grupo, medios: e.medios, cara })
+    if (alFinal) dejarViejo()
+    const html = globosWa(e.viejo || [...e.mensajes, ...e.salen.filter((m) => m.chat === e.chat)], { esc, fotos: e.fotos, grupo: e.grupo, medios: e.medios, cara })
     caja.classList.toggle('en-grupo', e.grupo !== false)
     if (html === e.pintado) return
     e.pintado = html
     const abajo = alFinal || caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80
     // Un video o audio que se está oyendo sigue donde iba aunque llegue un mensaje.
     const vivos = new Map([...caja.querySelectorAll('[data-vivo]')].map((x) => [x.dataset.vivo, { x, sonaba: !x.paused }]))
-    caja.innerHTML = `<button type="button" class="wa-antes" id="wa-antes">Ver mensajes anteriores</button>${html || '<p class="wa-dia">Sin mensajes.</p>'}`
+    caja.innerHTML = `${e.viejo ? '' : '<button type="button" class="wa-antes" id="wa-antes">Ver mensajes anteriores</button>'}${html || '<p class="wa-dia">Sin mensajes.</p>'}`
     for (const n of caja.querySelectorAll('[data-vivo]')) {
       const v = vivos.get(n.dataset.vivo)
       if (!v) continue
@@ -235,7 +252,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
       if (v.sonaba) v.x.play().catch(() => {})
     }
     for (const b of caja.querySelectorAll('.borrosa')) vigia.observe(b)
-    if (!abajo) return
+    if (!abajo || e.viejo) return
     const bajar = () => (caja.scrollTop = caja.scrollHeight)
     bajar()
     for (const i of caja.querySelectorAll('img')) i.addEventListener('load', bajar, { once: true })
@@ -352,6 +369,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
       ponerAdjuntos([])
       e.menciones.clear()
       cerrarPersonas()
+      cerrarBusqueda()
       $('#wa-borrador').value = ''
       $('#wa-ind').value = ''
       $('#wa-resumen').innerHTML = ''
@@ -461,8 +479,92 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     }
   })
 
+  // ---------- buscar dentro del chat (1.57) ----------
+  // Lo hace el buscador de WhatsApp: encuentra lo de hace meses. Un resultado enseña los mensajes de ese día (e.viejo) sin
+  // perder los recientes; se regresa con el botón, al mandar algo o al abrir otro chat.
+  const panel = $('#wa-busqueda')
+  const cuadro = $('#wa-busqueda-texto')
+  const hallados = $('#wa-busqueda-lista')
+  let [relojEnChat, vezBusca, resultados] = [0, 0, []]
+  function dejarViejo() {
+    e.viejo = null
+    $('#wa-reciente').hidden = true
+  }
+  function cerrarBusqueda() {
+    vezBusca++
+    clearTimeout(relojEnChat)
+    panel.hidden = true
+    $('#wa-lupa').setAttribute('aria-expanded', 'false')
+    cuadro.value = hallados.innerHTML = ''
+    dejarViejo()
+  }
+  const alReciente = () => (dejarViejo(), (e.pintado = ''), pintar(true))
+  $('#wa-lupa').addEventListener('click', () => {
+    if (!panel.hidden) return cerrarBusqueda(), alReciente()
+    panel.hidden = false
+    $('#wa-lupa').setAttribute('aria-expanded', 'true')
+    cuadro.focus()
+  })
+  $('#wa-busqueda-cerrar').addEventListener('click', () => (cerrarBusqueda(), alReciente(), $('#wa-lupa').focus()))
+  $('#wa-reciente').addEventListener('click', alReciente)
+  const buscarAqui = async () => {
+    const t = cuadro.value.trim()
+    const mia = ++vezBusca
+    clearTimeout(relojEnChat)
+    if (t.length < 2) return void (hallados.innerHTML = '')
+    hallados.innerHTML = '<p class="tenue">Buscando…</p>'
+    try {
+      const r = await api('POST', ruta('buscar-en'), { chat: e.chat, texto: t })
+      if (mia !== vezBusca) return
+      resultados = r.resultados
+      hallados.innerHTML = resultados.length
+        ? resultados.map((x, i) => `<button type="button" class="wa-hallado" data-hallado="${i}"><small>${esc(x.fecha)}</small><span>${resaltado(x.texto, t, esc)}</span></button>`).join('') + (r.fin ? '' : '<p class="tenue">Hay más. Agrega otra palabra para acercarte.</p>')
+        : '<p class="tenue">No se encontraron mensajes.</p>'
+    } catch (er) {
+      if (mia === vezBusca) hallados.innerHTML = `<p class="tenue">${esc(er.message)}</p>`
+    }
+  }
+  cuadro.addEventListener('input', () => {
+    clearTimeout(relojEnChat)
+    relojEnChat = setTimeout(buscarAqui, 700)
+  })
+  cuadro.addEventListener('keydown', (ev) => ev.key === 'Enter' && (ev.preventDefault(), buscarAqui()))
+  panel.addEventListener('keydown', (ev) => ev.key === 'Escape' && (ev.stopPropagation(), cerrarBusqueda(), alReciente()))
+  hallados.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-hallado]')
+    const x = b && resultados[b.dataset.hallado]
+    if (!x || hallados.classList.contains('yendo')) return
+    const [turno, mia] = [e.turno, vezBusca]
+    for (const o of hallados.querySelectorAll('.activo')) o.classList.remove('activo')
+    b.classList.add('activo')
+    hallados.classList.add('yendo')
+    nota('Abriendo ese mensaje…')
+    try {
+      const r = await api('POST', ruta('buscar-en'), { chat: e.chat, texto: cuadro.value.trim(), ir: x })
+      if (turno !== e.turno || mia !== vezBusca) return
+      for (const m of r.mensajes) if (m.foto?.datos) (e.fotos.set(m.foto.clave, m.foto.datos), delete m.foto.datos)
+      e.viejo = r.mensajes
+      e.pintado = ''
+      pintar()
+      nota()
+      $('#wa-reciente').textContent = `Mensajes de: ${x.fecha}. Volver a lo más reciente`
+      $('#wa-reciente').hidden = false
+      if (panel.offsetWidth > panel.parentElement.clientWidth * 0.8) panel.hidden = true // en el teléfono taparía el mensaje
+      const g = [...caja.querySelectorAll('[data-m]')].find((o) => o.dataset.m === r.id)
+      const ir = () => g?.isConnected && g.scrollIntoView({ block: 'center' })
+      ir()
+      setTimeout(ir, 300)
+      g?.classList.add('resaltado')
+      setTimeout(() => g?.classList.remove('resaltado'), 2200)
+    } catch (er) {
+      if (turno === e.turno) nota(er.message)
+    } finally {
+      hallados.classList.remove('yendo')
+    }
+  })
+
   // ---------- responder y reaccionar (1.54) ----------
-  const mensaje = (id) => e.mensajes.find((m) => m.id === id)
+  const mensaje = (id) => (e.viejo || e.mensajes).find((m) => m.id === id) || e.mensajes.find((m) => m.id === id)
   const enCorto = (m) => m.texto || SIN_VER[m.tipo] || 'Mensaje'
   function responderA(m) {
     const abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80
@@ -484,6 +586,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   // Va al mensaje citado; si todavía no está aquí, sube por la plática hasta encontrarlo (1.54.1).
   async function irAlCitado(m, boton) {
     if (!m?.cita || boton.disabled) return
+    if (e.viejo) (dejarViejo(), (e.pintado = ''), pintar(true))
     const suyo = () => buscarCitado(e.mensajes.slice(0, e.mensajes.findIndex((x) => x.id === m.id)), m.cita)
     let cual = suyo()
     const cerca = !!cual
@@ -817,6 +920,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     ponerAdjuntos([])
     e.menciones.clear()
     cerrarPersonas()
+    cerrarBusqueda()
     for (const s of ['#wa-chats', '#wa-mensajes', '#wa-resumen']) $(s).innerHTML = ''
     for (const s of ['#wa-cabeza', '#wa-escribir', '#wa-ia']) $(s).hidden = true
     $('#wa-vacio').hidden = false

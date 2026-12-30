@@ -20,6 +20,7 @@ import { adjuntar } from './whatsapp-adjuntar.js'
 import { crearAlmacenMedios, ENCIMA, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
 import { citar, etiquetar, leerPersonas, quitarCita, REACCIONES, reaccionar } from './whatsapp-responder.js'
 import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
+import { buscarEnChat, irAlResultado } from './whatsapp-buscar.js'
 import { AYUDAS, ESQUELETO, TAPADO } from './whatsapp-pagina.js'
 import { buscarCitado } from '../public/citado.js'
 
@@ -1311,6 +1312,29 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         }
         return { mensajes: [...juntos.values()].slice(0, max), fin }
       }, 1),
+    // Buscar DENTRO de un chat (1.57). ir = uno de los resultados: regresa los mensajes de alrededor y cuál es.
+    buscarEn: (id, chat, texto, { ir = null, max = 80 } = {}) =>
+      enFila(id, async () => {
+        const pedido = String(texto || '').trim().slice(0, 100)
+        if (pedido.length < 2) throw new Error('Escribe al menos 2 letras para buscar.')
+        const p = await paginaDe(id)
+        if (!(await abiertoEs(p, chat))) {
+          await asegurarVinculado(p, id)
+          await abrir(p, id, chat, '', true)
+          await mensajesListos(p, true)
+        }
+        try {
+          if (!ir) return await buscarEnChat(p, pedido, { tocar, max })
+          const r = await irAlResultado(p, pedido, ir, { tocar, leer: async () => ({ mensajes: await leerVista(p, 400, []) }) })
+          return { ...r, mensajes: conCaras(id, r.mensajes) }
+        } catch (e) {
+          const forma = await p.evaluate(`(${ESQUELETO})(document.querySelector('[data-labcel-cajon]') || document.querySelector('#main header'))`).catch(() => '')
+          registrar(db, null, 'whatsapp_medio_falla', `buscar en el chat: ${forma}`)
+          throw e
+        } finally {
+          if (ir) await alFinal(p).catch(() => {})
+        }
+      }),
     // La pantalla de WhatsApp (1.52). abierto = la pantalla ya lo tenía: si sigue abierto solo se lee; si otra persona del
     // puesto o la IA abrió otro, se abre este un momento, se lee y cada quien sigue viendo el suyo (1.54).
     // antes = sube para traer mensajes anteriores.

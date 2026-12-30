@@ -530,10 +530,14 @@ export const HERRAMIENTAS = [
     nombre: 'whatsapp_buscar_mensajes',
     grupo: 'whatsapp',
     maximo: MAX_GRUPO,
-    descripcion: 'Busca una palabra o frase en los MENSAJES de TODOS los chats de un WhatsApp (un nombre, folio, modelo, monto, cliente, tema) cuando no se sabe en qué chat está. Dice el chat, cuándo y el pedazo que coincide; luego abre ese chat con whatsapp_leer. No marca nada como leído.',
-    parametros: obj({ puesto: s(PUESTO_WA), texto: s('una o dos palabras clave, como las escribiría la gente; si no sale, prueba con otra forma de decirlo') }, ['puesto', 'texto']),
-    ejecutar: async ({ puesto, texto }, ctx) => {
+    descripcion: 'Busca una palabra o frase en los MENSAJES de TODOS los chats de un WhatsApp (un nombre, folio, modelo, monto, cliente, tema) cuando no se sabe en qué chat está. Dice el chat, cuándo y el pedazo que coincide; luego abre ese chat con whatsapp_leer. Con «chat» busca solo dentro de ese (sirve para lo de hace meses). Sin «chat» no marca nada como leído.',
+    parametros: obj({ puesto: s(PUESTO_WA), chat: s('opcional: ' + CHAT_WA), texto: s('una o dos palabras clave, como las escribiría la gente; si no sale, prueba con otra forma de decirlo') }, ['puesto', 'texto']),
+    ejecutar: async ({ puesto, texto, chat }, ctx) => {
       const p = ctx.whatsapp.permitidoLeer(ctx.usuario, puesto)
+      if (chat) {
+        const { resultados, fin } = await ctx.whatsapp.buscarEn(p.id, chat, texto)
+        return resultados.length ? `${resultados.length} mensajes con «${texto}» en «${chat}»${fin ? '' : ' (hay más viejos)'}:\n${resultados.map((m) => `${m.fecha} · ${m.texto}`).join('\n')}` : `Ningún mensaje con «${texto}» en «${chat}».`
+      }
       const r = await ctx.whatsapp.buscarMensajes(p.id, texto)
       if (!r.mensajes.length) return `Ningún mensaje con «${texto}». Prueba con otra palabra más corta o distinta.`
       return `${r.mensajes.length} resultados de «${texto}»${r.fin ? '' : ' (hay más: usa palabras más precisas)'}:\n${r.mensajes.map((m) => `${m.chat} · ${m.hora} · ${m.texto}`).join('\n')}`

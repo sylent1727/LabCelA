@@ -1,0 +1,170 @@
+// Buscar mensajes DENTRO de un chat (1.57), con el buscador de WhatsApp Web: encuentra lo de hace meses y brinca al mensaje sin
+// subir por toda la plática. El cajón se abre, se lee y se cierra en la misma vuelta: la página la comparte todo el puesto.
+import { AYUDAS } from './whatsapp-pagina.js'
+
+export const plano = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+// La lupa del chat abierto. No todas las versiones la enseñan: también está en su menú.
+const LUPA = () => {
+  for (const x of document.querySelectorAll('[data-labcel-lupa]')) x.removeAttribute('data-labcel-lupa')
+  const marcar = (x) => { x?.setAttribute('data-labcel-lupa', '1'); return !!x }
+  const cabeza = document.querySelector('#main header')
+  const nombre = (x) => `${x.getAttribute('aria-label') || ''}|${x.getAttribute('title') || ''}`
+  const todos = [...(cabeza?.querySelectorAll('button, [role="button"], [aria-label], [title]') || [])]
+  const lupa = todos.find((x) => /(^|\|)(buscar|search)/i.test(nombre(x))) ||
+    [...(cabeza?.querySelectorAll('svg title') || [])].find((t) => /search/i.test(t.textContent)) || cabeza?.querySelector('[data-icon*="search"]')
+  if (lupa) return marcar(lupa.closest('button, [role="button"]') || lupa) && 'lupa'
+  const menu = todos.find((x) => /(^|\|)(m[aá]s opciones|men[uú]|menu|more options)/i.test(nombre(x)))
+  return marcar(menu && (menu.closest('button, [role="button"]') || menu)) && 'menu'
+}
+// El cajón de la búsqueda: donde quedó un cuadro para escribir que no es ni la lista de chats ni la plática.
+const CAJON = () => {
+  for (const c of ['cajon', 'busca']) for (const x of document.querySelectorAll(`[data-labcel-${c}]`)) x.removeAttribute(`data-labcel-${c}`)
+  const main = document.querySelector('#main')
+  const caja = [...document.querySelectorAll('[contenteditable="true"], input:not([type="file"]):not([type="hidden"])')].find((x) => x.offsetWidth > 30 && !x.closest('#side, #main, #pane-side, [role="dialog"]'))
+  if (!caja || !main) return false
+  let c = caja
+  while (c.parentElement && c.parentElement !== document.body && !c.parentElement.contains(main) && !c.parentElement.querySelector('#pane-side')) c = c.parentElement
+  c.setAttribute('data-labcel-cajon', '1')
+  caja.setAttribute('data-labcel-busca', '1')
+  return true
+}
+// Los renglones a la vista, en orden: { y, fecha, texto, visto }.
+const RENGLONES = () => {
+  const c = document.querySelector('[data-labcel-cajon]')
+  if (!c) return null
+  const RX = '[role="listitem"], [role="row"], [role="option"]'
+  let filas = [...c.querySelectorAll(RX)].filter((x) => !x.querySelector(RX))
+  if (!filas.length) filas = [...c.querySelectorAll('[role="button"], button')].filter((x) => x.innerText.trim().includes('\n'))
+  let rueda = filas[0]?.parentElement
+  while (rueda && rueda !== c && rueda.scrollHeight <= rueda.clientHeight + 5) rueda = rueda.parentElement
+  const base = rueda ? rueda.scrollTop - rueda.getBoundingClientRect().top : 0
+  for (const x of document.querySelectorAll('[data-labcel-rueda]')) x.removeAttribute('data-labcel-rueda')
+  rueda?.setAttribute('data-labcel-rueda', '1')
+  const lista = filas.map((f) => {
+    const l = f.innerText.split('\n').map((x) => x.trim()).filter(Boolean)
+    const visto = window.__labcel?.paloma?.(f) || ''
+    return { y: Math.round(f.getBoundingClientRect().top + base), fecha: (l[0] || '').slice(0, 40), texto: l.slice(1).join(' ').replace(/\s*:\s+/, ': ').slice(0, 600), ...(visto && { visto }) }
+  }).filter((x) => x.texto).sort((a, b) => a.y - b.y)
+  return { lista, nada: !lista.length && /no se encontr|sin resultados|no (messages|results) found/i.test(c.innerText), espera: !!c.querySelector('[role="progressbar"], progress') }
+}
+
+async function abrirCajon(p, tocar) {
+  await p.evaluate(AYUDAS)
+  if (await p.evaluate(CAJON)) return
+  const como = await p.evaluate(LUPA)
+  if (!como) throw new Error('No encontré el buscador de WhatsApp en este chat.')
+  await tocar(p, p.locator('[data-labcel-lupa]').first())
+  if (como === 'menu') await p.locator('li, [role="menuitem"], [role="button"]').filter({ hasText: /^\s*(buscar|search)/i }).last().click({ timeout: 3000 }).catch(() => {})
+  for (let i = 0; i < 40; i++) {
+    if (await p.evaluate(CAJON)) return
+    await p.waitForTimeout(100)
+  }
+  throw new Error('WhatsApp no abrió su buscador. Inténtalo otra vez.')
+}
+// Se cierra con su propia X (la de más arriba): Escape cerraría también el chat.
+async function cerrarCajon(p) {
+  for (let i = 0; i < 3 && (await p.evaluate(CAJON)); i++) {
+    await p.evaluate(() => {
+      const b = [...document.querySelectorAll('[data-labcel-cajon] button, [data-labcel-cajon] [role="button"]')].filter((x) => x.offsetWidth).sort((a, z) => a.getBoundingClientRect().top - z.getBoundingClientRect().top)
+      const nombre = (x) => x.getAttribute('aria-label') || x.getAttribute('title') || x.querySelector('[aria-label]')?.getAttribute('aria-label') || ''
+      ;(b.find((x) => /^(cerrar|close)/i.test(nombre(x))) || b[0])?.click()
+    })
+    await p.waitForTimeout(250)
+  }
+}
+async function escribir(p, texto) {
+  const caja = p.locator('[data-labcel-busca]').first()
+  await caja.click({ timeout: 3000 })
+  await p.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
+  await p.keyboard.insertText(texto)
+}
+// Hasta que la lista deje de moverse; lo viejo lo sigue trayendo del teléfono un rato.
+async function quieta(p, maximoMs) {
+  const fin = Date.now() + maximoMs
+  let [antes, desde] = ['', Date.now()]
+  let r = null
+  while (Date.now() < fin) {
+    await p.waitForTimeout(250)
+    r = await p.evaluate(RENGLONES)
+    if (!r) return null
+    const hoy = JSON.stringify(r.lista)
+    if (hoy !== antes) (antes = hoy), (desde = Date.now())
+    else if (!r.espera && Date.now() - desde > (r.lista.length ? 600 : r.nada ? 900 : 5000)) break
+  }
+  return r
+}
+// Va bajando por los resultados; `alVer(todos)` = true para detenerse.
+async function recorrer(p, max, alVer = () => false) {
+  const todos = new Map()
+  let r = await quieta(p, 12000)
+  for (let i = 0; i < 40 && r; i++) {
+    for (const x of r.lista) if (![...todos.keys()].some((y) => Math.abs(y - x.y) < 12)) todos.set(x.y, x)
+    const lista = [...todos.values()].sort((a, b) => a.y - b.y)
+    if (alVer(lista)) return { lista, fin: false }
+    if (lista.length >= max) return { lista: lista.slice(0, max), fin: false }
+    const bajo = await p.evaluate(() => {
+      const c = document.querySelector('[data-labcel-rueda]')
+      if (!c) return false
+      const antes = c.scrollTop
+      c.scrollTop += c.clientHeight * 0.8
+      return c.scrollTop !== antes
+    })
+    if (!bajo) return { lista, fin: true }
+    r = await quieta(p, 3000)
+  }
+  return { lista: [...todos.values()].sort((a, b) => a.y - b.y), fin: false }
+}
+
+// Con el chat ya abierto. Regresa { resultados: [{ fecha, texto, n, visto? }], fin }; n = cuál es, si hay dos iguales.
+export async function buscarEnChat(p, texto, { tocar, max = 80 }) {
+  await abrirCajon(p, tocar)
+  try {
+    await escribir(p, texto)
+    const { lista, fin } = await recorrer(p, max)
+    const van = new Map()
+    return { resultados: lista.map(({ y, ...x }) => { const k = `${x.fecha}|${x.texto}`; const n = van.get(k) || 0; van.set(k, n + 1); return { ...x, n } }), fin }
+  } finally {
+    await cerrarCajon(p)
+  }
+}
+// Toca ese resultado y espera a que WhatsApp enseñe el mensaje. Regresa su id. `leer` corre mientras está a la vista.
+export async function irAlResultado(p, texto, cual, { tocar, leer }) {
+  await abrirCajon(p, tocar)
+  try {
+    await escribir(p, texto)
+    const mismos = (l) => l.filter((x) => x.fecha === cual.fecha && x.texto === cual.texto)
+    const { lista } = await recorrer(p, 300, (l) => mismos(l).length > cual.n)
+    const r = mismos(lista)[cual.n] || mismos(lista)[0]
+    if (!r) throw new Error('Ese mensaje ya no sale en la búsqueda. Búscalo otra vez.')
+    await p.evaluate((y) => {
+      const c = document.querySelector('[data-labcel-cajon]'), RX = '[role="listitem"], [role="row"], [role="option"]'
+      let filas = [...c.querySelectorAll(RX)].filter((x) => !x.querySelector(RX))
+      if (!filas.length) filas = [...c.querySelectorAll('[role="button"], button')].filter((x) => x.innerText.trim().includes('\n'))
+      const s = document.querySelector('[data-labcel-rueda]')
+      const base = s ? s.scrollTop - s.getBoundingClientRect().top : 0
+      const f = filas.find((x) => Math.abs(x.getBoundingClientRect().top + base - y) < 12)
+      for (const x of document.querySelectorAll('[data-labcel-res]')) x.removeAttribute('data-labcel-res')
+      f?.setAttribute('data-labcel-res', '1')
+    }, r.y)
+    await p.locator('[data-labcel-res]').first().click({ timeout: 4000 })
+    // El renglón puede traer antes quién lo mandó («Vanesa: Hola») y venir cortado con «…».
+    const trozos = [cual.texto, cual.texto.replace(/^[^:]{1,60}: /, '')].map((t) => plano(t.replace(/^…|…$/g, '')).slice(0, 80)).filter(Boolean)
+    let id = ''
+    for (let i = 0; i < 60; i++) {
+      await p.waitForTimeout(200)
+      const hoy = await p.evaluate((trozos) => {
+        const plano = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+        const m = document.querySelector('#main').getBoundingClientRect(), centro = m.top + m.height / 2
+        const l = [...document.querySelectorAll('#main [data-id]')].map((x) => ({ x, r: x.getBoundingClientRect() })).filter(({ x, r }) => r.bottom > m.top && r.top < m.bottom && trozos.some((t) => plano(x.innerText).includes(t)))
+        return l.sort((a, b) => Math.abs(a.r.top + a.r.height / 2 - centro) - Math.abs(b.r.top + b.r.height / 2 - centro))[0]?.x.getAttribute('data-id') || ''
+      }, trozos)
+      if (hoy && hoy === id) break
+      id = hoy
+    }
+    if (!id) throw new Error('WhatsApp no enseñó ese mensaje. Puede que el teléfono todavía no lo haya pasado; inténtalo otra vez.')
+    return { id, ...(await leer(id)) }
+  } finally {
+    await cerrarCajon(p)
+  }
+}

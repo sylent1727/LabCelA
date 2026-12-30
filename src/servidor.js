@@ -1389,6 +1389,14 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const ahora = await whatsapp.cambios(id, desde, { chat: String(url.searchParams.get('chat') || '').slice(0, 300), sigue: () => sigue })
     if (sigue) json(res, 200, { ahora, ...hayNuevo(desde, ahora) })
   })
+  // Buscar mensajes dentro de un chat y brincar a uno (1.57).
+  ruta('POST', '/api/whatsapp/:id/buscar-en', async (req, res, { u, p, cuerpo }) => {
+    const { id } = conWa(u, p.id)
+    const chat = String(cuerpo.chat || '').trim()
+    if (!chat) throw error(400, 'Elige un chat')
+    const x = cuerpo.ir && typeof cuerpo.ir === 'object' ? { fecha: String(cuerpo.ir.fecha || ''), texto: String(cuerpo.ir.texto || ''), n: Math.max(0, Number(cuerpo.ir.n) || 0) } : null
+    json(res, 200, await whatsapp.buscarEn(id, chat, String(cuerpo.texto || ''), { ir: x }))
+  })
   // La plática como se ve en WhatsApp (1.52).
   ruta('POST', '/api/whatsapp/:id/ver', async (req, res, { u, p, cuerpo }) => {
     const { id } = conWa(u, p.id)

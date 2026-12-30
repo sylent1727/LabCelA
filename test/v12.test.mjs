@@ -22,6 +22,7 @@ function waFalso(db) {
     registro,
     puestosDe: real.puestosDe,
     permitido: real.permitido,
+    permitidoLeer: real.permitido,
     estado: async () => 'vinculado',
     chats: async () => {
       registro.chats++
@@ -177,7 +178,7 @@ test('apps de la empresa: credencial cifrada, solo rutas dentro de la base, escr
     assert.match(await HERRAMIENTAS.find((x) => x.nombre === 'whatsapp_enviar').peligro({ chat: 'Gerencia', texto: 'hola' }), /Gerencia/)
     // Sin WhatsApp en el puesto ni navegador, no hay herramientas de WhatsApp (1.32.7: con navegador, su WhatsApp propio).
     assert.equal(herramientasPara({ ...luis, puede_navegador: false }, ['whatsapp'], { whatsapp: 0 }).length, 0)
-    assert.equal(herramientasPara({ ...luis, puede_navegador: true }, ['whatsapp'], { whatsapp: 0 }).length, 3)
+    assert.equal(herramientasPara({ ...luis, puede_navegador: true }, ['whatsapp'], { whatsapp: 0 }).length, 4)
   } finally {
     s.cerrar()
     app.close()
@@ -296,7 +297,7 @@ test('el asistente usa el WhatsApp del puesto: ve sus puestos y enviar pide el s
   assert.equal(wa.registro.enviados.length, 0, 'sin el sí no se envía')
   assert.match(r.texto, /NO aprobó/)
   const conHerramientas = llamadas.find((l) => l.herramientas?.length)
-  assert.deepEqual(conHerramientas.herramientas.map((h) => h.nombre).sort(), ['whatsapp_chats', 'whatsapp_enviar', 'whatsapp_leer'])
+  assert.deepEqual(conHerramientas.herramientas.map((h) => h.nombre).sort(), ['whatsapp_buscar_mensajes', 'whatsapp_chats', 'whatsapp_enviar', 'whatsapp_leer'])
   assert.match(conHerramientas.system, /WhatsApp que puede usar: Victoria/)
   assert.match(llamadas[0].mensajes[0].texto, /WhatsApp de sus puestos: Victoria/, 'el contexto dice qué WhatsApp tiene')
 

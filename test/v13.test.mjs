@@ -53,6 +53,7 @@ function waConFotos(db) {
   return {
     puestosDe: real.puestosDe,
     permitido: real.permitido,
+    permitidoLeer: real.permitido,
     leer: async () => ['[10:15, 4/12/2026] Juan: les mando el ticket'],
     leerConImagenes: async () => ({
       mensajes: ['[10:15, 4/12/2026] Juan: les mando el ticket'],
