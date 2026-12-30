@@ -30,7 +30,7 @@ test('el permiso lo da un administrador, deja leer todo y nunca escribir', async
       return { texto: /Clasifica la petici/.test(o.system) ? '{"ruta":"herramientas","grupos":["whatsapp"],"skills":[]}' : 'Listo.', llamadas: [], uso: { entrada: 0, salida: 0, cache_lectura: 0, cache_escritura: 0 }, modelo: 'x', fin: 'stop' }
     },
   }
-  const { servidor, orquestador, whatsapp } = armar({ puerto: 0, host: '127.0.0.1', datos: temporal(), modo: 'auto', ahorro: true, carpetasSkills: [], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }, { db, cabeza: obrero, obrero })
+  const { servidor, orquestador, whatsapp } = armar({ puerto: 0, host: '127.0.0.1', datos: temporal(), modo: 'auto', ahorro: true, carpetasSkills: [], navegador: {}, precios: {}, cabeza: {}, obrero: {}, instrucciones: '' }, { db, cabeza: obrero, obrero, navegador: { pagina: async () => { throw new Error('sin navegador') } } })
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
   t.after(() => servidor.close())
   const base = `http://127.0.0.1:${servidor.address().port}`

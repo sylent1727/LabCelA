@@ -29,6 +29,7 @@ import { crearAveriguador } from './averiguar.js'
 import { crearRecordatorios } from './recordatorios.js'
 import { crearMapa } from './mapa.js'
 import { crearGestor } from './gestor.js'
+import { crearDocumentos } from './documentos.js'
 
 export function armar(config, sobrescribir = {}) {
   const db = sobrescribir.db || abrirBase(path.join(config.datos, 'mesa.db'))
@@ -121,7 +122,10 @@ export function armar(config, sobrescribir = {}) {
   const vozLocal = sobrescribir.vozLocal ?? (sobrescribir.db ? null : crearVozLocal({ carpeta: config.datos }))
   const oido = sobrescribir.oido ?? (sobrescribir.db || config.llamadas?.oido === false || !puedeOir() ? null : crearOido({ carpeta: config.datos }))
   const llamadas = crearLlamadas({ db, obrero, voz, oido, precios: config.precios, ice: config.llamadas?.ice || null, turn: () => ajustes.turn(), silencioMs: config.llamadas?.silencio_ms, solosMs: config.llamadas?.solos_ms, cifrar: ajustes.cifrarTexto, descifrar: ajustes.descifrarTexto })
-  const servidor = crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal, tareas })
+  // Documentos (1.58): el editor solo existe en el servidor del equipo (Linux) y escucha en la misma máquina.
+  const documentos = sobrescribir.documentos || crearDocumentos({ db, carpeta: config.datos, puerto: () => servidor.address()?.port || config.puerto || 8787, url: config.documentos ?? (process.platform === 'linux' && !sobrescribir.db ? 'http://127.0.0.1:9980' : null) })
+  if (!sobrescribir.db) (documentos.limpiar(), setInterval(documentos.limpiar, 86400_000).unref())
+  const servidor = crearServidor({ documentos, db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz, ventanas, autotablero, recordatorios, mapa, llamadas, vozLocal, tareas })
   return { tareas, llamadas, ventanas, autotablero, recordatorios, mapa, db, servidor, orquestador, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos, actualizaciones, whatsapp, conectores, lector, voz }
 }
 

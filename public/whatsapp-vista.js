@@ -1,6 +1,7 @@
 // La pestaña WhatsApp como un WhatsApp normal (1.52): lista a la izquierda, plática en globos y la caja abajo.
 // Vincular, elegir el puesto y compartir grupos siguen en app.js.
 
+import { seEdita } from './documentos.js'
 import { buscarCitado } from './citado.js'
 
 export const inicialesWa = (nombre) => {
@@ -77,7 +78,7 @@ export function medioWa(m, src, listo, esc) {
   }
   if (m.tipo === 'archivo') {
     const nombre = m.archivo || m.texto || listo?.nombre || 'Archivo'
-    return `<button type="button" class="wa-ficha archivo" ${id}${listo?.cargando ? ' disabled' : ''} aria-label="Descargar ${esc(nombre)}">${HOJA}<span><b>${esc(nombre)}</b>${m.peso ? `<small>${esc(m.peso)}</small>` : ''}</span>${espera || BAJAR}</button>${falla}`
+    return `<button type="button" class="wa-ficha archivo" ${id}${listo?.cargando ? ' disabled' : ''} aria-label="Descargar ${esc(nombre)}">${HOJA}<span><b>${esc(nombre)}</b>${m.peso ? `<small>${esc(m.peso)}</small>` : ''}</span>${espera || BAJAR}</button>${seEdita(nombre) ? `<button type="button" class="enlace wa-editar" data-editar-medio="${esc(m.id)}"${listo?.cargando ? ' disabled' : ''}>Abrir y editar</button>` : ''}${falla}`
   }
   return `<em>${SIN_VER[m.tipo] || ''}</em>`
 }
@@ -150,7 +151,7 @@ export function personasPara(lista, buscar) {
 
 const normal = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
-export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
+export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar }) {
   const caja = $('#wa-mensajes')
   const e = { lista: [], fin: false, trayendo: false, vistos: [], chat: null, mensajes: [], fotos: new Map(), medios: new Map(), vistas: new Map(), grupo: null, turno: 0, salen: [], pintado: '', sinCara: new Set(), gente: '', cara: '', responde: null, stickers: [], personas: new Map(), menciones: new Set(), adjuntos: [] }
   const vista = Math.random().toString(36).slice(2) // esta pantalla: si abre otro chat, lo que pidió del anterior ya no se atiende
@@ -291,7 +292,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     for (const x of l) {
       if (!x.isIntersecting) continue
       vigia.unobserve(x.target)
-      const m = e.mensajes.find((y) => y.id === x.target.dataset.medio)
+      const m = mensaje(x.target.dataset.medio)
       if (m && !e.medios.has(m.id)) traerMedio(m, { solo: true })
     }
   }, { root: caja })
@@ -315,8 +316,16 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
     })
   }
   visor.addEventListener('click', (ev) => (ev.target === visor || ev.target.closest('[data-cerrar]')) && visor.close())
+  // Una copia va a Documentos (1.58) y se abre ahí; la del chat no cambia.
+  async function editarMedio(id) {
+    const m = mensaje(id)
+    const r = m && (await traerMedio(m))
+    if (!r?.url) return
+    const [, wa, clave] = /\/whatsapp\/([^/]+)\/medio\/([^/?]+)/.exec(r.url) || []
+    try { await editar({ whatsapp: decodeURIComponent(wa), clave }) } catch (er) { nota(er.message) }
+  }
   async function tocarMedio(b) {
-    const m = e.mensajes.find((x) => x.id === b.dataset.medio)
+    const m = mensaje(b.dataset.medio)
     if (!m) return
     if (e.medios.get(m.id)?.fallo) e.medios.delete(m.id)
     const img = b.querySelector('img')
@@ -446,6 +455,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido }) {
   $('#wa-atras').addEventListener('click', () => $('#wa-trabajo').classList.remove('con-chat'))
 
   caja.addEventListener('click', async (ev) => {
+    const ed = ev.target.closest('[data-editar-medio]')
+    if (ed) return editarMedio(ed.dataset.editarMedio)
     const f = ev.target.closest('[data-medio]')
     if (f) return tocarMedio(f)
     const r = ev.target.closest('[data-reaccionar]')

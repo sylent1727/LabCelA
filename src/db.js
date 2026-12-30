@@ -202,6 +202,28 @@ CREATE TABLE IF NOT EXISTS wa_resumenes (
 );
 
 -- Archivos que la gente adjunta en el chat: el original queda en su espacio (adjuntos/) y aquí el texto extraído.
+-- Documentos que se editan dentro de LabCel (1.58, src/documentos.js). Los archivos van en <datos>/documentos/<id>/.
+CREATE TABLE IF NOT EXISTS docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,            -- nunca se reutiliza: es también su carpeta
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  modificado INTEGER NOT NULL,                     -- milisegundos
+  modificado_por INTEGER,
+  borrado INTEGER NOT NULL DEFAULT 0               -- cuándo se mandó a la papelera (0 = no)
+);
+CREATE TABLE IF NOT EXISTS docs_compartidos (
+  doc_id INTEGER NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  escribir INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (doc_id, usuario_id)
+);
+CREATE TABLE IF NOT EXISTS docs_llaves (
+  huella TEXT PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  vence INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS adjuntos (
   id INTEGER PRIMARY KEY,
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,

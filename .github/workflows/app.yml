@@ -32,6 +32,7 @@ jobs:
         run: bash despliegue/revisar-instaladores.sh
   # Todas las pruebas, en 10 partes a la vez. Sin ellas no se publica nada.
   pruebas:
+    timeout-minutes: 15 # una prueba que no termina debe fallar, no detener la versión por horas (1.58)
     strategy:
       fail-fast: false
       matrix:

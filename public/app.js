@@ -12,6 +12,7 @@ import { alCambiarDonde, camposDonde, leerDonde, lineaDonde } from './bots-grupo
 import { botonesPerfil, campoCiudades, campoPc, leerCiudades, lineaCiudad, formAgregar, formQuitar, leerAgregar, lineaAbrir, listasPerfiles } from './bots-perfiles.js'
 import { iniciarNueva } from './vt-nueva.js'
 import { iniciarTareas } from './tareas.js'
+import { iniciarDocumentos, seEdita } from './documentos.js'
 import { iniciarGastos } from './gastos.js'
 import { iniciarAvisos } from './avisos.js'
 import { iniciarVistaWa, nombreWa } from './whatsapp-vista.js'
@@ -43,6 +44,7 @@ const ICONOS = {
 Object.assign(ICONOS, {
   enlace: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5z"/>',
+  documentos: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   bots: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2 13v3M22 13v3"/><circle cx="12" cy="3" r="1"/>',
   telefono: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
   whatsapp: '<path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.6-4.3a8.5 8.5 0 1 1 15.4-4.7z"/><path d="M9 9c0 3.5 2.5 6 6 6"/>',
@@ -277,7 +279,7 @@ async function actualizarAprobaciones() {
 // ---------- pestañas ----------
 const irA = (pestana) => $(`.pestanas button[data-pestana="${pestana}"]:not([hidden])`)?.click()
 // Menú de la izquierda (1.36): cada sección con su icono; lo que se usa menos va en «Más», que recuerda si quedó abierto.
-for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', tareas: 'reloj', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
+for (const [p, i] of Object.entries({ chat: 'chat', bots: 'bots', llamadas: 'telefono', tareas: 'reloj', documentos: 'documentos', whatsapp: 'whatsapp', gastos: 'gastos', navegador: 'globo', pc: 'pantalla', ventanas: 'terminal', admin: 'engrane', dev: 'codigo' })) {
   const b = $(`.pestanas button[data-pestana="${p}"]`)
   b.innerHTML = `${icono(i)}<span>${b.textContent}</span>`
 }
@@ -318,6 +320,7 @@ $$('.pestanas button[data-pestana]').forEach((b) =>
     if (b.dataset.pestana === 'pc') refrescarYo()
     if (b.dataset.pestana === 'bots') { abrirBots(); botsExtra.abrir() }
     if (b.dataset.pestana === 'tareas') tareas.abrir()
+    if (b.dataset.pestana === 'documentos') documentos.abrir()
     if (b.dataset.pestana === 'gastos') gastosEquipo.abrir()
     if (['bots', 'gastos'].includes(b.dataset.pestana)) avisos.cerrar()
     if (b.dataset.pestana === 'llamadas') llamadas.abrir()
@@ -1934,9 +1937,10 @@ function pintarAdjuntos() {
     .map((a) => {
       const aviso = a.estado === 'error' ? 'Error: ' : ''
       const detalle = a.estado === 'subiendo' ? 'leyendo…' : a.estado === 'error' ? a.error : `${a.caracteres.toLocaleString()} caracteres`
-      return `<span class="adjunto ${a.estado}" title="${esc(a.muestra || a.error || '')}">${aviso}${esc(a.nombre)} <small>${esc(detalle)}</small><button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
+      return `<span class="adjunto ${a.estado}" title="${esc(a.muestra || a.error || '')}">${aviso}${esc(a.nombre)} <small>${esc(detalle)}</small>${a.estado === 'listo' && a.id && seEdita(a.nombre) ? `<button type="button" class="enlace" data-editar-doc="${a.id}" title="Abrir una copia en Documentos">Editar</button>` : ''}<button type="button" class="enlace" data-quitar="${a.clave}" title="Quitar">✕</button></span>`
     })
     .join('')
+  $$('[data-editar-doc]', caja).forEach((b) => b.addEventListener('click', () => documentos.traer({ adjunto: Number(b.dataset.editarDoc) }).catch((e) => alert(e.message))))
   $$('[data-quitar]', caja).forEach((b) =>
     b.addEventListener('click', () => {
       adjuntos = adjuntos.filter((x) => x.clave !== Number(b.dataset.quitar))
@@ -4086,7 +4090,7 @@ const ocupadoWa = async (boton, texto, fn) => {
   }
 }
 
-const vistaWa = iniciarVistaWa({ $, api, esc, md, idWa: waId, ocupado: ocupadoWa, elegido: (chat) => (waChat = chat) })
+const vistaWa = iniciarVistaWa({ $, api, esc, md, idWa: waId, ocupado: ocupadoWa, editar: (de) => documentos.traer(de), elegido: (chat) => (waChat = chat) })
 $('#wa-puesto').addEventListener('change', () => {
   vistaWa.limpiar()
   pintarWaPropio()
@@ -4647,6 +4651,7 @@ $('#vt-cerrar-boton').addEventListener('click', async (ev) => {
   }
 })
 const gastosEquipo = iniciarGastos({ api, $, esc, esAdmin: () => esAdminRol(yo?.usuario?.rol) })
+const documentos = iniciarDocumentos({ api, $, esc, irA }) // 1.58, public/documentos.js
 // ---------- «Mis tareas» (1.46, public/tareas.js) ----------
 const conMisTareas = () => !!yo && yo.tareas !== null && yo.tareas !== undefined && !$('#vista-app').hidden
 const tareas = iniciarTareas({

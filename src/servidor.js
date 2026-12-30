@@ -34,6 +34,7 @@ import { publicacionesBots, motivosClics, resumenParaIa } from './bots-publicaci
 import { verPlatica, platicar, decidirPropuesta } from './bots-platica.js'
 import { agregarPerfil, cambiarPerfil, abrirPerfil } from './bots-perfiles.js'
 import { textoVuelve } from './limite-plan.js'
+import { MAX_ARCHIVO } from './documentos.js'
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version
 // 1.32.15: huella de lo que solo cambia con una app nueva (escritorio/huella.cjs). Se calcula una vez: el servidor se
@@ -79,7 +80,7 @@ const SYSTEM_RESUMEN_VENTANA = [
   'Solo lo que dice la conversación: no inventes ni agregues consejos. Entrega solo el resumen.',
 ].join('\n')
 
-export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null, llamadas = null, vozLocal = null, tareas = null }) {
+export function crearServidor({ db, config, orquestador, obrero, navegador, puente, estado, ajustes, proveedores, instalacion, respaldos = null, actualizaciones = null, whatsapp = null, conectores = null, lector = null, voz = null, ventanas: ventanasDadas = null, autotablero = null, recordatorios = null, mapa = null, llamadas = null, vozLocal = null, tareas = null, documentos = null }) {
   // estado.skills es un Map que se recarga cuando el admin crea una skill
   const aprobaciones = new Map() // id -> { usuarioId, resolver, timer }
   let preguntasEnCurso = 0 // para que la actualización automática no corte a nadie
@@ -184,6 +185,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       puestos: db.prepare('SELECT p.id, p.nombre, p.whatsapp FROM puestos p JOIN puesto_miembros m ON m.puesto_id = p.id WHERE m.usuario_id = ? ORDER BY p.nombre').all(u.id).map((p) => ({ ...p, whatsapp: !!p.whatsapp })),
       whatsapp: whatsapp ? whatsapp.puestosDe(u).filter((p) => p.whatsapp).length : 0,
       tareas: tareas && puedeSeccion(db, u, 'tareas') ? tareas.avisos(u) : null,
+      documentos: !!documentos,
       whatsapp_propio: whatsapp?.mioDe?.(u) === 'propio',
       ventanas: usaVentanas(db, u),
       secciones: seccionesDe(db, u),
@@ -411,6 +413,70 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     db.prepare('UPDATE adjuntos SET ruta = ? WHERE id = ?').run(ruta, id)
     json(res, 200, { id, nombre, tipo: leido.tipo, caracteres: leido.texto.length, muestra: leido.texto.slice(0, 300) })
   }, { max: 36 * 1024 * 1024 })
+
+  // ---------- documentos (1.58): abrir y editar Word, Excel, PowerPoint, PDF… ----------
+  const docs = () => { if (!documentos) throw error(404, 'No disponible'); return documentos }
+  const mandarArchivo = (res, { nombre, ruta, buf }) => {
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-length': buf ? buf.length : fs.statSync(ruta).size,
+      'content-disposition': `attachment; filename="${nombre.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(nombre).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`,
+    })
+    if (buf) return res.end(buf)
+    fs.createReadStream(ruta).pipe(res)
+  }
+  ruta('GET', '/api/documentos', async (req, res, { u }) => {
+    const f = await docs().obtenerFormatos()
+    json(res, 200, { listo: Object.keys(f).length > 0, tipos: Object.keys(f), documentos: documentos.lista(u), equipo: db.prepare('SELECT id, nombre FROM usuarios WHERE id <> ? ORDER BY nombre').all(u.id) })
+  })
+  // El archivo va tal cual en el cuerpo y su nombre en x-nombre.
+  ruta('POST', '/api/documentos', async (req, res, { u, cuerpo }) => {
+    let nombre = ''
+    try { nombre = decodeURIComponent(String(req.headers['x-nombre'] || '')) } catch {}
+    if (!cuerpo.length) throw error(400, 'El archivo está vacío')
+    json(res, 200, docs().crear(u, nombre, cuerpo))
+  }, { crudo: true, max: MAX_ARCHIVO + 1 })
+  ruta('POST', '/api/documentos/nuevo', async (req, res, { u, cuerpo }) => {
+    json(res, 200, await docs().nuevo(u, String(cuerpo.tipo), cuerpo.nombre))
+  })
+  // Una copia de lo que llegó al Chat o a WhatsApp, para editarla.
+  ruta('POST', '/api/documentos/desde', async (req, res, { u, cuerpo }) => {
+    if (cuerpo.adjunto) {
+      const a = db.prepare('SELECT nombre, ruta FROM adjuntos WHERE id = ? AND usuario_id = ?').get(Number(cuerpo.adjunto), u.id)
+      const archivo = a && path.join(espacioDe(u), a.ruta)
+      if (!archivo || !fs.existsSync(archivo)) throw error(404, 'Ese archivo ya no está')
+      return json(res, 200, docs().crear(u, a.nombre, fs.readFileSync(archivo)))
+    }
+    const m = whatsapp && cuerpo.whatsapp && whatsapp.medioGuardado(conWa(u, String(cuerpo.whatsapp)).id, String(cuerpo.clave || ''))
+    if (!m) throw error(404, 'Ya no está guardado: ábrelo otra vez desde el chat.')
+    json(res, 200, docs().crear(u, m.nombre, fs.readFileSync(m.archivo)))
+  })
+  ruta('POST', '/api/documentos/:id/abrir', async (req, res, { u, p }) => json(res, 200, await docs().abrir(u, p.id)))
+  ruta('POST', '/api/documentos/:id/editable', async (req, res, { u, p }) => json(res, 200, await docs().editable(u, p.id)))
+  ruta('GET', '/api/documentos/:id/archivo', async (req, res, { u, p, url }) => {
+    if (url.searchParams.get('como') !== 'pdf') return mandarArchivo(res, docs().archivo(u, p.id, url.searchParams.get('v')))
+    mandarArchivo(res, await docs().enPdf(u, p.id))
+  })
+  ruta('PATCH', '/api/documentos/:id', async (req, res, { u, p, cuerpo }) => json(res, 200, docs().renombrar(u, p.id, cuerpo.nombre)))
+  ruta('POST', '/api/documentos/:id/papelera', async (req, res, { u, p, cuerpo }) => (docs().papelera(u, p.id, cuerpo.si !== false), json(res, 200, { ok: true })))
+  ruta('POST', '/api/documentos/:id/compartir', async (req, res, { u, p, cuerpo }) => json(res, 200, docs().compartir(u, p.id, cuerpo.usuario_id, cuerpo.como)))
+  ruta('GET', '/api/documentos/:id/versiones', async (req, res, { u, p }) => json(res, 200, docs().versiones(u, p.id)))
+  ruta('POST', '/api/documentos/:id/regresar', async (req, res, { u, p, cuerpo }) => json(res, 200, docs().regresar(u, p.id, cuerpo.v)))
+  // Lo que pide el editor (WOPI). Se autoriza con la llave del documento, nunca con la sesión, y solo desde esta máquina.
+  const deCasa = (req, url) => {
+    if (!esLocal(req)) throw error(404, 'No existe')
+    return url.searchParams.get('access_token') || llaveDe(req)
+  }
+  const WOPI = { publica: true, sinCsrf: true }
+  ruta('GET', '/api/wopi/files/:id', async (req, res, { p, url }) => json(res, 200, await docs().wopi.info(p.id, deCasa(req, url))), WOPI)
+  ruta('GET', '/api/wopi/files/:id/contents', async (req, res, { p, url }) => {
+    const buf = docs().wopi.leer(p.id, deCasa(req, url))
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': buf.length })
+    res.end(buf)
+  }, WOPI)
+  ruta('POST', '/api/wopi/files/:id/contents', async (req, res, { p, url, cuerpo }) => {
+    const r = docs().wopi.guardar(p.id, deCasa(req, url), cuerpo, req.headers['x-cool-wopi-timestamp'] || req.headers['x-lool-wopi-timestamp'])
+    json(res, r.choque ? 409 : 200, r.choque ? { COOLStatusCode: 1010 } : r)
+  }, { ...WOPI, crudo: true, max: MAX_ARCHIVO * 2 })
 
   // Una imagen del Chat (hecha por la IA o subida): solo su dueño, o un admin que revisa la conversación.
   ruta('GET', '/api/adjuntos/:id/imagen', async (req, res, { u, p }) => {
@@ -1883,6 +1949,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
   async function atender(req, res) {
     const url = new URL(req.url, 'http://x')
+    if (url.pathname.startsWith('/office/')) {
+      if (!documentos || !usuarioDeToken(db, cookie(req, 'mesa_sesion'))) return json(res, 401, { error: 'Inicia sesión' })
+      return documentos.pasar(req, res)
+    }
     if (!url.pathname.startsWith('/api/')) return servirEstatico(url.pathname === '/unirse' ? '/unirse.html' : url.pathname, res)
     const r = rutas.find((x) => x.metodo === req.method && x.rx.test(url.pathname))
     if (!r) return json(res, 404, { error: 'No existe' })
@@ -1937,6 +2007,12 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     fs.createReadStream(archivo).pipe(res)
   }
 
-  return Object.assign(http.createServer(manejar), { aMedias: () => aMedias })
+  const servidor = http.createServer(manejar)
+  // El editor de documentos platica con su página por WebSocket: pasa por aquí con la misma sesión.
+  servidor.on('upgrade', (req, socket, cabeza) => {
+    if (documentos && req.url.startsWith('/office/') && usuarioDeToken(db, cookie(req, 'mesa_sesion'))) return documentos.pasarVivo(req, socket, cabeza)
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+  })
+  return Object.assign(servidor, { aMedias: () => aMedias })
 }
 
