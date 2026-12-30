@@ -431,10 +431,15 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             if (nombre && !escribe.test(t)) filas[suya] = filas[nombre] = huella(t.split('\n').filter((l) => !/^\d+$|no le[ií]do|sin leer|unread/i.test(l.trim())).join('|'))
             return t.replace(escribe, '')
           })
-          return { abierto: main ? huella(abierto) : '', filas, lista: huella(todas.join('|')) }
+          return { abierto: main ? huella(abierto) : '', filas, lista: huella(todas.join('|')), bajada: (document.querySelector('#pane-side')?.scrollTop || 0) > 2 }
         }, SELECTORES.filaChat)) }))
       .catch(() => null)
     miradas.set(id, { cuando: Date.now(), valor })
+    // Con la lista abajo no se ve lo que llega arriba (1.56.7): se sube en cuanto nadie la esté usando.
+    valor.then((m) => {
+      if (!m?.bajada || filas.get(id)?.corre) return
+      enFila(id, () => listaArriba(m.p), 2).catch(() => {})
+    })
     return valor
   }
   // La firma de lo que ve UNA persona: 'chat~fila.lista'. Si en la página está abierto otro chat (de otra persona del puesto o de
@@ -511,9 +516,10 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           if (badge) noLeidos = parseInt(badge.textContent, 10) || parseInt(badge.getAttribute('aria-label'), 10) || 1
           const hora = lineas.find((l) => /^(\d{1,2}:\d{2}(\s?[ap]\.?\s?m\.?)?|ayer|yesterday|\d{1,2}\/\d{1,2}\/\d{2,4}|lunes|martes|miércoles|jueves|viernes|sábado|domingo)$/i.test(l)) || ''
           const cara = [...fila.querySelectorAll('img')].find((i) => /^https:\/\/[\w.-]+\.whatsapp\.net\//.test(i.src))?.src
+          const fijado = !!fila.querySelector('[aria-label*="fijad" i], [aria-label*="pinned" i], [data-icon^="pin"], [data-icon*="push-pin"]') || [...fila.querySelectorAll('svg title')].some((t) => /push-pin|^(ic-)?pin/i.test(t.textContent))
           const visto = window.__labcel.paloma(fila)
           const resto = lineas.filter((l) => l !== nombre && l !== hora && !/^\d+$/.test(l) && !/^\d+ (mensajes? )?(no le[ií]dos?|sin leer|unread)/i.test(l))
-          return { nombre, marca: window.__labcel.marca(fila), y: Math.round(fila.getBoundingClientRect().top - document.querySelector(lista).getBoundingClientRect().top + tope), hora, noLeidos, ultimo: resto.join(' ').replace(/ : /, ': ').slice(0, 200), ...(cara && { cara }), ...(visto && { visto }) }
+          return { nombre, marca: window.__labcel.marca(fila), y: Math.round(fila.getBoundingClientRect().top - document.querySelector(lista).getBoundingClientRect().top + tope), hora, noLeidos, ultimo: resto.join(' ').replace(/ : /, ': ').slice(0, 200), ...(cara && { cara }), ...(visto && { visto }), ...(fijado && { fijado }) }
         })
       },
       { sel: SELECTORES.filaChat, max, rxTxt: RX_NO_LEIDO.source, lista: SELECTORES.listaChats },
@@ -611,6 +617,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       if (i === 1) await recargarTapado(p)
     }
     await p.locator(SELECTORES.chatAbierto).waitFor({ timeout: 10000 })
+    await moverLista(p, 'arriba') // para tocar una fila de abajo, el navegador baja la lista
     return true
   }
 

@@ -112,13 +112,15 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
     .join('')
 }
 
+// Los fijados van arriba aunque sean de otro día: se marcan, como en WhatsApp (1.56.7).
+const PIN = '<svg class="wa-pin" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Fijado"><path d="M8 4h8M9 4v6l-3 4h12l-3-4V4M12 14v6"/></svg>'
 export function filasWa(chats, elegido, esc, cara = () => '') {
   return chats
     .map(
       (c, i) => `<li><button type="button" data-i="${i}" class="wa-fila${llaveWa(c) === elegido ? ' activa' : ''}"${llaveWa(c) === elegido ? ' aria-current="true"' : ''}>
         ${caraWa(c.nombre, cara(c.cara), 'wa-foto', esc)}
         <span class="wa-datos"><span><strong>${esc(c.nombre)}</strong><small${c.noLeidos ? ' class="con"' : ''}>${esc(c.hora)}</small></span>
-        <span>${palomitasWa(c.visto)}<small>${esc(c.ultimo)}</small>${c.noLeidos ? `<b aria-label="${c.noLeidos} sin leer">${c.noLeidos}</b>` : ''}</span></span></button></li>`,
+        <span>${palomitasWa(c.visto)}<small>${esc(c.ultimo)}</small>${c.fijado ? PIN : ''}${c.noLeidos ? `<b aria-label="${c.noLeidos} sin leer">${c.noLeidos}</b>` : ''}</span></span></button></li>`,
     )
     .join('')
 }

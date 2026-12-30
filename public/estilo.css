@@ -284,6 +284,8 @@ a { color: var(--acento); }
 .wa-nada { padding: 1rem; }
 .wa-mas { display: block; margin: .6rem auto; border-radius: 999px; font-size: .88em; }
 .wa-fila { display: flex; gap: .8rem; align-items: center; width: calc(100% - .8rem); margin: 0 .4rem; padding: .7rem .6rem; border: 0; border-radius: 10px; background: none; text-align: left; }
+.wa-pin { flex: none; align-self: center; margin-left: auto; color: var(--tenue); }
+.wa-pin + b { margin-left: .4rem; }
 .wa-fila:hover { background: color-mix(in srgb, var(--wa-activa) 60%, transparent); }
 .wa-fila.activa { background: var(--wa-activa); }
 .wa-fila:focus-visible { outline: 2px solid var(--acento); outline-offset: -2px; }

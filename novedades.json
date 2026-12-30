@@ -1,4 +1,5 @@
 {
+  "1.56.7": "WhatsApp: la lista sale en el mismo orden que en WhatsApp, con los fijados marcados arriba, y se actualiza sola cuando llega algo.",
   "1.56.6": "WhatsApp: la lista siempre enseña primero los chats más recientes (a veces se quedaba en los viejos).",
   "1.56.5": "WhatsApp: si algo se queda abierto encima (el visor de un PDF o una foto), LabCel lo cierra solo y los chats se siguen viendo al corriente.",
   "1.56.4": "WhatsApp: abrir, contestar o reaccionar a un mensaje muy viejo ya lo encuentra, aunque esté lejos en la plática.",

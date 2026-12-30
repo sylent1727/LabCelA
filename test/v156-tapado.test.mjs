@@ -42,6 +42,14 @@ test('con navegador real: lo que tapa los chats se quita solo, sin contestar pre
   assert.equal((await wa.chats(id, 40))[0].nombre, deArriba[0])
   assert.ok((await wa.masChats(id, 30)).chats.length >= 30)
   assert.equal(await (await p()).evaluate(() => document.getElementById('pane-side').scrollTop), 0)
+  // Tocar una fila de abajo la baja; al terminar queda arriba. Y si algo la baja, la vigilancia la sube sola (1.56.7).
+  assert.deepEqual((await wa.chats(id, 3)).map((c) => !!c.fijado), [true, false, false])
+  await (await p()).evaluate(() => { document.getElementById('pane-side').style.height = '150px' })
+  await wa.ver(id, 'Supervisión CCF')
+  assert.equal(await (await p()).evaluate(() => document.getElementById('pane-side').scrollTop), 0)
+  await (await p()).evaluate(() => { document.getElementById('pane-side').scrollTop = 900 })
+  wa.cambios(id, '', { maxMs: 1500, sigue: () => true })
+  await (await p()).waitForFunction(() => document.getElementById('pane-side').scrollTop === 0, null, { timeout: 5000 })
   // Una pregunta la contesta una persona: no se toca ni se recarga.
   await (await p()).evaluate(() => (tapar('<div role="dialog"><h1>Condiciones</h1><button onclick="window.mal = 1">Aceptar</button></div>'), (window.sigo = 1)))
   await assert.rejects(wa.ver(id, 'Gerencia'), /aviso encima/)
