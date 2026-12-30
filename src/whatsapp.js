@@ -1329,7 +1329,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           return { ...r, mensajes: conCaras(id, r.mensajes) }
         } catch (e) {
           const forma = await p.evaluate(`(${ESQUELETO})(document.querySelector('[data-labcel-cajon]') || document.querySelector('#main header'))`).catch(() => '')
-          registrar(db, null, 'whatsapp_medio_falla', `buscar en el chat: ${forma}`)
+          registrar(db, null, 'whatsapp_medio_falla', `buscar en el chat: ${e.forma ? `${e.forma} | ` : ''}${forma}`)
           throw e
         } finally {
           if (ir) await alFinal(p).catch(() => {})

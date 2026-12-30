@@ -21,21 +21,40 @@ const LUPA = () => {
 const CAJON = () => {
   for (const c of ['cajon', 'busca']) for (const x of document.querySelectorAll(`[data-labcel-${c}]`)) x.removeAttribute(`data-labcel-${c}`)
   const main = document.querySelector('#main')
-  const caja = [...document.querySelectorAll('[contenteditable="true"], input:not([type="file"]):not([type="hidden"])')].find((x) => x.offsetWidth > 30 && !x.closest('#side, #main, #pane-side, [role="dialog"]'))
-  if (!caja || !main) return false
+  if (!main) return false
+  // Se abre a la derecha: un cuadro a la izquierda de la plática es el buscador de chats, esté donde esté.
+  const izq = main.getBoundingClientRect().left
+  const caja = [...document.querySelectorAll('[contenteditable="true"], input:not([type="file"]):not([type="hidden"])')].find((x) => x.offsetWidth > 30 && x.getBoundingClientRect().left >= izq && !x.closest('#side, #main, #pane-side'))
+  if (!caja) return false
   let c = caja
   while (c.parentElement && c.parentElement !== document.body && !c.parentElement.contains(main) && !c.parentElement.querySelector('#pane-side')) c = c.parentElement
   c.setAttribute('data-labcel-cajon', '1')
   caja.setAttribute('data-labcel-busca', '1')
   return true
 }
-// Los renglones a la vista, en orden: { y, fecha, texto, visto }.
+// Los renglones del cajón. Si WhatsApp no les pone nombre, se reconocen por la forma: hermanos de dos o más líneas, casi del ancho.
+const FILAS = () => {
+  window.__labcelFilas = (c) => {
+    const caja = c.querySelector('[data-labcel-busca]')
+    const lineas = (x) => x.innerText.split('\n').filter((l) => l.trim()).length
+    const sirve = (x) => !x.contains(caja) && x.offsetHeight >= 36 && x.offsetHeight <= 220 && x.offsetWidth > c.offsetWidth * 0.6 && lineas(x) >= 2
+    for (const rx of ['[role="listitem"]', '[role="row"]', '[role="option"]', '[role="button"], button']) {
+      const l = [...c.querySelectorAll(rx)].filter(sirve)
+      if (l.length) return l.filter((x) => !l.some((y) => y !== x && x.contains(y)))
+    }
+    let mejor = []
+    for (const x of c.querySelectorAll('*')) {
+      const l = [...x.children].filter(sirve)
+      if (l.length && l.length >= mejor.length) mejor = l
+    }
+    return mejor
+  }
+}
+// Los que están a la vista, en orden: { y, fecha, texto, visto }.
 const RENGLONES = () => {
   const c = document.querySelector('[data-labcel-cajon]')
   if (!c) return null
-  const RX = '[role="listitem"], [role="row"], [role="option"]'
-  let filas = [...c.querySelectorAll(RX)].filter((x) => !x.querySelector(RX))
-  if (!filas.length) filas = [...c.querySelectorAll('[role="button"], button')].filter((x) => x.innerText.trim().includes('\n'))
+  const filas = window.__labcelFilas(c)
   let rueda = filas[0]?.parentElement
   while (rueda && rueda !== c && rueda.scrollHeight <= rueda.clientHeight + 5) rueda = rueda.parentElement
   const base = rueda ? rueda.scrollTop - rueda.getBoundingClientRect().top : 0
@@ -46,11 +65,12 @@ const RENGLONES = () => {
     const visto = window.__labcel?.paloma?.(f) || ''
     return { y: Math.round(f.getBoundingClientRect().top + base), fecha: (l[0] || '').slice(0, 40), texto: l.slice(1).join(' ').replace(/\s*:\s+/, ': ').slice(0, 600), ...(visto && { visto }) }
   }).filter((x) => x.texto).sort((a, b) => a.y - b.y)
-  return { lista, nada: !lista.length && /no se encontr|sin resultados|no (messages|results) found/i.test(c.innerText), espera: !!c.querySelector('[role="progressbar"], progress') }
+  return { lista, nada: !lista.length && /no se encontr|sin resultados|no hay (mensajes|resultados)|ning[uú]n (mensaje|resultado)|no (messages|results)( were)? found/i.test(c.innerText), espera: !!c.querySelector('[role="progressbar"], progress') }
 }
 
 async function abrirCajon(p, tocar) {
   await p.evaluate(AYUDAS)
+  await p.evaluate(FILAS)
   if (await p.evaluate(CAJON)) return
   const como = await p.evaluate(LUPA)
   if (!como) throw new Error('No encontré el buscador de WhatsApp en este chat.')
@@ -80,17 +100,17 @@ async function escribir(p, texto) {
   await p.keyboard.insertText(texto)
 }
 // Hasta que la lista deje de moverse; lo viejo lo sigue trayendo del teléfono un rato.
-async function quieta(p, maximoMs) {
+async function quieta(p, maximoMs, calma = 600) {
   const fin = Date.now() + maximoMs
   let [antes, desde] = ['', Date.now()]
   let r = null
   while (Date.now() < fin) {
-    await p.waitForTimeout(250)
+    await p.waitForTimeout(calma / 4)
     r = await p.evaluate(RENGLONES)
     if (!r) return null
     const hoy = JSON.stringify(r.lista)
     if (hoy !== antes) (antes = hoy), (desde = Date.now())
-    else if (!r.espera && Date.now() - desde > (r.lista.length ? 600 : r.nada ? 900 : 5000)) break
+    else if (!r.espera && Date.now() - desde > (r.lista.length ? calma : r.nada ? 900 : 5000)) break
   }
   return r
 }
@@ -110,18 +130,28 @@ async function recorrer(p, max, alVer = () => false) {
       c.scrollTop += c.clientHeight * 0.8
       return c.scrollTop !== antes
     })
-    if (!bajo) return { lista, fin: true }
-    r = await quieta(p, 3000)
+    if (!bajo) return { lista, fin: true, nada: r.nada }
+    r = await quieta(p, 3000, 160) // ya los tiene: solo falta que los dibuje
   }
   return { lista: [...todos.values()].sort((a, b) => a.y - b.y), fin: false }
 }
+// Cómo está la página cuando no se entendió la búsqueda: solo formas y medidas, ningún texto.
+const FORMA = () => {
+  const c = document.querySelector('[data-labcel-cajon]'), main = document.querySelector('#main')
+  const cuadros = [...document.querySelectorAll('[contenteditable="true"], input')].filter((x) => x.offsetWidth).map((x) => `${x.nodeName.toLowerCase()} x${Math.round(x.getBoundingClientRect().left - main.getBoundingClientRect().left)} w${x.offsetWidth} ${x.closest('#side') ? 'lado' : x.closest('#main') ? 'chat' : ''} letras${(x.value ?? x.innerText).trim().length}`)
+  const bloques = c ? [...c.querySelectorAll('*')].filter((x) => x.innerText?.trim().includes('\n')).slice(0, 12).map((x) => `${x.nodeName.toLowerCase()}${x.getAttribute('role') || ''} ${x.offsetWidth}x${x.offsetHeight} h${x.children.length} l${x.innerText.trim().split('\n').length}`) : []
+  return `cuadros: ${cuadros.join(', ')}; cajón ${c ? `${c.offsetWidth}x${c.offsetHeight}` : 'no'}; bloques: ${bloques.join(', ')}`.slice(0, 900)
+}
+const SIN_RESPUESTA = 'WhatsApp no terminó de buscar. Inténtalo otra vez en un momento.'
 
 // Con el chat ya abierto. Regresa { resultados: [{ fecha, texto, n, visto? }], fin }; n = cuál es, si hay dos iguales.
 export async function buscarEnChat(p, texto, { tocar, max = 80 }) {
   await abrirCajon(p, tocar)
   try {
     await escribir(p, texto)
-    const { lista, fin } = await recorrer(p, max)
+    const { lista, fin, nada } = await recorrer(p, max)
+    // «No hay» solo si WhatsApp lo dice.
+    if (!lista.length && !nada) throw Object.assign(new Error(SIN_RESPUESTA), { forma: await p.evaluate(FORMA).catch(() => '') })
     const van = new Map()
     return { resultados: lista.map(({ y, ...x }) => { const k = `${x.fecha}|${x.texto}`; const n = van.get(k) || 0; van.set(k, n + 1); return { ...x, n } }), fin }
   } finally {
@@ -138,9 +168,7 @@ export async function irAlResultado(p, texto, cual, { tocar, leer }) {
     const r = mismos(lista)[cual.n] || mismos(lista)[0]
     if (!r) throw new Error('Ese mensaje ya no sale en la búsqueda. Búscalo otra vez.')
     await p.evaluate((y) => {
-      const c = document.querySelector('[data-labcel-cajon]'), RX = '[role="listitem"], [role="row"], [role="option"]'
-      let filas = [...c.querySelectorAll(RX)].filter((x) => !x.querySelector(RX))
-      if (!filas.length) filas = [...c.querySelectorAll('[role="button"], button')].filter((x) => x.innerText.trim().includes('\n'))
+      const filas = window.__labcelFilas(document.querySelector('[data-labcel-cajon]'))
       const s = document.querySelector('[data-labcel-rueda]')
       const base = s ? s.scrollTop - s.getBoundingClientRect().top : 0
       const f = filas.find((x) => Math.abs(x.getBoundingClientRect().top + base - y) < 12)
