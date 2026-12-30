@@ -96,7 +96,7 @@ test('con navegador real: lista, buscador, plática con fotos, anteriores y el c
   assert.equal(mas.mensajes.filter((x) => /de antes/.test(x.texto)).length, 12)
   assert.match((await wa.ver(id, 'Gerencia', { abierto: true })).mensajes[0].texto, /^Gerencia/, 'desde 1.54 cada quien ve el suyo: el servidor se turna')
   const h = (n) => HERRAMIENTAS.find((x) => x.nombre === n)
-  const ctx = { whatsapp: { ...wa, permitido: () => ({ id }) }, usuario: {} }
+  const ctx = { whatsapp: { ...wa, permitidoLeer: () => ({ id }) }, usuario: {} }
   assert.match(await h('whatsapp_chats').ejecutar({ puesto: 'Supervision', buscar: 'horas extras' }, ctx), /^Horas Extras labcel/)
   const dos = await h('whatsapp_leer').ejecutar({ puesto: 'Supervision', chat: 'Horas Extras labcel', tipo: 'grupo', dias: 2 }, ctx)
   assert.match(dos, /^Chat «Horas Extras labcel»\. 6 mensajes/)

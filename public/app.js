@@ -4158,8 +4158,12 @@ const chipsPv = (personas) => personas.map((x) => {
   const fijo = x.por && x.por !== 'persona'
   return `<button type="button" class="chip${x.por ? ' si' : ''}${fijo ? ' fijo' : ''}" data-persona="${x.id}" aria-pressed="${!!x.por}"${fijo ? ' disabled' : ''}>${esc(x.nombre)}${{ admin: ' (admin)', puesto: ' (por su puesto)', todos: ' (todos)' }[x.por] || ''}</button>`
 }).join('')
+const tarjetaApp = (donde, d, titulo, para) => !d ? '' : `<div class="tarjeta" data-app="${donde}"><h3>${titulo} <span class="etiqueta">${d.conectado ? 'Conectado' : 'Sin conectar'}</span></h3>
+      <p class="tenue">${para} Solo lee: nunca cambia nada. ${d.conectado ? `Toca a cada persona que deba verlo; o, para todo un puesto, marca «${esc(d.nombre)}» en sus «Apps de la empresa».` : 'Pega aquí la llave de lectura; se guarda cifrada en el servidor.'}</p>
+      <form class="fila" data-llave><input name="llave" type="password" autocomplete="off" placeholder="${d.conectado ? 'Cambiar la llave' : 'Llave de lectura'}" aria-label="Llave de lectura de ${titulo}" required><button class="${d.conectado ? '' : 'primario'}">${d.conectado ? 'Cambiar' : 'Conectar'}</button></form><p class="tenue" data-nota role="status"></p>
+      ${d.conectado ? `<div class="puesto-grupo"><small class="tenue">Quién lo puede consultar</small><div class="chips" data-personas>${chipsPv(d.personas)}</div></div>` : ''}</div>`
 async function adminPuestos(c) {
-  const [d, pv] = await Promise.all([api('GET', '/api/admin/puestos'), api('GET', '/api/admin/punto-venta').catch(() => null)])
+  const [d, pv, gp] = await Promise.all([api('GET', '/api/admin/puestos'), ...['punto-venta', 'gestorpro'].map((x) => api('GET', `/api/admin/${x}`).catch(() => null))])
   const grupo = (titulo, tipo, opciones, elegidos, vacio) => `
     <div class="puesto-grupo"><small class="tenue">${titulo}</small>
       <div class="chips">${
@@ -4174,10 +4178,8 @@ async function adminPuestos(c) {
       <p class="tenue">Los administradores ven todo, y solo ellos ven Ventanas y Administración. Quien no tiene puesto ve Chat, Llamadas, Navegador y Mi PC.</p>
       <form id="f-puesto" class="fila"><input name="nombre" placeholder="Nombre del puesto" required><input name="descripcion" placeholder="Descripción">
         <label><input type="checkbox" name="whatsapp" checked> usa WhatsApp</label><button class="primario">Crear</button></form></div>
-    ${pv ? `<div class="tarjeta" id="tarjeta-pv"><h3>Punto de venta <span class="etiqueta">${pv.conectado ? 'Conectado' : 'Sin conectar'}</span></h3>
-      <p class="tenue">Para que la IA pueda contestar de ventas, cortes e inventario. Solo lee: nunca cambia nada. ${pv.conectado ? `Toca a cada persona que deba verlo; o, para todo un puesto, marca «${esc(pv.nombre)}» en sus «Apps de la empresa».` : 'Pega aquí la llave de lectura; se guarda cifrada en el servidor.'}</p>
-      <form id="f-pv" class="fila"><input name="llave" type="password" autocomplete="off" placeholder="${pv.conectado ? 'Cambiar la llave' : 'Llave de lectura'}" aria-label="Llave de lectura del punto de venta" required><button class="${pv.conectado ? '' : 'primario'}">${pv.conectado ? 'Cambiar' : 'Conectar'}</button></form><p id="pv-nota" class="tenue" role="status"></p>
-      ${pv.conectado ? `<div class="puesto-grupo"><small class="tenue">Quién lo puede consultar</small><div class="chips" id="pv-personas">${chipsPv(pv.personas)}</div></div>` : ''}</div>` : ''}
+    ${tarjetaApp('punto-venta', pv, 'Punto de venta', 'Para que la IA pueda contestar de ventas, cortes, inventario, feria y lo demás de las sucursales.')}
+    ${tarjetaApp('gestorpro', gp, 'Tareas y horarios (GestorPro)', 'Para que la IA pueda contestar de tareas, pendientes, horarios, reportes y tickets.')}
     ${
       d.puestos
         .map(
@@ -4190,6 +4192,7 @@ async function adminPuestos(c) {
         <input data-chat-autorizaciones value="${esc(p.chat_autorizaciones || '')}" placeholder="Nombre exacto del grupo"></label>
         <button data-guardar-chat>Guardar destino</button></div>
       ${grupo('Personas del puesto', 'miembro', d.usuarios.map((u) => [u.id, esAdminRol(u.rol) ? `${u.nombre} (admin)` : u.nombre]), p.miembros, 'Sin usuarios')}
+      ${p.whatsapp ? grupo('Quién más puede consultar TODO su WhatsApp con la IA (cualquier chat; solo leer, no puede escribir)', 'consulta', d.usuarios.filter((u) => !esAdminRol(u.rol) && !p.miembros.includes(u.id)).map((u) => [u.id, u.nombre]), p.consulta || [], 'Todos ya son del puesto') : ''}
       ${grupo('Conocimiento', 'paquete', d.paquetes.map((x) => [x.id, x.nombre]), p.paquetes, 'Sin paquetes')}
       ${grupo('Skills', 'skill', d.skills.map((s) => [s, s]), p.skills, 'Sin skills')}
       ${grupo('Apps de la empresa', 'conector', d.conectores.map((x) => [x.id, x.nombre]), p.conectores, 'Sin apps: conecta el punto de venta arriba, u otra desde Modo dev')}
@@ -4197,31 +4200,33 @@ async function adminPuestos(c) {
         )
         .join('') || '<p class="tenue">Aún no hay puestos.</p>'
     }`
-  $('#f-pv', c)?.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const b = $('button', e.target)
-    b.disabled = true
-    $('#pv-nota', c).textContent = 'Probando la llave…'
-    try {
-      await api('POST', '/api/admin/punto-venta', { llave: new FormData(e.target).get('llave') })
-      abrirAdmin('puestos')
-    } catch (err) {
-      $('#pv-nota', c).textContent = err.message
-      b.disabled = false
-    }
-  })
-  $('#pv-personas', c)?.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-persona]')
-    if (!b || b.disabled) return
-    b.disabled = true
-    try {
-      const r = await api('POST', '/api/admin/punto-venta/persona', { usuario_id: Number(b.dataset.persona), dar: !b.classList.contains('si') })
-      $('#pv-personas', c).innerHTML = chipsPv(r.personas)
-    } catch (err) {
-      $('#pv-nota', c).textContent = err.message
-      b.disabled = false
-    }
-  })
+  for (const t of c.querySelectorAll('[data-app]')) {
+    $('[data-llave]', t).addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const b = $('button', e.target)
+      b.disabled = true
+      $('[data-nota]', t).textContent = 'Probando la llave…'
+      try {
+        await api('POST', `/api/admin/${t.dataset.app}`, { llave: new FormData(e.target).get('llave') })
+        abrirAdmin('puestos')
+      } catch (err) {
+        $('[data-nota]', t).textContent = err.message
+        b.disabled = false
+      }
+    })
+    $('[data-personas]', t)?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-persona]')
+      if (!b || b.disabled) return
+      b.disabled = true
+      try {
+        const r = await api('POST', `/api/admin/${t.dataset.app}/persona`, { usuario_id: Number(b.dataset.persona), dar: !b.classList.contains('si') })
+        $('[data-personas]', t).innerHTML = chipsPv(r.personas)
+      } catch (err) {
+        $('[data-nota]', t).textContent = err.message
+        b.disabled = false
+      }
+    })
+  }
   $('#f-puesto', c).addEventListener('submit', async (e) => {
     e.preventDefault()
     const f = new FormData(e.target)

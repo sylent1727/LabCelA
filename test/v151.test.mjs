@@ -73,8 +73,8 @@ test('quién comparte, quién lee y qué herramientas le tocan', async (t) => {
   // Herramientas: con un grupo compartido se agrega leerlo; sin WhatsApp propio, es lo único.
   const nombres = (x) => herramientasPara({ puede_navegador: 0 }, ['whatsapp'], x).map((h) => h.nombre)
   assert.deepEqual(nombres({ wa_compartidos: 1 }), ['whatsapp_grupo_compartido'])
-  assert.deepEqual(nombres({ wa_mio: true }), ['whatsapp_chats', 'whatsapp_leer', 'whatsapp_enviar'])
-  assert.equal(nombres({ wa_mio: true, wa_compartidos: 2 }).length, 4)
+  assert.deepEqual(nombres({ wa_mio: true }), ['whatsapp_chats', 'whatsapp_leer', 'whatsapp_buscar_mensajes', 'whatsapp_enviar'])
+  assert.equal(nombres({ wa_mio: true, wa_compartidos: 2 }).length, 5)
   assert.deepEqual(nombres({}), [])
 
   // La IA de Julio sabe que lo tiene; la de los demás no.

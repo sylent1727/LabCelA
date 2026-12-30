@@ -1084,6 +1084,15 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       if (!p) throw new Error(`No tienes acceso al WhatsApp del puesto «${idONombre}»`)
       return p
     },
+    // Puestos de los que NO es, pero cuyo WhatsApp puede consultar su IA (1.57): solo leer; para lo demás sigue mandando «permitido».
+    consultablesDe(usuario) {
+      if (esAdmin(usuario)) return [] // ya los ve todos
+      const suyos = new Set(this.puestosDe(usuario).map((p) => p.id))
+      return db.prepare('SELECT p.* FROM puestos p JOIN puesto_consulta c ON c.puesto_id = p.id WHERE c.usuario_id = ? AND p.whatsapp = 1 ORDER BY p.nombre').all(usuario.id).filter((p) => !suyos.has(p.id))
+    },
+    permitidoLeer(usuario, idONombre) {
+      return this.consultablesDe(usuario).find((x) => x.id === Number(idONombre) || normalChat(x.nombre) === normalChat(String(idONombre ?? ''))) || this.permitido(usuario, idONombre)
+    },
     // Si ya hay una pregunta igual esperando, todos se quedan con esa respuesta (1.51): no se amontonan en la fila.
     estado(id) {
       if (!preguntas.has(id)) {
@@ -1272,6 +1281,36 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         await limpiarBusqueda(p)
         return conCaras(id, conLlave(id, r))
       }),
+    // Busca palabras en los MENSAJES de todos los chats con el buscador de WhatsApp (1.57). No abre ninguno: dice en qué chat,
+    // cuándo y el pedazo que coincide. fin = no hay más resultados.
+    buscarMensajes: (id, texto, max = 60) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        const pedido = String(texto).trim().slice(0, 80)
+        const palabras = normalChat(pedido).split(/\s+/).filter((x) => x.length > 1)
+        if (!palabras.length) throw new Error('Falta qué buscar')
+        await limpiarBusqueda(p)
+        await tocar(p, p.locator(SELECTORES.buscador).first())
+        await p.keyboard.type(pedido, { delay: 15 })
+        const juntos = new Map()
+        let fin = false
+        try {
+          await listaQuieta(p, 1500, 6000) // los mensajes salen después que los chats
+          for (let i = 0; i < 25 && !fin && juntos.size < max; i++) {
+            for (const c of await leerLista(p, 80, { conBusqueda: true })) {
+              const t = normalChat(c.ultimo)
+              if (palabras.some((x) => t.includes(x))) juntos.set(`${c.nombre}|${c.hora}|${c.ultimo}`, { chat: c.nombre, hora: c.hora, texto: c.ultimo })
+            }
+            fin = !(await moverLista(p, 'abajo'))
+            if (!fin) await p.waitForTimeout(400)
+          }
+        } finally {
+          await limpiarBusqueda(p)
+          await listaArriba(p).catch(() => {})
+        }
+        return { mensajes: [...juntos.values()].slice(0, max), fin }
+      }, 1),
     // La pantalla de WhatsApp (1.52). abierto = la pantalla ya lo tenía: si sigue abierto solo se lee; si otra persona del
     // puesto o la IA abrió otro, se abre este un momento, se lee y cada quien sigue viendo el suyo (1.54).
     // antes = sube para traer mensajes anteriores.

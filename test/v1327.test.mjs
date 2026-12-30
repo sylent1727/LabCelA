@@ -95,7 +95,7 @@ test('WhatsApp propio: disponible con el navegador, usa la página de la persona
   assert.deepEqual(pedidas, ['brayan'], 'usa SU navegador (el del panel), no el de un puesto')
 
   const nombres = (u, extras) => herramientasPara(u, ['whatsapp'], extras).map((h) => h.nombre)
-  assert.deepEqual(nombres(brayan, { whatsapp: 0 }), ['whatsapp_chats', 'whatsapp_leer', 'whatsapp_enviar'], 'sin puestos con WhatsApp, pero con navegador')
+  assert.deepEqual(nombres(brayan, { whatsapp: 0 }), ['whatsapp_chats', 'whatsapp_leer', 'whatsapp_buscar_mensajes', 'whatsapp_enviar'], 'sin puestos con WhatsApp, pero con navegador')
   assert.deepEqual(nombres({ ...brayan, puede_navegador: 0 }, { whatsapp: 0 }), [])
   const enviar = HERRAMIENTAS.find((h) => h.nombre === 'whatsapp_enviar')
   assert.match(await enviar.peligro({ chat: 'Supervision CCF', texto: 'prueba' }), /Enviar por WhatsApp a «Supervision CCF»/)

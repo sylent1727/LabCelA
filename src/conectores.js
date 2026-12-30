@@ -17,6 +17,19 @@ const listaDe = (j) => (Array.isArray(j) ? j : Object.values(j || {}).filter((v)
 
 const METODOS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
+// De una respuesta larga, solo los registros que mencionan alguna de esas palabras (1.57). '' = no se pudo o no se pidió.
+function quedarse(texto, buscar) {
+  const palabras = plano(buscar).split(/[\s,]+/).filter((x) => x.length > 1)
+  if (!palabras.length) return ''
+  let j
+  try { j = JSON.parse(texto) } catch { return '' }
+  const listas = Array.isArray(j) ? [['registros', j]] : Object.entries(j || {}).filter(([, v]) => Array.isArray(v))
+  if (!listas.length) return ''
+  const sale = listas.map(([k, l]) => [k, l.length, l.filter((x) => { const t = plano(typeof x === 'object' ? JSON.stringify(x) : x); return palabras.some((p) => t.includes(p)) })])
+  const n = sale.reduce((a, x) => a + x[2].length, 0)
+  return `Con «${buscar}»: ${n} de ${sale.reduce((a, x) => a + x[1], 0)} registros de esta página.${j.nextAfter ? ` Hay más páginas: after=${j.nextAfter}` : ''}\n${sale.filter((x) => x[2].length).map(([k, , l]) => `${k}: ${JSON.stringify(l)}`).join('\n')}`
+}
+
 export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a) }) {
   const fila = (id) => db.prepare('SELECT * FROM conectores WHERE id = ?').get(Number(id))
   const publico = (c) => ({
@@ -51,7 +64,7 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
     const n = c.credencial && notas.get(c.base_url)
     if (!n || n.yendo || Date.now() < n.hasta) return n?.yendo
     n.yendo = Promise.resolve().then(() => n.traer((ruta) => llamar(c, { ruta }))).then(
-      (t) => ((n.texto = String(t || '').slice(0, 6000)), (n.hasta = Date.now() + 6 * 3600e3)),
+      (t) => ((n.texto = String(t || '').slice(0, 9000)), (n.hasta = Date.now() + 6 * 3600e3)),
       () => (n.hasta = Date.now() + 300e3),
     ).finally(() => (n.yendo = null))
     return n.yendo
@@ -128,11 +141,11 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
       return { estado: r.estado, ms: Date.now() - inicio, muestra: r.texto.slice(0, 300) }
     },
     // Lo que usa la herramienta del asistente.
-    async consultar(usuario, { conector, metodo, ruta, cuerpo }) {
+    async consultar(usuario, { conector, metodo, ruta, cuerpo, buscar = '' }) {
       const c = de(usuario).find((x) => x.nombre.toLowerCase() === String(conector || '').toLowerCase())
       if (!c) throw new Error(`No tienes la app «${conector}». Apps disponibles: ${de(usuario).map((x) => x.nombre).join(', ') || 'ninguna'}`)
       const r = await llamar(c, { metodo, ruta, cuerpo })
-      return `HTTP ${r.estado}\n${recortar(r.texto, 6000)}`
+      return `HTTP ${r.estado}\n${recortar((r.estado === 200 && quedarse(r.texto, buscar)) || r.texto, 6000)}`
     },
     // Prueba una dirección con su llave sin guardar nada.
     verificar: (d, ruta) => llamar({ ...d, credencial: ajustes.cifrarTexto(d.credencial), escritura: 0 }, { ruta }),
@@ -205,7 +218,7 @@ export function crearConectores({ db, ajustes, fetchImpl = (...a) => fetch(...a)
     // Para el system del obrero cuando su tarea usa el grupo «apis».
     textoPara(usuario) {
       return de(usuario)
-        .map((c) => `### App «${c.nombre}»${c.escritura ? '' : ' (solo lectura)'}\n${c.descripcion}\n${recortar(c.documentacion, 3000)}${notas.get(c.base_url)?.texto ? `\n${notas.get(c.base_url).texto}` : ''}`)
+        .map((c) => `### App «${c.nombre}»${c.escritura ? '' : ' (solo lectura)'}\n${c.descripcion}\n${recortar(c.documentacion, 5000)}${notas.get(c.base_url)?.texto ? `\n${notas.get(c.base_url).texto}` : ''}`)
         .join('\n\n')
     },
     indicePara(usuario) {

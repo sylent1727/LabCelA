@@ -3,6 +3,7 @@
 //
 // Acciones peligrosas (mandar, pagar, borrar, comandos en la PC, escribir archivos en la PC) piden el «sí»
 // de la persona en pantalla antes de hacerse. Sin sí, no se hacen.
+import { puedeSeccion } from './secciones.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -502,7 +503,7 @@ export const HERRAMIENTAS = [
     descripcion: 'Lista los chats recientes del WhatsApp de un puesto (o «mío»: el de la persona): nombre, hora, mensajes no leídos y vista previa del último. No abre ni marca nada como leído.',
     parametros: obj({ puesto: s(PUESTO_WA), buscar: s('para encontrar un chat o grupo por su nombre, aunque no sea reciente (una o dos palabras, p. ej. «horas extras»)') }, ['puesto']),
     ejecutar: async ({ puesto, buscar }, ctx) => {
-      const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      const p = ctx.whatsapp.permitidoLeer(ctx.usuario, puesto)
       const lista = String(buscar || '').trim() ? await ctx.whatsapp.buscar(p.id, buscar) : await ctx.whatsapp.chats(p.id, 30)
       if (!lista.length && buscar) return `No hay chats con «${buscar}» en el nombre. Prueba con una sola palabra.`
       return lista.map((c) => `${c.nombre}${c.noLeidos ? ` [${c.noLeidos} sin leer]` : ''} · ${c.hora} · ${c.ultimo}`).join('\n') || 'Sin chats visibles.'
@@ -518,11 +519,24 @@ export const HERRAMIENTAS = [
       ['puesto', 'chat'],
     ),
     ejecutar: async ({ puesto, chat, imagenes, tipo, dias }, ctx) => {
-      const p = ctx.whatsapp.permitido(ctx.usuario, puesto)
+      const p = ctx.whatsapp.permitidoLeer(ctx.usuario, puesto)
       if (dias && !imagenes) return textoDias(await ctx.whatsapp.leerDesde(p.id, chat, dias, tipo || ''), `Chat «${chat}»`)
       if (!imagenes) return (await ctx.whatsapp.leer(p.id, chat, 40, tipo || '')).join('\n') || 'Sin mensajes.'
       const r = await leerChatImagenes({ whatsapp: ctx.whatsapp, lector: ctx.lector, usuario: ctx.usuario, puestoId: p.id, chat })
       return `${r.mensajes.join('\n') || 'Sin mensajes.'}\n\n${r.imagenes.length ? `Fotos del chat:\n${r.imagenes.join('\n')}` : '(sin fotos)'}`
+    },
+  },
+  {
+    nombre: 'whatsapp_buscar_mensajes',
+    grupo: 'whatsapp',
+    maximo: MAX_GRUPO,
+    descripcion: 'Busca una palabra o frase en los MENSAJES de TODOS los chats de un WhatsApp (un nombre, folio, modelo, monto, cliente, tema) cuando no se sabe en qué chat está. Dice el chat, cuándo y el pedazo que coincide; luego abre ese chat con whatsapp_leer. No marca nada como leído.',
+    parametros: obj({ puesto: s(PUESTO_WA), texto: s('una o dos palabras clave, como las escribiría la gente; si no sale, prueba con otra forma de decirlo') }, ['puesto', 'texto']),
+    ejecutar: async ({ puesto, texto }, ctx) => {
+      const p = ctx.whatsapp.permitidoLeer(ctx.usuario, puesto)
+      const r = await ctx.whatsapp.buscarMensajes(p.id, texto)
+      if (!r.mensajes.length) return `Ningún mensaje con «${texto}». Prueba con otra palabra más corta o distinta.`
+      return `${r.mensajes.length} resultados de «${texto}»${r.fin ? '' : ' (hay más: usa palabras más precisas)'}:\n${r.mensajes.map((m) => `${m.chat} · ${m.hora} · ${m.texto}`).join('\n')}`
     },
   },
   {
@@ -552,6 +566,16 @@ export const HERRAMIENTAS = [
     },
   },
 
+  // ---------- bots de Facebook (1.57, solo leer) ----------
+  {
+    nombre: 'bots_consultar',
+    grupo: 'bots',
+    maximo: 14000,
+    descripcion: 'Lee cómo van los bots de Facebook/Marketplace: perfiles y su estado, qué publican, personas, contestadas, interesadas, vendidas, problemas, o los MENSAJES con clientes (con «buscar»). Solo lee: no publica, no contesta ni cambia nada.',
+    parametros: obj({ pregunta: s('lo que se quiere saber, con el nombre del perfil si lo dijo'), buscar: s('opcional: palabra o nombre a buscar en los mensajes con clientes'), perfil: s('opcional: nombre corto del perfil para ver solo sus mensajes') }, ['pregunta']),
+    ejecutar: async ({ pregunta, buscar = '', perfil = '' }, ctx) => (await import('./bots-consulta.js')).leerBots(ctx.db, { pregunta, buscar, perfil, conGasto: puedeSeccion(ctx.db, ctx.usuario, 'gastos') }),
+  },
+
   // ---------- apps de la empresa (API) ----------
   {
     nombre: 'api_consultar',
@@ -564,6 +588,7 @@ export const HERRAMIENTAS = [
         metodo: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
         ruta: s('ruta relativa con parámetros, p. ej. /clientes?buscar=juan'),
         cuerpo: s('JSON para POST/PUT/PATCH (opcional)'),
+        buscar: s('opcional: deja solo los registros que mencionen alguna de estas palabras o ids; úsalo con índices y listas largas, que si no llegan recortados'),
       },
       ['conector', 'ruta'],
     ),
@@ -724,7 +749,7 @@ function resultadoPc(r, max = MAX_RESULTADO) {
   return recortar(r.salida ?? '', max)
 }
 
-export const GRUPOS = ['web', 'imagenes', 'conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes', 'tareas']
+export const GRUPOS = ['web', 'imagenes', 'conocimiento', 'archivos', 'tickets', 'navegador', 'pc', 'whatsapp', 'apis', 'asistentes', 'tareas', 'bots']
 
 // extras: { whatsapp: nº de puestos con WhatsApp de la persona, apis: nº de apps que puede usar, asistentes: nº de asistentes }
 export function herramientasPara(usuario, grupos, extras = {}) {
@@ -734,11 +759,14 @@ export function herramientasPara(usuario, grupos, extras = {}) {
   // Sin puesto con WhatsApp: el suyo (wa_mio lo dice whatsapp.mioDe; si no viene, con navegador lo tiene ahí).
   // Con grupos compartidos y sin WhatsApp propio, del grupo whatsapp solo queda leer esos.
   const sinWa = !extras.whatsapp && !(extras.wa_mio ?? usuario.puede_navegador)
-  if (sinWa && !extras.wa_compartidos) permitidos.delete('whatsapp')
+  if (sinWa && !extras.wa_compartidos && !extras.wa_consulta) permitidos.delete('whatsapp')
   if (!extras.apis) permitidos.delete('apis')
+  if (!extras.bots) permitidos.delete('bots')
   if (!extras.tickets) permitidos.delete('tickets')
   if (!extras.asistentes) permitidos.delete('asistentes')
   if (!extras.tareas) permitidos.delete('tareas')
   if (!extras.web) for (const g of ['web', 'imagenes']) permitidos.delete(g)
-  return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo) && (h.nombre === 'whatsapp_grupo_compartido' ? !!extras.wa_compartidos : h.grupo !== 'whatsapp' || !sinWa))
+  // Con el WhatsApp de otro puesto solo para consultar (1.57): todo lo de leer, nada de enviar.
+  const deWa = (h) => (h.nombre === 'whatsapp_grupo_compartido' ? !!extras.wa_compartidos : !sinWa || (!!extras.wa_consulta && h.nombre !== 'whatsapp_enviar'))
+  return HERRAMIENTAS.filter((h) => permitidos.has(h.grupo) && (h.grupo !== 'whatsapp' || deWa(h)))
 }

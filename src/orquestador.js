@@ -23,6 +23,7 @@ import { registrar } from './db.js'
 import { listarTickets } from './tickets.js'
 import { buscarEnVentanas, textoHallazgos } from './averiguar.js'
 import { textoProyectos, skillsDeVentanas } from './proyectos.js'
+import { GESTORPRO } from './gestorpro.js'
 import { HABLA_DE_VENTAS, PREGUNTA_DE_VENTAS, PUNTO_VENTA } from './punto-venta.js'
 import { puedeSeccion } from './secciones.js'
 
@@ -41,6 +42,7 @@ export const DESCRIPCION_GRUPOS = [
   '- pc: la COMPUTADORA de la persona: sus carpetas y archivos (Documentos, Escritorio, proyectos, rutas como C:\\… o /Users/…), comandos, abrir programas, y ver la pantalla y usar sus apps con clic y teclado.',
   '- whatsapp: chats de WhatsApp: los de su puesto o el suyo propio («mi WhatsApp», abierto en su panel Navegador). Ver chats, leer y enviar (enviar pide su sí).',
   '- apis: apps de la empresa por API.',
+  '- bots: los BOTS de Facebook/Marketplace (perfiles, publicaciones, mensajes con clientes, resultados), solo leer.',
   '- tareas: SUS TAREAS PROGRAMADAS («Mis tareas»): ver, crear o cambiar lo que LabCel hace solo ciertos días a cierta hora.',
   '- asistentes: preguntarle a un asistente o a una ventana del servidor (Claude Code que lleva un proyecto o área: pendientes, avances, lo que hizo, por qué su sistema hizo algo, p. ej. un CRM) o PROPONER mandar a su terminal algo para revisar, construir o cambiar (la persona lo confirma).',
   '- web: buscar en INTERNET lo que es información general (cómo se hace algo, datos, noticias, precios del mercado, de dónde sale un dato).',
@@ -62,6 +64,9 @@ export function limpiarEntrega(texto = '') {
 const HABLA_DE_WEB = /\b(correos?|e-?mails?|mails?|gmail|outlook|hotmail|drive|docs?|sheets?|excel|hojas? de c[aá]lculo|documentos?|presentaci[oó]n|c[aá]maras?|p[aá]ginas?|web|sitio|link|liga|url|navegador|youtube|facebook|instagram|portal|banco|factura)\b|https?:\/\//i
 // Lo que el equipo reporta en sus grupos de WhatsApp (1.52.2): si la persona puede leer alguno, se busca ahí.
 const HABLA_DE_GRUPOS = /\b(whats?app|horas? extras?|en (el|los) grupos?|del grupo|report(ó|o|a|an|ado|ada|aron|es?)|avis(ó|aron)|faltas?|retardos?|incidencias?|traspasos?|guardias?|cortes? de caja)\b/i
+// Lo de los bots y lo de GestorPro (1.57).
+const HABLA_DE_BOTS = /\b(bots?|marketplace)\b/i
+const HABLA_DE_GESTOR = /\b(horarios?|en turno|turnos?|gestor ?pro|task ?flow|tareas? (de|del|pendientes?)|pendientes? de|reportes?|tickets?)\b/i
 const TEMA_DE_GRUPO = /\b(horas?\s+extras?|faltas|retardos|incidencias|traspasos|guardias?|devoluci[oó]n|gastos)\b/i
 // Preguntas que solo se contestan leyendo un grupo («cuántas horas extras reportó…»): van directo, sin clasificar (1.53.1).
 const PREGUNTA_DE_GRUPO = (t) => t.length < 300 && /\b(cu[aá]nt[oa]s?|qui[eé]n(es)?|total|suma)\b/i.test(t) && /\b(horas?\s+extras?|retardos|incidencias|traspasos)\b/i.test(t)
@@ -201,6 +206,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
   const ventanasDe = (usuario) => (ventanas ? ventanasConsultables(db, usuario, ventanas.lista()) : [])
   // WhatsApp «mío»: 'propio' (pestaña WhatsApp, sin puesto) | 'navegador' (admin) | '' (usa el de su puesto).
   const miWa = (usuario) => (whatsapp?.mioDe ? whatsapp.mioDe(usuario) : usuario.puede_navegador ? 'navegador' : '')
+  const consultaWa = (usuario) => whatsapp?.consultablesDe?.(usuario) || [] // todo el WhatsApp de otro puesto, solo leer (1.57)
+  const leeWa = (usuario) => [...puestosWa(usuario), ...consultaWa(usuario)]
   const gruposWa = (usuario) => whatsapp?.compartidosCon?.(usuario) || [] // los que otros le dejan leer (1.51)
   // Con la carpeta vacía no se ofrecen tickets (1.56.8): la IA los prometía y no había ninguno.
   const hayTickets = () => {
@@ -210,9 +217,11 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       return false
     }
   }
+  const tieneGestor = (usuario) => appsDe(usuario).some((c) => c.base_url === GESTORPRO.base_url)
+  const veBots = (usuario) => puedeSeccion(db, usuario, 'bots')
   const tieneVentas = (usuario) => appsDe(usuario).some((c) => c.base_url === PUNTO_VENTA.base_url)
   const hayVentas = () => !!conectores?.listar().some((c) => c.base_url === PUNTO_VENTA.base_url && c.credencial)
-  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), wa_compartidos: gruposWa(usuario).length, apis: appsDe(usuario).length, tickets: hayTickets(), asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
+  const extrasDe = (usuario) => ({ web: !!averiguador?.disponible(), tareas: !!tareas && puedeSeccion(db, usuario, 'tareas'), whatsapp: puestosWa(usuario).length, wa_mio: !!miWa(usuario), wa_compartidos: gruposWa(usuario).length, wa_consulta: consultaWa(usuario).length, bots: veBots(usuario), apis: appsDe(usuario).length, tickets: hayTickets(), asistentes: ventanas ? asistentesDe(db, usuario).length + ventanasDe(usuario).length : 0 })
   // 'auto' | 'siempre_cabeza' | 'sin_claude' (este último triaja igual; la cabeza la hace DeepSeek)
   const modoActual = () => (config.obtenerModo ? config.obtenerModo() : config.modo || 'auto')
   const ahorroActivo = () => (config.obtenerAhorro ? !!config.obtenerAhorro() : !!config.ahorro)
@@ -297,6 +306,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     return [
       ...appsDe(usuario).map((c) => `${c.nombre}: ${c.descripcion}`),
       x.whatsapp ? 'Leer y resumir los chats del WhatsApp de su puesto, y preparar mensajes' : x.wa_mio && 'Su WhatsApp, cuando lo vincule en la pestaña WhatsApp',
+      x.wa_consulta && `Consultar todo el WhatsApp de ${consultaWa(usuario).map((p) => p.nombre).join(', ')}: cualquier chat, grupo o mensaje (solo leer)`,
+      x.bots && 'Los bots de Facebook: perfiles, publicaciones, mensajes con clientes y resultados (solo leer)',
       x.wa_compartidos && 'Los grupos de WhatsApp que le compartieron',
       x.asistentes && 'Preguntar a los asistentes y ventanas que tiene asignados',
       paquetesDe(db, usuario).length && 'Buscar en los documentos que le compartieron',
@@ -329,6 +340,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     const wa = puestosWa(usuario)
     if (wa.length) partes.push(`WhatsApp de sus puestos: ${wa.map((p) => p.nombre).join(', ')}. Lo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos) suele estar en sus grupos: usa el grupo whatsapp.`)
     else if (miWa(usuario) === 'propio') partes.push('WhatsApp: usa el suyo propio («mío»), de la pestaña WhatsApp.')
+    const ajenos = consultaWa(usuario)
+    if (ajenos.length) partes.push(`PUEDE CONSULTAR TODO EL WHATSAPP DE: ${ajenos.map((p) => p.nombre).join(', ')} (solo leer). Ahí está casi todo lo de la operación: gastos, fondos, cortes, horas extras, traspasos, faltas, clientes, avisos. Si pregunta algo que se haya dicho o reportado, usa el grupo whatsapp aunque el suyo no esté vinculado; nunca contestes que no tienes acceso sin haber buscado ahí.`)
     const compartidos = gruposWa(usuario)
     if (compartidos.length) partes.push(`Grupos de WhatsApp que le compartieron para consultar: ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Si pregunta algo que se reporta ahí, usa el grupo whatsapp aunque el suyo no esté vinculado.`)
     const suyas = !sinPlatica && extrasDe(usuario).tareas ? tareas.nombres(usuario) : []
@@ -389,7 +402,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     // (si el triaje eligió solo «archivos», el obrero buscaba en el servidor y decía «no hay carpetas»).
     const grupos = [...(tarea.grupos || [])]
     if (!grupos.includes('pc') && puente?.conectado?.(usuario.id) && (grupos.includes('archivos') || HABLA_DE_SU_PC.test(tarea.objetivo) || HABLA_DE_WEB.test(tarea.objetivo))) grupos.push('pc')
-    if (!grupos.includes('whatsapp') && (puestosWa(usuario).length || gruposWa(usuario).length) && HABLA_DE_GRUPOS.test(tarea.objetivo)) grupos.push('whatsapp')
+    if (!grupos.includes('whatsapp') && (leeWa(usuario).length || gruposWa(usuario).length) && HABLA_DE_GRUPOS.test(tarea.objetivo)) grupos.push('whatsapp')
     if (!grupos.includes('navegador') && usuario.puede_navegador && HABLA_DE_WEB.test(tarea.objetivo) && !HABLA_DE_SU_PC.test(tarea.objetivo)) grupos.push('navegador')
     // Si en las ventanas no está, que pueda seguir en internet (el triaje a veces elige solo «asistentes»).
     if (grupos.includes('asistentes') && !grupos.includes('web')) grupos.push('web')
@@ -401,13 +414,16 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       const puestos = puestosWa(usuario).map((p) => p.nombre)
       system += `\n\nWhatsApp que puede usar: ${[...puestos, ...(miWa(usuario) ? [`«mío» (su propio WhatsApp, ${miWa(usuario) === 'propio' ? 'el que vinculó en la pestaña WhatsApp' : 'abierto en su panel Navegador'}; es el de «mi WhatsApp»)`] : [])].join(', ') || 'ninguno'}. Destinatario: si dio un número, pon el número en «chat»; si una persona y un grupo se llaman igual, es la persona salvo que diga «al grupo» (tipo: grupo). Para mandar un resumen (p. ej. pendientes de las ventanas), primero lee lo necesario y luego manda UN solo mensaje.`
     }
+    const ajenos = consultaWa(usuario)
+    if (usa('whatsapp') && ajenos.length) system += `\n\nWHATSAPP DE OTRO PUESTO QUE PUEDE CONSULTAR COMPLETO (solo leer, nunca enviar desde ahí): ${ajenos.map((p) => `«${p.nombre}»`).join(', ')}; ponlo en «puesto». No la mandes a vincular su WhatsApp si la respuesta puede estar ahí.`
+    if (usa('whatsapp') && leeWa(usuario).length) system += '\n\nPARA ENCONTRAR ALGO EN WHATSAPP: si nombra un chat o grupo, whatsapp_chats con «buscar» (una palabra del nombre). Si no, whatsapp_buscar_mensajes con la palabra clave: busca en todos los chats. Con el chat ya ubicado, whatsapp_leer con «dias». Antes de decir que no está, prueba al menos dos formas de buscarlo, y di en qué chat y fecha salió cada dato.'
     const compartidos = gruposWa(usuario)
     if (usa('whatsapp') && compartidos.length) system += `\n\nGRUPOS DE WHATSAPP COMPARTIDOS con la persona (whatsapp_grupo_compartido, solo leer): ${compartidos.map((g) => `«${g.chat}» (de ${g.de})`).join(', ')}. Para contar o sumar lo que se reportó, lee todos los días que pidió, suma solo lo que diga el grupo y entrega el detalle por fecha. No la mandes a vincular su WhatsApp si la respuesta está en uno de estos grupos.`
     // El grupo de ese tema se busca antes de empezar (1.52.2): la IA solo veía los chats recientes y leía otros a ciegas.
     const tema = usa('whatsapp') && whatsapp?.buscar && TEMA_DE_GRUPO.exec(tarea.objetivo)?.[0].replace(/^horas?\s+extras?$/i, 'horas extra')
     if (tema) {
       const hallados = []
-      for (const p of puestosWa(usuario).slice(0, 3)) {
+      for (const p of leeWa(usuario).slice(0, 3)) {
         const lista = await Promise.race([whatsapp.buscar(p.id, tema), new Promise((r) => setTimeout(r, 15000, []))]).catch(() => [])
         for (const c of (lista || []).slice(0, 5)) hallados.push(`«${c.nombre}» (puesto: ${p.nombre})`)
       }
@@ -415,7 +431,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
     }
     if (usa('tareas')) system += '\n\nTAREAS PROGRAMADAS: antes de cambiar una, léela con tareas_ver. Al guardar, manda las instrucciones COMPLETAS (las de antes con el cambio puesto), claras para quien no vio esta plática: páginas, pasos, qué entregar y a quién. Nunca pongas contraseñas. Si no dijo días u hora, guárdala sin ellos y dilo.'
     if (usa('web') || usa('asistentes'))
-      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('whatsapp') && puestosWa(usuario).length ? '; si es algo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos), búscalo PRIMERO en WhatsApp: whatsapp_chats con «buscar» para hallar el grupo y whatsapp_leer con «dias»; suma solo lo que diga y entrega el detalle por fecha' : ''}${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
+      system += `\n\nPARA AVERIGUAR ALGO, del más barato al más caro, y detente en cuanto tengas la respuesta: 1) el CONTEXTO${usa('whatsapp') && leeWa(usuario).length ? '; si es algo que el equipo reporta o avisa (horas extras, faltas, gastos, traspasos), búscalo PRIMERO en WhatsApp: whatsapp_chats con «buscar» para hallar el grupo y whatsapp_leer con «dias»; suma solo lo que diga y entrega el detalle por fecha' : ''}${usa('asistentes') ? '; 2) ventanas_buscar' : ''}${usa('web') ? '; 3) web_buscar, si es información general' : ''}${usa('asistentes') ? '; 4) consultar_asistente, solo si falta algo de un proyecto' : ''}. ${usa('web') ? ' Si es información general, no contestes que no lo encontraste sin haber usado web_buscar.' : ''} Di de dónde salió: la ventana y su fecha, o la liga completa.`
     if (usa('apis')) await conectores.listas(usuario)
     if (usa('apis')) system += `\n\nAPPS DE LA EMPRESA (documentación):\n${conectores.textoPara(usuario)}`
     if (usa('asistentes')) {
@@ -640,7 +656,7 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
 
     let ruta = { ruta: 'cabeza', grupos: [], skills: [] }
     let respuestaTriaje = ''
-    if (ahorro && !tarea && !adjuntos.length && (puestosWa(usuario).length || gruposWa(usuario).length) && PREGUNTA_DE_GRUPO(texto)) {
+    if (ahorro && !tarea && !adjuntos.length && (leeWa(usuario).length || gruposWa(usuario).length) && PREGUNTA_DE_GRUPO(texto)) {
       ruta = { ruta: 'herramientas', grupos: ['whatsapp', 'conocimiento'], skills: [] }
     } else if (ahorro && !tarea && !adjuntos.length && !fondo && PREGUNTA_DE_VENTAS(texto) && appsDe(usuario).some((c) => c.base_url === PUNTO_VENTA.base_url)) {
       ruta = { ruta: 'herramientas', grupos: ['apis'], skills: [] }
@@ -681,7 +697,8 @@ export function crearOrquestador({ db, cabeza, obrero, obtenerSkills, carpetasSk
       }
     }
     // Una tarea de ventas siempre lleva el punto de venta, aunque la clasificación no lo haya puesto (1.56.8).
-    if (ruta.ruta === 'herramientas' && (tarea || !ruta.grupos.length) && !ruta.grupos.includes('apis') && HABLA_DE_VENTAS.test(texto) && tieneVentas(usuario)) ruta.grupos = [...ruta.grupos, 'apis']
+    if (ruta.ruta === 'herramientas' && (tarea || !ruta.grupos.length) && !ruta.grupos.includes('apis') && ((HABLA_DE_VENTAS.test(texto) && tieneVentas(usuario)) || (HABLA_DE_GESTOR.test(texto) && tieneGestor(usuario)))) ruta.grupos = [...ruta.grupos, 'apis']
+    if (ruta.ruta === 'herramientas' && !ruta.grupos.includes('bots') && HABLA_DE_BOTS.test(texto) && veBots(usuario)) ruta.grupos = [...ruta.grupos, 'bots']
     if (!extrasDe(usuario).web && ruta.grupos.some((g) => g === 'web' || g === 'imagenes')) {
       const imagen = ruta.grupos.includes('imagenes')
       ruta.grupos = [...ruta.grupos.filter((g) => g !== 'web' && g !== 'imagenes'), ...(ruta.grupos.includes('web') && usuario.puede_navegador && !ruta.grupos.includes('navegador') ? ['navegador'] : [])]

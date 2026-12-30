@@ -10,7 +10,8 @@ import { listarGuardadas, guardarRespuesta, borrarRespuesta, buscarGuardadas } f
 import { DIAS_SESION, crearUsuario, iniciarSesion, usuarioDeToken, renovarSesion, cerrarSesion, nuevoTokenPuente, usuarioDePuente, publico, ponerClave } from './auth.js'
 import { crearRecuperar } from './recuperar.js'
 import { crearPaquete, importarRuta, agregarDocumento, darPaquete, quitarPaquete, paquetesDe, resumirPaquete, listarSesionesClaude, leerDocumento } from './conocimiento.js'
-import { crearPuntoVenta } from './punto-venta.js'
+import { GESTORPRO } from './gestorpro.js'
+import { crearPuntoVenta, PUNTO_VENTA } from './punto-venta.js'
 import { hayNuevo, leerChatImagenes, nombreDeChat } from './whatsapp.js'
 import { crearConexion, listarConexiones, borrarConexion, conexionDeToken, recibirSesion } from './conexiones.js'
 import { responderMcp } from './mcp.js'
@@ -1208,6 +1209,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
       secciones: seccionesDePuesto(p.secciones),
       miembros: db.prepare('SELECT usuario_id FROM puesto_miembros WHERE puesto_id = ?').all(p.id).map((r) => r.usuario_id),
       paquetes: db.prepare('SELECT paquete_id FROM puesto_paquetes WHERE puesto_id = ?').all(p.id).map((r) => r.paquete_id),
+      consulta: db.prepare('SELECT usuario_id FROM puesto_consulta WHERE puesto_id = ?').all(p.id).map((r) => r.usuario_id),
       skills: db.prepare('SELECT skill FROM puesto_skills WHERE puesto_id = ?').all(p.id).map((r) => r.skill),
       conectores: db.prepare('SELECT conector_id FROM puesto_conectores WHERE puesto_id = ?').all(p.id).map((r) => r.conector_id),
     }))
@@ -1240,7 +1242,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     registrar(db, u.id, 'puesto_borrado', puesto.nombre)
     json(res, 200, { ok: true })
   }, { admin: true })
-  // Asignar o quitar: tipo = miembro | paquete | skill | conector | seccion (lo que ve en el menú, src/secciones.js)
+  // Asignar o quitar: tipo = miembro | consulta | paquete | skill | conector | seccion (lo que ve en el menú, src/secciones.js)
   ruta('POST', '/api/admin/puestos/:id/asignar', async (req, res, { u, p, cuerpo }) => {
     const pid = Number(p.id)
     const puesto = db.prepare('SELECT id, nombre FROM puestos WHERE id = ?').get(pid)
@@ -1252,6 +1254,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     }
     const tablas = {
       miembro: ['puesto_miembros', 'usuario_id'],
+      consulta: ['puesto_consulta', 'usuario_id'], // su IA lee todo el WhatsApp del puesto, sin poder escribir (1.57)
       paquete: ['puesto_paquetes', 'paquete_id'],
       skill: ['puesto_skills', 'skill'],
       conector: ['puesto_conectores', 'conector_id'],
@@ -1632,31 +1635,34 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }, { dev: true })
 
   // El punto de venta (1.54): un administrador pega la llave de lectura; la dirección ya viene puesta y nunca se escribe en él.
-  const puntoVenta = conectores && crearPuntoVenta({ db, conectores })
-  ruta('GET', '/api/admin/punto-venta', async (req, res) => {
-    if (!puntoVenta) throw error(400, 'No disponible')
-    json(res, 200, { ...puntoVenta.estado(), personas: puntoVenta.personas() })
+  // GestorPro (tareas y horarios) funciona igual desde 1.57.
+  for (const [donde, app] of [['punto-venta', PUNTO_VENTA], ['gestorpro', GESTORPRO]]) {
+  const lista = conectores && crearPuntoVenta({ db, conectores, app })
+  ruta('GET', `/api/admin/${donde}`, async (req, res) => {
+    if (!lista) throw error(400, 'No disponible')
+    json(res, 200, { ...lista.estado(), personas: lista.personas() })
   }, { admin: true })
   // Dárselo a UNA persona (1.54.1), sin meterla a un puesto (eso le cambiaría el WhatsApp y el menú).
-  ruta('POST', '/api/admin/punto-venta/persona', async (req, res, { u, cuerpo }) => {
-    if (!puntoVenta) throw error(400, 'No disponible')
+  ruta('POST', `/api/admin/${donde}/persona`, async (req, res, { u, cuerpo }) => {
+    if (!lista) throw error(400, 'No disponible')
     let r
     try {
-      r = puntoVenta.darA(cuerpo.usuario_id, !!cuerpo.dar)
+      r = lista.darA(cuerpo.usuario_id, !!cuerpo.dar)
     } catch (e) {
       throw error(400, e.message)
     }
     registrar(db, u.id, 'app_persona', `${r.app} › ${r.usuario} › ${cuerpo.dar ? 'dar' : 'quitar'}`)
-    json(res, 200, { personas: puntoVenta.personas() })
+    json(res, 200, { personas: lista.personas() })
   }, { admin: true })
-  ruta('POST', '/api/admin/punto-venta', async (req, res, { u, cuerpo }) => {
-    if (!puntoVenta) throw error(400, 'No disponible')
-    const r = await puntoVenta.conectar(cuerpo.llave).catch((e) => {
+  ruta('POST', `/api/admin/${donde}`, async (req, res, { u, cuerpo }) => {
+    if (!lista) throw error(400, 'No disponible')
+    const r = await lista.conectar(cuerpo.llave).catch((e) => {
       throw error(400, e.message)
     })
     registrar(db, u.id, 'app_guardada', r.nombre)
     json(res, 200, r)
   }, { admin: true })
+  }
 
   // ---------- conexiones de Claude (gancho de Claude Code y conector de claude.ai) ----------
   const llaveDe = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()

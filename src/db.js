@@ -141,6 +141,12 @@ CREATE TABLE IF NOT EXISTS puesto_miembros (
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
   PRIMARY KEY (puesto_id, usuario_id)
 );
+-- Quién puede CONSULTAR con su IA todo el WhatsApp de un puesto sin ser de ese puesto (1.57): solo leer.
+CREATE TABLE IF NOT EXISTS puesto_consulta (
+  puesto_id INTEGER NOT NULL REFERENCES puestos(id) ON DELETE CASCADE,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  PRIMARY KEY (puesto_id, usuario_id)
+);
 -- Grupos de WhatsApp que su dueño deja leer a otras personas (1.51): una fila por persona. clave = 'puesto:<id>' | 'wa:<id de su dueño>'.
 CREATE TABLE IF NOT EXISTS whatsapp_compartidos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
