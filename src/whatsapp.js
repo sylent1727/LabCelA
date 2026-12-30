@@ -15,11 +15,12 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { registrar } from './db.js'
 import { adjuntar } from './whatsapp-adjuntar.js'
 import { crearAlmacenMedios, ENCIMA, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
 import { citar, etiquetar, leerPersonas, quitarCita, REACCIONES, reaccionar } from './whatsapp-responder.js'
 import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
-import { AYUDAS, ESQUELETO } from './whatsapp-pagina.js'
+import { AYUDAS, ESQUELETO, TAPADO } from './whatsapp-pagina.js'
 import { buscarCitado } from '../public/citado.js'
 
 export const SELECTORES = {
@@ -304,14 +305,46 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         await boton.click({ timeout: 3000 })
         await p.waitForTimeout(300)
       }
-    } catch {}
+    } catch {} finally {
+      await despejar(p).catch(() => {})
+    }
+  }
+  // Lo que haya quedado encima de la lista de chats se cierra solo (1.56.5): al bajar un PDF se quedaba abierto su visor y nadie
+  // podía abrir otro chat. Un aviso que pregunta algo no se contesta. Su forma va a la bitácora, una vez cada una.
+  // Regresa true si ya no hay nada encima.
+  const tapas = new Set()
+  async function despejar(p) {
+    for (let i = 0; i < 4; i++) {
+      const que = await p.evaluate(TAPADO)
+      if (!que) return true
+      const forma = await p.evaluate(`(${ESQUELETO})(document.querySelector('[data-labcel-tapa]'))`)
+      if (!tapas.has(forma) && tapas.size < 30) {
+        tapas.add(forma)
+        registrar(db, null, 'whatsapp_medio_falla', `encima (${que.pregunta ? 'pregunta algo' : que.cierra ? 'con botón de cerrar' : 'sin botón'}): ${forma}`)
+      }
+      if (que.pregunta) return false
+      if (que.cierra && i < 2) await p.locator('[data-labcel-cierra]').first().click({ timeout: 1500 }).catch(() => p.keyboard.press('Escape'))
+      else await p.keyboard.press('Escape')
+      await p.waitForTimeout(300)
+    }
+    return !(await p.evaluate(TAPADO))
   }
   // Un clic que no espera medio minuto: si algo lo tapa, se quita el aviso y se intenta una vez más.
-  async function tocar(p, donde) {
+  // Si ni así se quita (y no es una pregunta), WhatsApp se carga de nuevo: se sigue desde la lista de chats.
+  async function recargarTapado(p) {
+    const que = await p.evaluate(TAPADO).catch(() => null)
+    if (!que || que.pregunta) return
+    await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
+    await estadoDe(p)
+    await p.evaluate(AYUDAS) // se van con la página
+    await quitarNovedades(p)
+  }
+  async function tocar(p, donde, { recargar = false } = {}) {
     try {
       await donde.click({ timeout: 2500 })
     } catch {
       await quitarNovedades(p)
+      if (recargar) await recargarTapado(p)
       await donde.click({ timeout: 4000 }).catch(() => {
         throw new Error('WhatsApp tiene un aviso encima que no deja seguir. Ábrelo en «Ver la página completa» y contéstalo, o inténtalo otra vez.')
       })
@@ -557,10 +590,13 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     // La lista se vuelve a dibujar y se lleva la señal: en cada intento se busca la fila de nuevo.
     for (let i = 0; ; i++) {
       if (!(await marcar())) return false
-      const ya = await p.locator('[data-labcel-toca]').first().click({ timeout: 1500 }).then(() => true, () => false)
+      // Sin nada encima y aun así no se deja: la fila se está moviendo (llegan mensajes). Se toca sin esperar a que se quede quieta.
+      const quieta = i < 2 || (await p.evaluate(TAPADO))
+      const ya = await p.locator('[data-labcel-toca]').first().click({ timeout: 1500, force: !quieta }).then(() => true, () => false)
       if (ya) break
       if (i >= 3) throw new Error('WhatsApp tiene un aviso encima que no deja seguir. Ábrelo en «Ver la página completa» y contéstalo, o inténtalo otra vez.')
       await quitarNovedades(p)
+      if (i === 1) await recargarTapado(p)
     }
     await p.locator(SELECTORES.chatAbierto).waitFor({ timeout: 10000 })
     return true
@@ -793,7 +829,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     }
     // Siempre con el buscador: así salen TODOS los que se llaman así (persona y grupo), no solo los recientes.
     const buscar = async (pausa) => {
-      await tocar(p, p.locator(SELECTORES.buscador).first())
+      await tocar(p, p.locator(SELECTORES.buscador).first(), { recargar: true })
       await p.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
       if (mirar) await p.keyboard.insertText(objetivo) // de un jalón, no letra por letra
       else await p.keyboard.type(objetivo, { delay: rapido ? 4 : 20 })
@@ -1299,7 +1335,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             return { escribir: (f) => fs.promises.writeFile(f, Buffer.from(datos, 'base64')), nombre: '' }
           }
           listo = Date.now() - pedido // esperar turno, abrir el chat y llegar al mensaje
-          return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id), volver: async () => (await abiertoEs(p, chat)) && irAlMensaje(p, mensaje) }) }
+          try {
+            // Si al tocarlo se abrió su visor, se cierra antes de seguir y al terminar: tapa los chats de todos.
+            return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id), volver: async () => (await despejar(p)) && (await abiertoEs(p, chat)) && irAlMensaje(p, mensaje) }) }
+          } finally {
+            await despejar(p).catch(() => {})
+          }
         }, solo ? 1 : 0)
         if (!r) return null
         if (r.ocupado) return r

@@ -83,6 +83,30 @@ export const VIGIA = () => {
   try { window.showSaveFilePicker = undefined } catch {}
 }
 
+// Algo que tapa la lista de chats (1.56.5): el visor de una foto o un PDF, una vista previa a medias, un aviso. null = nada.
+// Lo deja marcado, y también con qué se cierra. pregunta = espera una respuesta de una persona y no trae cómo cerrarse.
+export const TAPADO = () => {
+  for (const x of document.querySelectorAll('[data-labcel-tapa], [data-labcel-cierra]')) (x.removeAttribute('data-labcel-tapa'), x.removeAttribute('data-labcel-cierra'))
+  const lado = document.querySelector('#side') || document.querySelector('#pane-side')
+  if (!lado) return null
+  let tapa = null
+  for (const s of ['#side [contenteditable="true"], #side input[type="text"]', '#pane-side']) {
+    const r = document.querySelector(s)?.getBoundingClientRect()
+    const e = r?.width && document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, innerHeight - 5))
+    if (e && !e.closest('#side, #pane-side, #main') && !e.contains(lado)) tapa ||= e
+  }
+  if (!tapa) return null
+  while (tapa.parentElement && !tapa.parentElement.contains(lado)) tapa = tapa.parentElement
+  tapa.setAttribute('data-labcel-tapa', '1')
+  const botones = [...tapa.querySelectorAll('button, [role="button"], [data-icon]')].filter((b) => b.getClientRects().length)
+  const cierra =
+    botones.find((b) => /^(descartar|discard)$/i.test(b.innerText?.trim())) ||
+    botones.find((b) => /^(cerrar|close|atr[aá]s|back)$/i.test(b.getAttribute('aria-label') || '') || /^(x|x-\w+|close|ic-close|\w+-close|back|ic-arrow-back)$/.test(b.getAttribute('data-icon') || '') || /^(x|x-\w+|close|ic-close|\w+-close)$/.test(b.querySelector('svg title')?.textContent || ''))
+  cierra?.setAttribute('data-labcel-cierra', '1')
+  const dialogo = tapa.matches('[role="dialog"], [data-wds-dialog-overlay]') || tapa.querySelector('[role="dialog"], [data-wds-dialog-overlay]')
+  return { cierra: !!cierra, pregunta: !cierra && !!dialogo && botones.some((b) => /\p{L}{2}/u.test(b.innerText || '')) }
+}
+
 // La forma de un pedazo de la página SIN nada de lo que dice (ni nombres, ni textos, ni archivos): para la bitácora, cuando
 // WhatsApp cambia algo y hay que saber cómo quedó.
 export const ESQUELETO = (n) => {
