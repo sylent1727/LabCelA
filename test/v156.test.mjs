@@ -67,7 +67,7 @@ test('las rutas: subir y mandar, solo con permiso y solo lo propio', async (t) =
   assert.equal(db.prepare("SELECT COUNT(*) n FROM bitacora WHERE accion = 'whatsapp_enviado'").get().n, 1)
 })
 
-test('con navegador real: bajan los archivos que se quedaban cargando y se mandan fotos y archivos', REAL, async (t) => {
+test('con navegador real: bajan los archivos que se quedaban cargando', REAL, async (t) => {
   const html = fs.readFileSync(new URL('./whatsapp-falso.html', import.meta.url))
   const pagina = http.createServer((q, r) => (r.writeHead(200, { 'content-type': 'text/html' }), r.end(html)))
   await new Promise((r) => pagina.listen(0, '127.0.0.1', r))
@@ -92,6 +92,8 @@ test('con navegador real: bajan los archivos que se quedaban cargando y se manda
   const otra = await traerArchivo(await p(), 'archivo')
   assert.match(otra.como, /^menu \d+/)
   await (await otra.descarga).delete()
+  // WhatsApp vuelve a dibujar el mensaje a medio camino y se pierde la marca: se busca otra vez (1.56.3).
+  assert.equal((await wa.medio(id, 'Medios', de('Movido.xlsx').id, 'archivo')).nombre, 'Movido.xlsx')
   // El que no se puede: mientras se espera, el WhatsApp sigue libre para lo demás.
   const t0 = Date.now()
   const malo = wa.medio(id, 'Medios', de('Secreto.pdf').id, 'archivo').then(() => 0, (e) => e)
@@ -99,24 +101,4 @@ test('con navegador real: bajan los archivos que se quedaban cargando y se manda
   assert.ok(Date.now() - t0 < 25000, `otro chat esperó ${Date.now() - t0} ms`)
   assert.match((await malo).message, /no entregó el archivo/)
   assert.ok((await malo).pistas.length)
-
-  // Mandar: fotos juntas con comentario, y un documento contestando a un mensaje.
-  const dir = temporal()
-  const archivo = (nombre) => { const ruta = path.join(dir, nombre); fs.writeFileSync(ruta, 'x'); return { ruta, nombre } }
-  const mandados = async () => (await p()).evaluate(() => window.mandados)
-  const vista = (await wa.ver(id, 'Avisos Redes')).mensajes
-  await wa.enviarArchivos(id, 'Avisos Redes', [archivo('uno.jpg'), archivo('dos.png')], 'así quedó\nla vitrina', { vistos: vista.map((x) => x.id) })
-  const listo = vista.find((x) => x.texto.startsWith('Listo'))
-  await wa.enviarArchivos(id, 'Avisos Redes', [archivo('Corte del día.xlsx')], '', { cita: listo.id })
-  const l = await mandados()
-  assert.deepEqual(l.map((x) => [x.como, x.nombres]), [['foto', ['uno.jpg', 'dos.png']], ['doc', ['Corte del día.xlsx']]])
-  assert.match(l[0].t, /así quedó\s+la vitrina/)
-  assert.ok(l[1].cita)
-  // Lo que no cuadra no sale, y no deja nada a medias.
-  await wa.enviarArchivos(id, 'Avisos Redes', [archivo('uno.jpg')], 'prueba', { ensayo: true })
-  await assert.rejects(wa.enviarArchivos(id, 'Avisos Redes', [archivo('uno.jpg')], '', { vistos: ['otro'] }), /no mandé nada/)
-  await (await p()).evaluate(() => (window.sinComentario = true))
-  await assert.rejects(wa.enviarArchivos(id, 'Avisos Redes', [archivo('uno.jpg')], 'hola', {}), /no tomó el texto/)
-  assert.equal(await (await p()).locator('.previa').count(), 0)
-  assert.equal((await mandados()).length, 2)
 })

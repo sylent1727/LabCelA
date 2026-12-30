@@ -176,13 +176,14 @@ export async function traerImagen(p, esperaMs = 15000, ceder = () => false) {
 const soloLetras = (t) => String(t || '').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
 
 // Por dónde bajó el último de cada tipo (1.56.1): se empieza por ahí, sin esperar otra vez a lo que WhatsApp no contesta.
-const gano = new Map()
+// En el de verdad un archivo sale por el menú en 1.5–2.5 s; con el clic, en más del doble o nunca (medido el 30 de diciembre).
+const gano = new Map([['archivo', 'menu']])
 
 // Video, audio o archivo del mensaje marcado (1.53.2; 1.54.1): prueba, en orden, el botón del archivo, los botones que salgan
 // después («Descargar», «Guardar como»), el menú del mensaje y el visor. Regresa { descarga: promesa de la descarga }: si
 // ceder() dice que alguien más espera y WhatsApp ya la está bajando, no se queda ocupando la página.
 // Si no se puede, el error lleva `pistas` (la forma de lo que se vio, nada de lo que dice la plática).
-export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => false } = {}) {
+export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => false, volver = async () => {} } = {}) {
   const fila = p.locator(FILA).first()
   const pistas = []
   const limite = Date.now() + 30000 // lo que se queda ocupando la página, con todo y los intentos
@@ -192,7 +193,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
   const nombre = tipo === 'archivo' ? await fila.evaluate((f) => {
     const t = f.querySelector('[title^="Descargar" i], [title^="Download" i]')?.getAttribute('title') || [...f.querySelectorAll('span, div')].map((x) => (x.childElementCount ? '' : x.textContent.trim())).find((x) => /\.\w{2,5}$/.test(x)) || ''
     return t.replace(/^(descargar|download)\s*/i, '').replace(/^["«“]|["»”]$/g, '')
-  }).catch(() => '') : ''
+  }, undefined, { timeout: 3000 }).catch(() => '') : ''
   const esEsta = (d) => !nombre || soloLetras(d.suggestedFilename()) === soloLetras(nombre)
 
   // Puede bajar desde esta página o desde una que WhatsApp abra solo para eso.
@@ -225,8 +226,8 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
   // Un «Descargar» fuera de la plática: del visor, de un aviso o de un menú.
   const afuera = p.locator('[data-icon*="download"], [aria-label="Descargar" i], [aria-label="Download" i], [title="Descargar" i], [title="Download" i]').or(p.getByText(RX_BAJAR)).filter({ visible: true }).and(p.locator(':not(#main [role="row"] *):not(#pane-side *):not(#side *)')).last()
   const forma = async () => {
-    pistas.push(await fila.evaluate(ESQUELETO).catch(() => ''))
-    for (const d of await p.locator(ENCIMA).filter({ visible: true }).all()) pistas.push('abierto: ' + (await d.evaluate(ESQUELETO).catch(() => '')).slice(0, 400))
+    pistas.push(await fila.evaluate(ESQUELETO, undefined, { timeout: 1000 }).catch(() => ''))
+    for (const d of await p.locator(ENCIMA).filter({ visible: true }).all()) pistas.push('abierto: ' + (await d.evaluate(ESQUELETO, undefined, { timeout: 1000 }).catch(() => '')).slice(0, 400))
   }
   const intentar = async (ms) => {
     if (await esperar(ms)) return true
@@ -245,7 +246,7 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       const cual = (await boton.count()) ? boton : ficha
       if (!(await cual.count())) return false
       // La barra de reacciones puede quedar encima y tapar el clic: entonces se le da directo.
-      await cual.click({ timeout: 800 }).catch(() => (notas.push('tapado'), cual.evaluate((e) => e.click()))).catch(() => {})
+      await cual.click({ timeout: 800 }).catch(() => (notas.push('tapado'), cual.evaluate((e) => e.click(), undefined, { timeout: 1000 }))).catch(() => {})
       return intentar(2500) // si tarda más, sigue contando aunque ya se esté probando por el menú
     })
   const menu = (abrir) => async () => {
@@ -290,7 +291,11 @@ export async function traerArchivo(p, tipo, { esperaMs = 45000, ceder = () => fa
       }
       await forma()
       await cerrarEmergente().catch(() => {})
-      if (!(await fila.count())) pistas.push(`se cerró el chat tras ${via}`)
+      // WhatsApp volvió a dibujar el mensaje y se perdió la marca (pasa con los viejos): se busca otra vez.
+      if (!(await fila.count())) {
+        pistas.push(`se perdió el mensaje tras ${via}`)
+        await volver().catch(() => {})
+      }
       if (Date.now() > limite || !(await fila.count())) break // sin el mensaje a la vista no hay a qué darle
     }
     // Los archivos grandes tardan: WhatsApp primero los trae del teléfono y al final los entrega.

@@ -1269,7 +1269,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             return { escribir: (f) => fs.promises.writeFile(f, Buffer.from(datos, 'base64')), nombre: '' }
           }
           listo = Date.now() - pedido // esperar turno, abrir el chat y llegar al mensaje
-          return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id) }) }
+          return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id), volver: async () => (await abiertoEs(p, chat)) && irAlMensaje(p, mensaje) }) }
         }, solo ? 1 : 0)
         if (!r) return null
         if (r.ocupado) return r
