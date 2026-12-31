@@ -32,31 +32,47 @@ const CAJON = () => {
   caja.setAttribute('data-labcel-busca', '1')
   return true
 }
-// Los renglones del cajón. Si WhatsApp no les pone nombre, se reconocen por la forma: hermanos de dos o más líneas, casi del ancho.
+// Dónde salen los resultados: en el cajón, o (WhatsApp de dic. 2026) la lupa es una barra arriba de la plática y la lista va
+// aparte. Zonas = el cajón y lo que está junto a él, sin la lista de chats; de la plática, solo si ya no enseña mensajes.
+// Los renglones que no traen nombre se reconocen por la forma: hermanos de dos o más líneas, casi del ancho.
 const FILAS = () => {
-  window.__labcelFilas = (c) => {
-    const caja = c.querySelector('[data-labcel-busca]')
+  window.__labcelZonas = () => {
+    const c = document.querySelector('[data-labcel-cajon]'), main = document.querySelector('#main')
+    const l = [c]
+    for (let x = c; x.parentElement && x !== document.body; x = x.parentElement) for (const h of x.parentElement.children) if (h !== x && h.offsetWidth && !h.contains(main) && !h.matches('#side, #pane-side, script, style') && !h.querySelector('#side, #pane-side') && !h.closest('#main')) l.push(h)
+    if (main && !main.querySelector('[data-id]')) l.push(main)
+    return l
+  }
+  window.__labcelFilas = () => {
+    const c = document.querySelector('[data-labcel-cajon]'), caja = document.querySelector('[data-labcel-busca]')
+    const plano = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const palabras = plano(caja.value ?? caja.innerText).split(/\s+/).filter(Boolean)
     const lineas = (x) => x.innerText.split('\n').filter((l) => l.trim()).length
-    const sirve = (x) => !x.contains(caja) && x.offsetHeight >= 36 && x.offsetHeight <= 220 && x.offsetWidth > c.offsetWidth * 0.6 && lineas(x) >= 2
-    for (const rx of ['[role="listitem"]', '[role="row"]', '[role="option"]', '[role="button"], button']) {
-      const l = [...c.querySelectorAll(rx)].filter(sirve)
-      if (l.length) return l.filter((x) => !l.some((y) => y !== x && x.contains(y)))
+    const sirve = (x) => !x.contains(caja) && !x.closest('header, footer') && x.offsetHeight >= 36 && x.offsetHeight <= 220 && x.offsetWidth > caja.offsetWidth * 0.5 && lineas(x) >= 2
+    for (const z of window.__labcelZonas()) {
+      // Fuera del cajón hay otras cosas: ahí solo cuenta una lista que diga lo que se buscó.
+      const vale = (l) => l.length && (z === c || l.some((x) => palabras.some((w) => plano(x.innerText).includes(w))))
+      for (const rx of ['[role="listitem"]', '[role="row"]', '[role="option"]', '[role="button"], button']) {
+        const l = [...z.querySelectorAll(rx)].filter(sirve)
+        if (vale(l)) return l.filter((x) => !l.some((y) => y !== x && x.contains(y)))
+      }
+      let mejor = []
+      for (const x of [z, ...z.querySelectorAll('*')]) {
+        const l = [...x.children].filter(sirve)
+        if (l.length >= mejor.length && vale(l)) mejor = l
+      }
+      if (mejor.length) return mejor
     }
-    let mejor = []
-    for (const x of c.querySelectorAll('*')) {
-      const l = [...x.children].filter(sirve)
-      if (l.length && l.length >= mejor.length) mejor = l
-    }
-    return mejor
+    return []
   }
 }
 // Los que están a la vista, en orden: { y, fecha, texto, visto }.
 const RENGLONES = () => {
   const c = document.querySelector('[data-labcel-cajon]')
   if (!c) return null
-  const filas = window.__labcelFilas(c)
+  const filas = window.__labcelFilas()
   let rueda = filas[0]?.parentElement
-  while (rueda && rueda !== c && rueda.scrollHeight <= rueda.clientHeight + 5) rueda = rueda.parentElement
+  while (rueda && rueda !== c && rueda !== document.body && rueda.scrollHeight <= rueda.clientHeight + 5) rueda = rueda.parentElement
   const base = rueda ? rueda.scrollTop - rueda.getBoundingClientRect().top : 0
   for (const x of document.querySelectorAll('[data-labcel-rueda]')) x.removeAttribute('data-labcel-rueda')
   rueda?.setAttribute('data-labcel-rueda', '1')
@@ -65,7 +81,7 @@ const RENGLONES = () => {
     const visto = window.__labcel?.paloma?.(f) || ''
     return { y: Math.round(f.getBoundingClientRect().top + base), fecha: (l[0] || '').slice(0, 40), texto: l.slice(1).join(' ').replace(/\s*:\s+/, ': ').slice(0, 600), ...(visto && { visto }) }
   }).filter((x) => x.texto).sort((a, b) => a.y - b.y)
-  return { lista, nada: !lista.length && /no se encontr|sin resultados|no hay (mensajes|resultados)|ning[uú]n (mensaje|resultado)|no (messages|results)( were)? found/i.test(c.innerText), espera: !!c.querySelector('[role="progressbar"], progress') }
+  return { lista, nada: !lista.length && /no se encontr|sin resultados|no hay (mensajes|resultados)|ning[uú]n (mensaje|resultado)|no (messages|results)( were)? found/i.test(window.__labcelZonas().map((z) => z.innerText).join('\n')), espera: window.__labcelZonas().some((z) => z.querySelector('[role="progressbar"], progress')) }
 }
 
 async function abrirCajon(p, tocar) {
@@ -82,14 +98,21 @@ async function abrirCajon(p, tocar) {
   }
   throw new Error('WhatsApp no abrió su buscador. Inténtalo otra vez.')
 }
-// Se cierra con su propia X (la de más arriba): Escape cerraría también el chat.
+// Se cierra con su propia X, nunca con otro botón (la barra trae también un calendario). Escape solo al final: puede cerrar el chat.
 async function cerrarCajon(p) {
-  for (let i = 0; i < 3 && (await p.evaluate(CAJON)); i++) {
-    await p.evaluate(() => {
-      const b = [...document.querySelectorAll('[data-labcel-cajon] button, [data-labcel-cajon] [role="button"]')].filter((x) => x.offsetWidth).sort((a, z) => a.getBoundingClientRect().top - z.getBoundingClientRect().top)
+  for (let i = 0; i < 4 && (await p.evaluate(CAJON)); i++) {
+    const hubo = await p.evaluate(() => {
       const nombre = (x) => x.getAttribute('aria-label') || x.getAttribute('title') || x.querySelector('[aria-label]')?.getAttribute('aria-label') || ''
-      ;(b.find((x) => /^(cerrar|close)/i.test(nombre(x))) || b[0])?.click()
+      const icono = (x) => x.querySelector('svg title')?.textContent || x.querySelector('[data-icon]')?.getAttribute('data-icon') || ''
+      const b = (window.__labcelZonas?.() || [document.querySelector('[data-labcel-cajon]')]).filter((z) => z.id !== 'main').flatMap((z) => [...z.querySelectorAll('button, [role="button"]')]).filter((x) => x.offsetWidth)
+      const x = b.find((x) => /^(cerrar|close)/i.test(nombre(x))) || b.find((x) => /(^|-)(close|x)(-|$)/.test(icono(x)))
+      x?.click()
+      return !!x
     })
+    if (!hubo) {
+      await p.locator('[data-labcel-busca]').first().focus({ timeout: 1000 }).catch(() => {})
+      await p.keyboard.press('Escape')
+    }
     await p.waitForTimeout(250)
   }
 }
@@ -137,10 +160,13 @@ async function recorrer(p, max, alVer = () => false) {
 }
 // Cómo está la página cuando no se entendió la búsqueda: solo formas y medidas, ningún texto.
 const FORMA = () => {
-  const c = document.querySelector('[data-labcel-cajon]'), main = document.querySelector('#main')
-  const cuadros = [...document.querySelectorAll('[contenteditable="true"], input')].filter((x) => x.offsetWidth).map((x) => `${x.nodeName.toLowerCase()} x${Math.round(x.getBoundingClientRect().left - main.getBoundingClientRect().left)} w${x.offsetWidth} ${x.closest('#side') ? 'lado' : x.closest('#main') ? 'chat' : ''} letras${(x.value ?? x.innerText).trim().length}`)
-  const bloques = c ? [...c.querySelectorAll('*')].filter((x) => x.innerText?.trim().includes('\n')).slice(0, 12).map((x) => `${x.nodeName.toLowerCase()}${x.getAttribute('role') || ''} ${x.offsetWidth}x${x.offsetHeight} h${x.children.length} l${x.innerText.trim().split('\n').length}`) : []
-  return `cuadros: ${cuadros.join(', ')}; cajón ${c ? `${c.offsetWidth}x${c.offsetHeight}` : 'no'}; bloques: ${bloques.join(', ')}`.slice(0, 900)
+  const main = document.querySelector('#main'), c = document.querySelector('[data-labcel-cajon]'), caja = document.querySelector('[data-labcel-busca]')
+  const uno = (x) => { const r = x.getBoundingClientRect(); return `${x.nodeName.toLowerCase()}${x.id ? `#${x.id}` : ''}${x.getAttribute('role') ? `.${x.getAttribute('role')}` : ''}${x.dataset.testid ? `:${x.dataset.testid.slice(0, 30)}` : ''} ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}` }
+  const m = main.getBoundingClientRect()
+  const ramas = []
+  for (let x = c; x?.parentElement && x !== document.body && ramas.length < 14; x = x.parentElement) for (const h of x.parentElement.children) if (h !== x && h.offsetWidth) ramas.push(uno(h) + (h.contains(main) ? ' (chat)' : ''))
+  const puntos = [0.25, 0.5, 0.75].map((k) => { const l = []; for (let x = document.elementFromPoint(m.left + m.width / 2, innerHeight * k); x && x !== document.body && l.length < 7; x = x.parentElement) l.push(uno(x)); return l.join(' < ') })
+  return `ventana ${innerWidth}x${innerHeight}; caja ${caja ? uno(caja) : 'no'}; mensajes ${main.querySelectorAll('[data-id]').length}, marcas ${document.querySelectorAll('#main mark, #main [data-id] strong').length}; junto: ${ramas.join(' / ')}; puntos: ${puntos.join(' // ')}`.slice(0, 1500)
 }
 const SIN_RESPUESTA = 'WhatsApp no terminó de buscar. Inténtalo otra vez en un momento.'
 
@@ -167,15 +193,24 @@ export async function irAlResultado(p, texto, cual, { tocar, leer }) {
     const { lista } = await recorrer(p, 300, (l) => mismos(l).length > cual.n)
     const r = mismos(lista)[cual.n] || mismos(lista)[0]
     if (!r) throw new Error('Ese mensaje ya no sale en la búsqueda. Búscalo otra vez.')
-    await p.evaluate((y) => {
-      const filas = window.__labcelFilas(document.querySelector('[data-labcel-cajon]'))
-      const s = document.querySelector('[data-labcel-rueda]')
-      const base = s ? s.scrollTop - s.getBoundingClientRect().top : 0
-      const f = filas.find((x) => Math.abs(x.getBoundingClientRect().top + base - y) < 12)
-      for (const x of document.querySelectorAll('[data-labcel-res]')) x.removeAttribute('data-labcel-res')
-      f?.setAttribute('data-labcel-res', '1')
-    }, r.y)
-    await p.locator('[data-labcel-res]').first().click({ timeout: 4000 })
+    // WhatsApp vuelve a dibujar la lista a cada rato: si el renglón se movió justo al tocarlo, se busca otra vez.
+    for (let i = 0; ; i++) {
+      await p.evaluate((y) => {
+        const filas = window.__labcelFilas()
+        const s = document.querySelector('[data-labcel-rueda]')
+        const base = s ? s.scrollTop - s.getBoundingClientRect().top : 0
+        const f = filas.find((x) => Math.abs(x.getBoundingClientRect().top + base - y) < 12)
+        for (const x of document.querySelectorAll('[data-labcel-res]')) x.removeAttribute('data-labcel-res')
+        f?.setAttribute('data-labcel-res', '1')
+      }, r.y)
+      try {
+        await p.locator('[data-labcel-res]').first().click({ timeout: 1500 })
+        break
+      } catch (e) {
+        if (i > 2) throw e
+        await quieta(p, 1500, 160)
+      }
+    }
     // El renglón puede traer antes quién lo mandó («Vanesa: Hola») y venir cortado con «…».
     const trozos = [cual.texto, cual.texto.replace(/^[^:]{1,60}: /, '')].map((t) => plano(t.replace(/^…|…$/g, '')).slice(0, 80)).filter(Boolean)
     let id = ''

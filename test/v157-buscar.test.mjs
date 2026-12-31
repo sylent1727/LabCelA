@@ -21,7 +21,7 @@ test('lo buscado sale marcado sin importar acentos, y nada se cuela como código
   assert.equal(resaltado('👍 ok', 'zz', esc), '👍 ok')
 })
 
-for (const como of ['nuevo', 'nuevo&pelon']) test(`con navegador real (${como}): encuentra lo viejo, brinca al mensaje y deja el chat en lo reciente`, { ...REAL, concurrency: true }, async (t) => {
+for (const como of ['nuevo', 'nuevo&pelon', 'nuevo&pelon&barra']) test(`con navegador real (${como}): encuentra lo viejo, brinca al mensaje y deja el chat en lo reciente`, { ...REAL, concurrency: true }, async (t) => {
   const html = fs.readFileSync(new URL('./whatsapp-falso.html', import.meta.url))
   const pagina = http.createServer((q, r) => (r.writeHead(200, { 'content-type': 'text/html' }), r.end(html)))
   await new Promise((r) => pagina.listen(0, '127.0.0.1', r))
@@ -49,6 +49,7 @@ for (const como of ['nuevo', 'nuevo&pelon']) test(`con navegador real (${como}):
   assert.ok(uno.mensajes.length > 20 && uno.mensajes.some((m) => m.texto === 'reporte 13'))
   assert.equal(await cajon(), 0)
   assert.equal((await wa.ver(id, 'Bodega')).mensajes.at(-1).texto, 'reporte 150', 'sigue en lo más reciente')
+  if (como.includes('barra')) assert.deepEqual([await (await p()).locator('#barra').count(), await (await p()).evaluate('calendarios')], [0, 0], 'se cierra con su X, no con el calendario')
   if (como.includes('pelon')) return // lo demás es igual
 
   assert.deepEqual((await wa.buscarEn(id, 'Bodega', 'zzzz')).resultados, [])
