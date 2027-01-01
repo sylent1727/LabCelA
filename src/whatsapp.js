@@ -612,12 +612,24 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   // A cada chat su llave: el nombre, o nombre y marca si se ha visto otro que se llama igual (1.54.2).
   const repetidos = new Map() // id -> Set de nombres
   const esRepetido = (id, nombre) => !!repetidos.get(id)?.has(nombre)
-  function conLlave(id, lista) {
+  // La marca del que sale en la lista con ese nombre; null = han salido dos. Con ella se abre ese aunque el buscador enseñe otro
+  // viejo que se llama igual (1.59.3).
+  const enLista = new Map() // id -> Map nombre -> marca | null
+  const suMarca = (id, nombre) => enLista.get(id)?.get(nombre) || undefined
+  const deLista = (id, chat) => {
+    const { nombre, marca } = partirChat(chat)
+    const m = marca === undefined && esRepetido(id, nombre) && suMarca(id, nombre)
+    return m ? nombre + SEP + m : chat
+  }
+  function conLlave(id, lista, buscado = false) {
+    if (!enLista.has(id)) enLista.set(id, new Map())
+    const e = enLista.get(id)
+    if (!buscado) for (const c of lista) if (e.get(c.nombre) !== null) e.set(c.nombre, lista.some((x) => x.nombre === c.nombre && x !== c) ? null : c.marca)
     if (!repetidos.has(id)) repetidos.set(id, new Set())
     const r = repetidos.get(id)
     const ya = new Set()
     for (const c of lista) (ya.has(c.nombre) && r.add(c.nombre), ya.add(c.nombre))
-    return lista.map(({ marca, y, ...c }) => ({ ...c, chat: r.has(c.nombre) ? `${c.nombre}${SEP}${marca}` : c.nombre }))
+    return lista.map(({ y, ...c }) => ({ ...c, chat: r.has(c.nombre) ? `${c.nombre}${SEP}${c.marca}` : c.nombre }))
   }
 
   // Más chats que los de la vista (1.52.1): WhatsApp solo tiene cargadas las filas que se ven, así que baja por la lista
@@ -754,7 +766,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     }
   }
   // lista = lo pide la pantalla: el chat es el que la persona tocó, nunca se adivina entre dos iguales.
-  const abrir = async (p, id, chat, tipo, lista) => (lista && (await abrirDeLista(p, id, chat))) || abrirChat(p, chat, tipo, { rapido: lista })
+  const abrir = async (p, id, chat, tipo, lista) => (lista && (await abrirDeLista(p, id, chat))) || abrirChat(p, chat, tipo, { rapido: lista, id })
   // Antes de mandar algo desde la pantalla (1.54.2): los mensajes que la persona está viendo tienen que ser los del chat abierto.
   async function mismoChat(p, vistos) {
     if (!vistos.length) return
@@ -954,7 +966,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   // Abre un chat por nombre (o número). tipo = 'persona' | 'grupo' | '' (con dos que se llaman igual, gana la persona).
   // Devuelve { nombre, grupo } del chat abierto.
   // exacto (1.51): nada de «el que se parezca» ni números: para los grupos compartidos, donde abrir otro chat sería enseñarlo.
-  async function abrirChat(p, nombre, tipo = '', { exacto = false, rapido = false, mirar = false } = {}) {
+  async function abrirChat(p, nombre, tipo = '', { exacto = false, rapido = false, mirar = false, id = null } = {}) {
     const { nombre: objetivo, marca } = partirChat(nombre)
     if (!objetivo) throw new Error('Falta el nombre del chat')
     const esGrupo = async () => p.evaluate(ES_GRUPO_ABIERTO).catch(() => null)
@@ -999,7 +1011,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     if (marca !== undefined && iguales.length > 1) {
       candidatos = iguales.filter((x) => x.marca === marca)
       if (candidatos.length !== 1) throw VARIOS(objetivo)
-    } else if (rapido && !tipo && iguales.length > 1) throw VARIOS(objetivo)
+    } else if (rapido && !tipo && iguales.length > 1) {
+      const suya = suMarca(id, objetivo)
+      candidatos = iguales.filter((x) => suya && x.marca === suya)
+      if (candidatos.length !== 1) throw VARIOS(objetivo)
+      repetidos.get(id)?.add(objetivo) // desde ahora se pide con su marca
+    }
     const varios = iguales.length > 1
     const tocarla = async (c) => {
       if (!(await tocarFila(p, c)) || !(await confirmar(p, c.nombre, varios ? c.marca : undefined, 6000))) throw new Error(`No pude confirmar que se abrió «${c.nombre}», así que no hice nada. Inténtalo otra vez.`)
@@ -1255,7 +1272,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     return p
   }
 
-  return {
+  const api = {
     SELECTORES,
     // Puestos de una persona (admin/dev ven todos).
     puestosDe(usuario) {
@@ -1315,7 +1332,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       const fin = Date.now() + maxMs
       let f = ''
       do {
-        if (vistoVinculado.has(id)) f = await firmaDe(id, chat)
+        if (vistoVinculado.has(id)) f = await firmaDe(id, deLista(id, chat))
         const n = f && hayNuevo(desde, f)
         if (n && (n.chat || n.lista)) return f
         await new Promise((r) => setTimeout(r, 500))
@@ -1485,7 +1502,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         // Los mensajes encontrados repiten el nombre de su chat, sin su foto o con la misma: no son otro chat (1.54.2).
         const r = todos.filter((c, i) => (c.marca || !todos.some((x) => x.nombre === c.nombre && x.marca)) && !todos.slice(0, i).some((x) => x.nombre === c.nombre && x.marca === c.marca))
         await limpiarBusqueda(p)
-        return conCaras(id, conLlave(id, r))
+        return conCaras(id, conLlave(id, r, true))
       }),
     // Busca palabras en los MENSAJES de todos los chats con el buscador de WhatsApp (1.57). No abre ninguno: dice en qué chat,
     // cuándo y el pedazo que coincide. fin = no hay más resultados.
@@ -1546,7 +1563,13 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     // primero = el más viejo que ya tiene la pantalla: sube hasta traer lo que hay antes de ese.
     // hasta = una cita: sube hasta encontrar el mensaje citado. vista y turno = qué pantalla pregunta y cuántos chats lleva
     // abiertos: si mientras esperaba su turno ya abrió otro, este no se abre (1.54.1).
-    ver(id, chat, { abierto = false, antes = false, tengo = [], primero = '', primeros = primero ? [primero] : [], hasta = null, vista = '', turno = 0 } = {}) {
+    ver(id, chat, { abierto = false, antes = false, tengo = [], primero = '', primeros = primero ? [primero] : [], hasta = null, vista = '', turno = 0, marca = '' } = {}) {
+      // La marca de la fila que se tocó, por si el servidor se reinició y todavía no conoce esa lista (1.59.3).
+      if (marca && partirChat(chat).marca === undefined) {
+        if (!enLista.has(id)) enLista.set(id, new Map())
+        const e = enLista.get(id)
+        if (!e.has(chat)) e.set(chat, marca)
+      }
       if (vista) {
         turnos.delete(vista)
         turnos.set(vista, turno)
@@ -1574,7 +1597,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           paso('lista')
           const directo = await abrirDeLista(p, id, chat)
           paso('directo')
-          grupo = (directo || (await abrirChat(p, chat, '', { rapido: true, mirar: true }))).grupo
+          grupo = (directo || (await abrirChat(p, chat, '', { rapido: true, mirar: true, id }))).grupo
           paso('abierto')
           await mensajesListos(p, true)
           paso('mensajes')
@@ -1886,4 +1909,14 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         return `Enviado a «${abierto.nombre || nombreDeChat(chat)}»${abierto.grupo === true ? ' (grupo)' : abierto.grupo === false ? ' (persona)' : ''}.`
       }),
   }
+  // Lo que toca la persona en la pantalla llega con la llave de su lista: si ya se sabe que hay dos con ese nombre, es el de la
+  // lista (1.59.3). Lo que pide la IA por nombre (sin «lista») no pasa por aquí.
+  for (const f of ['guardada', 'ver', 'medio', 'personas', 'stickers', 'enviarSticker', 'reaccionar', 'eliminar', 'editar', 'reenviar', 'buscarEn', 'enviarArchivos']) {
+    const hace = api[f]
+    api[f] = (id, chat, ...x) => hace.call(api, id, deLista(id, chat), ...(f === 'reenviar' ? [x[0], x[1].map((d) => deLista(id, d)), ...x.slice(2)] : x))
+  }
+  const { enviar, leer } = api
+  api.enviar = (id, chat, texto, tipo = '', lista = false, ...x) => enviar(id, lista ? deLista(id, chat) : chat, texto, tipo, lista, ...x)
+  api.leer = (id, chat, max, tipo = '', lista = false) => leer(id, lista ? deLista(id, chat) : chat, max, tipo, lista)
+  return api
 }

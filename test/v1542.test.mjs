@@ -61,6 +61,23 @@ test('con navegador real: grupo y persona con el mismo nombre', { skip: process.
   await wa.ver(id, 'Horas extras')
   assert.equal(await abierto(), 'Horas extras')
 
+  // En la lista solo hay un «Doble»; el buscador enseña además uno viejo. Al tocar el de la lista se abre ese (1.59.3).
+  await assert.rejects(wa.ver(id, 'Doble'), /más de un chat/, 'sin haber visto la lista no se adivina')
+  const fila = (await crearWhatsApp({ db, navegador: nav, url: `http://127.0.0.1:${pagina.address().port}/?nuevo&gemelos`, carpetaMedios: temporal(), traerUrl: async () => new Response('') }).masChats(id, 20)).chats.find((c) => c.nombre === 'Doble')
+  assert.equal(fila.chat, 'Doble')
+  const d = await wa.ver(id, 'Doble', { marca: fila.marca })
+  assert.equal(await abierto(), 'doble-hoy')
+  const [hoy, viejo] = (await wa.buscar(id, 'Doble')).map((c) => c.chat)
+  assert.notEqual(hoy, viejo)
+  await wa.ver(id, viejo)
+  assert.equal(await abierto(), 'doble-viejo')
+  await wa.ver(id, 'Doble', { abierto: true }) // con el otro abierto, regresa al suyo
+  assert.equal(await abierto(), 'doble-hoy')
+  await wa.enviar(id, 'Doble', 'al de hoy', '', true, '', [], d.mensajes.filter((m) => m.tipo !== 'aviso').map((m) => m.id))
+  assert.equal(await p.evaluate(() => platicas['doble-viejo'].some((m) => m.yo && m.t === 'al de hoy')), false)
+  assert.equal(await p.evaluate(() => platicas['doble-hoy'].at(-1).t), 'al de hoy')
+  assert.match(filasWa((await wa.masChats(id, 20)).chats, 'Doble', String), /wa-fila activa/)
+
   // Solo el nombre, desde la pantalla: no se adivina.
   await assert.rejects(wa.ver(id, 'Oficina'), /más de un chat que se llama «Oficina»/)
   await assert.rejects(wa.enviar(id, 'Oficina', 'hola', '', true), /más de un chat/)

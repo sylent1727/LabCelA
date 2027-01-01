@@ -153,6 +153,9 @@ export function resaltado(texto, buscado, esc) {
 // Los fijados van arriba aunque sean de otro día: se marcan, como en WhatsApp (1.56.7).
 const PIN = '<svg class="wa-pin" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Fijado"><path d="M8 4h8M9 4v6l-3 4h12l-3-4V4M12 14v6"/></svg>'
 export function filasWa(chats, elegido, esc, cara = () => '') {
+  // Se abrió cuando parecía el único con ese nombre y ahora su llave trae marca: sigue siendo el marcado (1.59.3).
+  const suyos = chats.filter((c) => c.nombre === elegido)
+  if (suyos.length === 1) elegido = llaveWa(suyos[0])
   return chats
     .map(
       (c, i) => `<li><button type="button" data-i="${i}" class="wa-fila${llaveWa(c) === elegido ? ' activa' : ''}"${llaveWa(c) === elegido ? ' aria-current="true"' : ''}>
@@ -425,7 +428,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     }
     $('#wa-gente').textContent = $('#wa-gente').title = e.gente || ''
   }
-  const pedir = (x) => api('POST', ruta('ver'), { chat: e.chat, tengo: [...e.fotos.keys()].slice(-400), vista, turno: e.turno, ...x })
+  const pedir = (x) => api('POST', ruta('ver'), { chat: e.chat, marca: [...e.vistos, ...e.lista].find((c) => llaveWa(c) === e.chat)?.marca, tengo: [...e.fotos.keys()].slice(-400), vista, turno: e.turno, ...x })
 
   // Los últimos chats vistos, solo en la memoria de esta página.
   function guardarVisto() {

@@ -1471,7 +1471,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 400).map(String) : []
     if (cuerpo.rapido) return json(res, 200, whatsapp.guardada?.(id, chat, tengo) || null) // lo último que se leyó, sin esperar (1.54.1)
     const h = cuerpo.hasta && typeof cuerpo.hasta === 'object' ? Object.fromEntries(['id', 'autor', 'texto'].map((k) => [k, String(cuerpo.hasta[k] || '').slice(0, 400)])) : null
-    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primeros: (Array.isArray(cuerpo.primeros) ? cuerpo.primeros : [cuerpo.primero]).filter(Boolean).slice(0, 8).map((x) => String(x).slice(0, 400)), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
+    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primeros: (Array.isArray(cuerpo.primeros) ? cuerpo.primeros : [cuerpo.primero]).filter(Boolean).slice(0, 8).map((x) => String(x).slice(0, 400)), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0, marca: /^[fs][a-z0-9]{1,12}$/.test(cuerpo.marca) ? cuerpo.marca : '' })
     json(res, 200, r)
     revisarPalomas(id, u, r)
     revisarRaros(id, u, r)
