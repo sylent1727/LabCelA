@@ -133,6 +133,7 @@ export const marcarMensaje = (p, id) =>
     if (!n) return false
     const f = n.closest('[role="row"]') || n
     f.setAttribute('data-labcel-medio', '1')
+    window.__labcelMarcado = id
     for (const x of document.querySelectorAll('[data-labcel-mini]')) x.removeAttribute('data-labcel-mini')
     const cita = f.querySelector('.quoted-mention')?.closest('[role="button"], button')
     const mini = [...f.querySelectorAll('img, video')].find((x) => x.clientWidth >= 60 && !cita?.contains(x)) || window.__labcel?.fondo(f, (e) => cita?.contains(e))?.e
@@ -140,6 +141,12 @@ export const marcarMensaje = (p, id) =>
     f.scrollIntoView({ block: 'center' })
     return true
   }, id)
+
+// Si llegó otro mensaje y WhatsApp volvió a dibujar la plática, la marca se pierde: se le pone otra vez al mismo (1.59).
+export async function volverAMarcar(p) {
+  const id = await p.evaluate(() => (document.querySelector('[data-labcel-medio]') ? '' : window.__labcelMarcado || ''))
+  if (id) await marcarMensaje(p, id)
+}
 
 // Foto o sticker del mensaje marcado, ya en buena calidad: antes de bajarla, WhatsApp enseña una miniatura borrosa (data:).
 // Se mira por ratitos: si ceder() dice que alguien más espera, regresa 'cede' y se pide otra vez luego.
@@ -171,6 +178,62 @@ export async function traerImagen(p, esperaMs = 15000, ceder = () => false) {
     await p.waitForTimeout(200)
   }
   return null
+}
+
+// La foto número n (desde 1) de un álbum (1.59): de su cuadrito si ya está buena; si no, del visor, pasando con la flecha.
+// Un video del álbum no se baja aquí: queda marcado él solo y regresa 'video'.
+export async function traerDeAlbum(p, n, tipo, esperaMs = 15000) {
+  const r = await p.evaluate(async ({ sel, n, tipo }) => {
+    const f = document.querySelector(sel)
+    const cita = f?.querySelector('.quoted-mention')?.closest('[role="button"], button')
+    const a = f && window.__labcel?.album(f, (e) => !!cita?.contains(e))
+    if (!a) return null
+    for (const x of document.querySelectorAll('[data-labcel-tesela]')) x.removeAttribute('data-labcel-tesela')
+    const t = a.teselas[Math.min(n, a.teselas.length) - 1]
+    t.boton.setAttribute('data-labcel-tesela', '')
+    if (n > a.teselas.length) return { saltos: n - a.teselas.length }
+    if (tipo === 'video') {
+      f.removeAttribute('data-labcel-medio')
+      t.boton.setAttribute('data-labcel-medio', '1')
+      return { video: true }
+    }
+    if (!t.src.startsWith('blob:') || (t.e.naturalWidth || 0) < 500) return { saltos: 0 }
+    const b = await fetch(t.src).then((x) => x.blob()).catch(() => null)
+    if (!b?.size) return { saltos: 0 }
+    return new Promise((ok) => Object.assign(new FileReader(), { onload: (e) => ok({ datos: String(e.target.result).split(',')[1] }), onerror: () => ok({ saltos: 0 }) }).readAsDataURL(b))
+  }, { sel: FILA, n, tipo })
+  if (!r) return null
+  if (r.video) return 'video'
+  if (r.datos) return r.datos
+  const grande = () => p.evaluate(() => {
+    const l = [...document.querySelectorAll('img')].filter((i) => /^(blob|data):/.test(i.src) && !i.closest('#main [role="row"], #pane-side, header, footer') && i.clientWidth * i.clientHeight > 30000)
+    const i = l.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight || b.naturalWidth - a.naturalWidth)[0]
+    return i ? { src: i.src, ancho: i.naturalWidth } : null
+  })
+  const fin = Date.now() + esperaMs
+  const esperar = async (bien, ms) => {
+    const hasta = Math.min(fin, Date.now() + ms)
+    for (;;) {
+      const g = await grande()
+      if (g && bien(g)) return g
+      if (Date.now() > hasta) return null
+      await p.waitForTimeout(100)
+    }
+  }
+  await p.locator('[data-labcel-tesela]').first().click({ timeout: 4000, force: true })
+  let g = await esperar(() => true, 6000)
+  for (let i = 0; g && i < r.saltos; i++) {
+    const antes = g.src
+    await p.waitForTimeout(150)
+    await p.keyboard.press('ArrowRight')
+    g = await esperar((x) => x.src !== antes, 5000)
+  }
+  if (!g) return null
+  g = (await esperar((x) => x.src.startsWith('blob:') && x.ancho >= 300, esperaMs)) || g
+  return p.evaluate(async (src) => {
+    const b = await fetch(src).then((x) => x.blob()).catch(() => null)
+    return b?.size ? new Promise((ok) => Object.assign(new FileReader(), { onload: (e) => ok(String(e.target.result).split(',')[1]), onerror: () => ok(null) }).readAsDataURL(b)) : null
+  }, g.src)
 }
 
 const soloLetras = (t) => String(t || '').normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()

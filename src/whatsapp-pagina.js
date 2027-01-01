@@ -29,6 +29,72 @@ export const AYUDAS = () => {
       })
       return r.sort((a, b) => b.src.startsWith('blob:') - a.src.startsWith('blob:'))[0] || null
     },
+    // Un álbum: varias fotos en un solo mensaje (1.59). { teselas: [{ e, src, tipo, dura }], total } o null. La borrosa y la
+    // buena van una encima de la otra: cuentan como una. «+3» encima de la última = hay más que solo se ven en el visor.
+    album(f, salta = () => false) {
+      const grande = (e) => e.clientWidth >= 60 && e.clientHeight >= 60
+      const l = [
+        ...[...f.querySelectorAll('img')].filter((e) => !salta(e) && grande(e) && /^(blob|data):/.test(e.src) && !/sticker/i.test(e.alt)).map((e) => ({ e, src: e.src, ancho: e.naturalWidth })),
+        ...[...f.querySelectorAll('div, span, button')].filter((e) => !salta(e) && grande(e)).map((e) => ({ e, src: /url\(["']?((?:blob|data):[^"')]+)/.exec(getComputedStyle(e).backgroundImage)?.[1], ancho: 0 })).filter((x) => x.src),
+      ].map((x) => { const r = x.e.getBoundingClientRect(); return { ...x, x: r.left + r.width / 2, y: r.top + r.height / 2 } })
+      const teselas = []
+      for (const a of l) {
+        const i = teselas.findIndex((b) => Math.abs(a.x - b.x) < 25 && Math.abs(a.y - b.y) < 25)
+        if (i < 0) teselas.push(a)
+        else if (a.src.startsWith('blob:') - teselas[i].src.startsWith('blob:') || a.ancho - teselas[i].ancho > 0) teselas[i] = a.src.startsWith('blob:') || !teselas[i].src.startsWith('blob:') ? a : teselas[i]
+      }
+      if (teselas.length < 2) return null
+      teselas.sort((a, b) => (Math.abs(a.y - b.y) > 20 ? a.y - b.y : a.x - b.x))
+      const boton = (t) => { const b = t.e.closest('button, [role="button"]'); return b && f.contains(b) && teselas.filter((x) => b.contains(x.e)).length === 1 ? b : t.e.parentElement }
+      const mas = Number([...f.querySelectorAll('span, div')].filter((e) => !e.childElementCount && !salta(e)).map((e) => /^\+\s?(\d{1,3})$/.exec(e.textContent.trim())?.[1]).find(Boolean) || 0)
+      const dice = Number([f, ...f.querySelectorAll('[aria-label]')].map((e) => /(\d+)\s+(fotos|im[aá]genes|photos|images|videos|elementos|items)/i.exec(e.getAttribute('aria-label') || '')?.[1]).find(Boolean) || 0)
+      return {
+        teselas: teselas.map((t) => {
+          const b = boton(t)
+          // Cada cuadrito trae su hora: solo es lo que dura un video si lleva su dibujo o vienen las dos.
+          const tiempos = b.innerText.split('\n').map((x) => x.trim()).filter((x) => /^\d{1,2}:\d{2}(\s?[ap]\.?\s?m\.?)?$/i.test(x))
+          const video = tiempos.length > 1 || this.dibujo(b, /video|play/i)
+          return { e: t.e, boton: b, src: t.src, tipo: video ? 'video' : 'foto', dura: (video && tiempos.find((x) => /\d$/.test(x))) || '' }
+        }),
+        total: Math.max(teselas.length, dice, mas ? teselas.length - 1 + mas : 0),
+      }
+    },
+    // Una foto o un audio no traen escrito de qué día son (1.59): se sabe por los letreros «Hoy», «Ayer», «lunes» o la fecha y
+    // por los mensajes de al lado. Los letreros se quitan (la pantalla pone los suyos) y lo que no tiene identificador propio
+    // (avisos) se distingue por el mensaje que le sigue: dos avisos iguales no son el mismo.
+    conDias(l, hoy = new Date()) {
+      const texto = (d) => `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
+      const hace = (n) => texto(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - n))
+      const mesPrimero = l.some((m) => Number(/^\d+\/(\d+)\//.exec(m.fecha)?.[1]) > 12)
+      const DIAS = { domingo: 0, lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6, sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 }
+      const dia = (t) => {
+        const x = plano(t)
+        if (/^(hoy|today)$/.test(x)) return hace(0)
+        if (/^(ayer|yesterday)$/.test(x)) return hace(1)
+        if (x in DIAS) return hace((hoy.getDay() - DIAS[x] + 7) % 7 || 7)
+        return /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(x) ? x : ''
+      }
+      const minutos = (h) => { const r = /(\d{1,2}):(\d{2})\s?([ap])?/i.exec(h || ''); return r ? (r[3] ? (r[1] % 12) + (/p/i.test(r[3]) ? 12 : 0) : Number(r[1])) * 60 + Number(r[2]) : -1 }
+      const r = []
+      const cortes = new Set() // los que van justo después de un letrero: el de arriba es de otro día
+      let cual = ''
+      for (const m of l) {
+        const d = m.tipo === 'aviso' ? dia(m.texto) : ''
+        if (d) { cual = d; cortes.add(r.length); continue }
+        if (m.fecha) cual = m.fecha
+        else if (cual && m.hora) m.fecha = cual
+        r.push(m)
+      }
+      if (mesPrimero) for (const m of r) if (m.fecha === hace(0) || m.fecha === hace(1)) { const [a, b, c] = m.fecha.split('/'); m.fecha = `${b}/${a}/${c}` }
+      // Los de hasta arriba, antes del primer letrero: el mismo día que el siguiente mientras la hora no brinque.
+      for (let i = r.length - 2; i >= 0; i--) if (!cortes.has(i + 1) && !r[i].fecha && r[i].hora && r[i + 1].fecha && minutos(r[i].hora) <= minutos(r[i + 1].hora)) r[i].fecha = r[i + 1].fecha
+      let sigue = ''
+      for (let i = r.length - 1; i >= 0; i--) {
+        if (r[i].id.includes('|')) r[i].id += `>${sigue}`
+        else sigue = r[i].id
+      }
+      return r
+    },
     // ¿Alguno de sus iconos se llama así? (data-icon o el título del dibujo)
     dibujo: (f, rx, salta = () => false) => [...f.querySelectorAll('[data-icon], svg title')].some((x) => !salta(x) && rx.test(x.dataset?.icon || x.textContent)),
     paloma(f, salta = () => false) {

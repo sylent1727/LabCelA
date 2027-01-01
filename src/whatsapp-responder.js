@@ -1,15 +1,15 @@
 // Responder y reaccionar a UN mensaje de WhatsApp Web (1.54). El mensaje ya viene marcado por `marcarMensaje`; aquí nada se da
 // por hecho: si WhatsApp no enseña la cita abajo no se escribe nada, y una reacción cuenta solo si se ve puesta.
-import { ABRE_MENU, ENCIMA } from './whatsapp-medios.js'
+import { ABRE_MENU, ENCIMA, volverAMarcar } from './whatsapp-medios.js'
 
-const FILA = '[data-labcel-medio]'
+export const FILA = '[data-labcel-medio]'
 const CITA_ABAJO = '#main footer .quoted-mention, #main footer [aria-label*="mensaje citado" i], #main footer [aria-label*="quoted message" i]'
 export const REACCIONES = ['👍', '❤️', '😂', '😮', '😢', '🙏'] // las que WhatsApp ofrece de un toque
 
 const visible = (l, ms) => l.waitFor({ state: 'visible', timeout: ms }).then(() => true, () => false)
 const menuAbierto = (p) => p.locator(ENCIMA).filter({ visible: true }).count()
 const iconos = (l) => l.locator('[data-icon]').evaluateAll((x) => x.map((i) => i.getAttribute('data-icon'))).catch(() => [])
-const falla = (texto, pistas) => Object.assign(new Error(texto), { pistas: [...new Set(pistas)].slice(0, 40) })
+export const falla = (texto, pistas) => Object.assign(new Error(texto), { pistas: [...new Set(pistas)].slice(0, 40) })
 
 // El globo del mensaje (no toda la fila: en una fila ancha el ratón caería fuera de él).
 async function globo(fila) {
@@ -21,8 +21,9 @@ async function globo(fila) {
 }
 
 // Abre el menú del mensaje marcado y toca la opción. false = no la encontró (y el menú queda cerrado).
-async function delMenu(p, fila, rx, pistas) {
-  const sobre = await globo(fila)
+export async function delMenu(p, fila, rx, pistas) {
+  await volverAMarcar(p)
+  let sobre = await globo(fila)
   const opcion = p.locator('[role="application"], [role="menu"]').getByText(rx).filter({ visible: true }).last()
   for (const abrir of [
     async () => {
@@ -31,7 +32,15 @@ async function delMenu(p, fila, rx, pistas) {
       if (await visible(flecha, 1000)) await flecha.click({ timeout: 3000 })
     },
     () => sobre.click({ button: 'right', timeout: 3000, force: true }),
+    // Un grupo de fotos es más angosto que su renglón (1.59): encima de la primera.
+    async () => {
+      await fila.locator('img').first().hover({ timeout: 2000, force: true })
+      const flecha = fila.locator(ABRE_MENU).last()
+      if (await visible(flecha, 1000)) await flecha.click({ timeout: 3000 })
+    },
   ]) {
+    await volverAMarcar(p)
+    sobre = await globo(fila)
     await abrir().catch(() => {})
     if (await visible(opcion, 1200)) return opcion.click({ timeout: 3000 }).then(() => true, () => false)
     if (await menuAbierto(p)) {

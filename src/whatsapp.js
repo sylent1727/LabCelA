@@ -17,7 +17,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { registrar } from './db.js'
 import { adjuntar } from './whatsapp-adjuntar.js'
-import { crearAlmacenMedios, ENCIMA, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerImagen } from './whatsapp-medios.js'
+import { crearAlmacenMedios, ENCIMA, guardarDescarga, marcarMensaje, tipoDeBytes, traerArchivo, traerDeAlbum, traerImagen } from './whatsapp-medios.js'
+import { editar, eliminar, reenviar } from './whatsapp-acciones.js'
 import { citar, etiquetar, leerPersonas, quitarCita, REACCIONES, reaccionar } from './whatsapp-responder.js'
 import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
 import { buscarEnChat, irAlResultado } from './whatsapp-buscar.js'
@@ -73,7 +74,10 @@ export function juntarTramo(todos, tramo) {
   let i = comun ? lugar(comun.clave) : 0
   for (const m of tramo) {
     const j = lugar(m.clave)
-    if (j >= 0) i = j + 1
+    if (j >= 0) {
+      i = j + 1
+      if (m.fecha && !r[j].fecha) r[j] = { ...r[j], fecha: m.fecha } // al subir ya se vio de qué día era (1.59)
+    }
     else r.splice(i++, 0, m)
   }
   return r
@@ -187,15 +191,17 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   const platicas = new Map() // 'id\nchat' -> { r, fotos, fila }
   const llavePlatica = (id, chat) => `${id}\n${chat}`
   const filaDe = (c) => (c ? `${c.hora}|${c.ultimo}` : '')
-  const conFotos = (m, fotos, tengo) => (m.foto ? { ...m, foto: { clave: m.foto.clave, ...(!tengo.includes(m.foto.clave) && fotos.get(m.foto.clave) && { datos: fotos.get(m.foto.clave) }) } } : m)
+  const conFoto = (m, fotos, tengo) => (m.foto ? { ...m, foto: { clave: m.foto.clave, ...(!tengo.includes(m.foto.clave) && fotos.get(m.foto.clave) && { datos: fotos.get(m.foto.clave) }) } } : m)
+  const conFotos = (m, fotos, tengo) => ({ ...conFoto(m, fotos, tengo), ...(m.album && { album: m.album.map((x) => conFoto(x, fotos, tengo)) }) })
+  const fotosDe = (m) => [m, ...(m.album || [])].map((x) => x.foto).filter(Boolean)
   async function leerPlatica(p, id, chat, grupo, tengo, fila = filaDe((ultimas.get(id) || []).find((c) => c.chat === chat))) {
     const k = llavePlatica(id, chat)
     const antes = platicas.get(k)
     const vistas = antes?.fotos || new Map()
     const mensajes = conCaras(id, await leerVista(p, 80, [...vistas.keys()]))
     const fotos = new Map() // solo las de estos mensajes
-    for (const m of mensajes) if (m.foto) fotos.set(m.foto.clave, m.foto.datos || vistas.get(m.foto.clave))
-    const r = { mensajes: mensajes.map((m) => (m.foto ? { ...m, foto: { clave: m.foto.clave } } : m)), grupo: grupo ?? antes?.r.grupo ?? null, ...conCaras(id, [await cabeza(p)])[0] }
+    for (const m of mensajes) for (const x of fotosDe(m)) fotos.set(x.clave, x.datos || vistas.get(x.clave))
+    const r = { mensajes: mensajes.map((m) => conFotos(m, new Map(), [])), grupo: grupo ?? antes?.r.grupo ?? null, ...conCaras(id, [await cabeza(p)])[0] }
     platicas.delete(k)
     if (mensajes.length) platicas.set(k, { r, fotos, fila })
     if (platicas.size > 60) platicas.delete(platicas.keys().next().value)
@@ -421,7 +427,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           const fotos = [...(main?.querySelectorAll('img[src^="blob:"]') || [])].length
           // Palomitas y reacciones también son cambios.
           const marcas = [...(main?.querySelectorAll('[aria-label*="reacci" i], [aria-label*="reaction" i], [data-icon*="msg-"], [aria-label*="leído" i], [aria-label*="entregado" i], [aria-label*="enviado" i]') || [])].map((x) => (x.getAttribute('aria-label') || '') + (x.dataset.icon || '')).filter((x) => !/^\s*reaccionar/i.test(x)).join()
-          const abierto = ids.map((x) => x.getAttribute('data-id') + (x.innerText || '').length).join() + `|${fotos}|${marcas}`
+          const abierto = `${main?.querySelectorAll('[data-id]').length}|` + ids.map((x) => x.getAttribute('data-id') + (x.innerText || '').length).join() + `|${fotos}|${marcas}`
           const escribe = /[^|\n]*(escribiendo|grabando|typing|recording)[^|\n]*/i
           const filas = {}
           const todas = [...document.querySelectorAll(fila)].slice(0, 30).map((x) => {
@@ -760,7 +766,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           if (lineas.some((l) => /^(editado|edited)$/i.test(l))) m.editado = true
           // La miniatura borrosa de una foto sin bajar mide menos de 60 px, pero se ve grande.
           let img = [...f.querySelectorAll('img')].filter((i) => !aparte(i) && /^(blob|data):/.test(i.src) && i.naturalWidth >= 16 && i.clientWidth >= 60).sort((a, b) => b.src.startsWith('blob:') - a.src.startsWith('blob:') || b.naturalWidth - a.naturalWidth)[0]
-          const dura = lineas.find((l) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(l))
+          const album = window.__labcel.album(f, aparte)
+          const dura = album ? undefined : lineas.find((l) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(l))
           const peso = lineas.find((l) => /\d\s?([kmg]b|bytes)\b/i.test(l))
           // Un video de verdad (1.54.5): la miniatura va de fondo, no como imagen, y a veces solo queda lo que dura.
           const { fondo, dibujo } = window.__labcel
@@ -768,7 +775,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           const deVideo = hay('video, [data-testid="video-content"]') || dibujo(f, /video|media-play/i, aparte)
           const mini = !img && (suelta || deVideo || !textos.length) ? fondo(f, aparte) : null
           if (mini) img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(undefined); i.src = mini.src; setTimeout(() => ok(undefined), 1500) })
-          if (hay('[data-icon*="ptt"], [data-icon*="audio"], [aria-label*="mensaje de voz" i], [aria-label*="voice message" i]') || dibujo(f, /ptt|audio/i, aparte) || (suelta && !img && !deVideo && !textos.length && (hay('[role="slider"]') || f.clientHeight < 130))) m.tipo = 'audio' // un audio es bajito; un video no
+          if (album) m.tipo = 'foto'
+          else if (hay('[data-icon*="ptt"], [data-icon*="audio"], [aria-label*="mensaje de voz" i], [aria-label*="voice message" i]') || dibujo(f, /ptt|audio/i, aparte) || (suelta && !img && !deVideo && !textos.length && (hay('[role="slider"]') || f.clientHeight < 130))) m.tipo = 'audio' // un audio es bajito; un video no
           else if (hay('[data-testid="document-thumb"], [data-icon^="document"], [data-icon*="-document"], [title^="Descargar" i], [title^="Download" i]')) m.tipo = 'archivo'
           else if (deVideo || suelta || (img && dura && dura !== m.hora)) m.tipo = 'video'
           else if (hay('[data-testid="sticker-container"], [data-testid="sticker_media_control"]')) m.tipo = 'sticker'
@@ -781,13 +789,33 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             if (l.length < 80 && !RX_HORA.test(l) && l !== dura && !/^\d|^gif$/i.test(l) && !m.texto.startsWith(l)) m.autor = l
           }
           if (m.tipo === 'archivo' && peso && peso.length < 40) m.peso = peso
-          if (m.tipo === 'foto' && !img?.src.startsWith('blob:')) m.borrosa = true
+          if (m.tipo === 'foto' && !album && !img?.src.startsWith('blob:')) m.borrosa = true
           if (m.tipo === 'archivo') {
             const de = (f.querySelector('[title^="Descargar" i], [title^="Download" i]')?.getAttribute('title') || '').replace(/^\S+\s*/, '').replace(/^["«“]|["»”]$/g, '')
             m.archivo = de || lineas.find((l) => /\.\w{2,5}$/.test(l)) || '' // con comentario, «texto» es el comentario
             if (!m.texto) m.texto = m.archivo || lineas[0] || ''
           }
-          if (img && m.tipo !== 'audio' && m.tipo !== 'archivo' && fotos < 14) {
+          if (album) {
+            f.setAttribute('data-labcel-raro', 'album')
+            m.album = []
+            m.total = album.total
+            for (const t of album.teselas) {
+              const x = { tipo: t.tipo, ...(t.dura && { dura: t.dura }) }
+              m.album.push(x)
+              if (fotos++ >= 40) continue
+              const clave = t.src.startsWith('blob:') ? t.src : `data:${t.src.length}:${t.src.slice(-24)}`
+              x.foto = { clave }
+              if (tengo.includes(clave)) continue
+              const i = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = t.src; setTimeout(() => ok(null), 1500) })
+              if (!i) continue
+              const k = Math.min(1, 360 / Math.max(i.naturalWidth, i.naturalHeight))
+              const c = document.createElement('canvas')
+              c.width = Math.round(i.naturalWidth * k)
+              c.height = Math.round(i.naturalHeight * k)
+              c.getContext('2d').drawImage(i, 0, 0, c.width, c.height)
+              try { x.foto.datos = c.toDataURL('image/jpeg', 0.76) } catch {}
+            }
+          } else if (img && m.tipo !== 'audio' && m.tipo !== 'archivo' && fotos < 24) {
             fotos++
             const clave = img.src.startsWith('blob:') ? img.src : `data:${img.src.length}:${img.src.slice(-24)}`
             m.foto = { clave }
@@ -820,7 +848,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           if (!m.id) m.id = [m.fecha, m.hora, m.autor, m.tipo, m.texto].join('|')
           r.unshift(m)
         }
-        return r
+        return window.__labcel.conDias(r)
       },
       { sel: SELECTORES.mensaje, max, tengo },
     )
@@ -942,7 +970,10 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         caja.scrollTop -= caja.clientHeight * 0.8
         return tope
       }
-      if (como === 'arriba') caja.scrollTop = 0
+      if (como === 'arriba') {
+        if (caja.scrollTop < 5) caja.scrollTop = 40 // si ya estaba arriba no se mueve, y WhatsApp no trae nada
+        setTimeout(() => (caja.scrollTop = 0), 30)
+      }
       else if (como === 'baja') caja.scrollTop += caja.clientHeight * 0.7
       else {
         const ir = [...document.querySelectorAll('#main [aria-label]')].find((b) => /^(desplaz\S* (hacia|hasta) (abajo|el final)|ir al final|scroll to bottom)/i.test(b.getAttribute('aria-label')))
@@ -952,6 +983,37 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       return abajo
     }, { sel: SELECTORES.mensaje, como })
   const subir = (p) => mover(p, 'arriba')
+  const arriba = (p) => p.evaluate(() => `${document.querySelector('#main [data-id]')?.getAttribute('data-id')}|${document.querySelectorAll('#main [data-id]').length}`)
+  // Con pocos mensajes no hay qué deslizar y WhatsApp no se entera de que se quiere ver más arriba: se le gira la rueda (1.59).
+  async function rueda(p) {
+    const c = await p.locator('#main [role="row"]').last().boundingBox().catch(() => null)
+    if (!c) return
+    await p.mouse.move(c.x + 5, Math.max(140, c.y + 5))
+    await p.mouse.wheel(0, -900)
+  }
+  // Con mensajes sin leer, WhatsApp abre en el primero y va trayendo los de abajo: se compara con la hora que dice su fila en la
+  // lista y se sigue bajando hasta que cuadre o deje de llegar algo (1.59). Si no se ve su fila, hasta que se quede quieto.
+  async function hastaLoNuevo(p, chat, yaAbierto = false) {
+    const ids = () => p.evaluate(() => [...document.querySelectorAll('#main [data-id]')].slice(-3).map((x) => x.getAttribute('data-id')).join())
+    const cuadra = () => p.evaluate(({ sel, nombre }) => {
+      const hora = (t) => t.replace(/\s|\./g, '').toLowerCase()
+      const RX = /^\d{1,2}:\d{2}(\s?[ap]\.?\s?m\.?)?$/i
+      const f = [...document.querySelectorAll(sel)].filter((x) => x.querySelector('span[title]')?.getAttribute('title')?.trim() === nombre && !x.querySelector('[role="listitem"], [role="row"]'))
+      const h = f.length === 1 && f[0].innerText.split('\n').map((x) => x.trim()).find((x) => RX.test(x))
+      if (!h) return null
+      return [...document.querySelectorAll('#main [role="row"]')].slice(-4).some((x) => x.innerText.split('\n').some((l) => RX.test(l.trim()) && hora(l) === hora(h)))
+    }, { sel: SELECTORES.filaChat, nombre: partirChat(chat).nombre }).catch(() => null)
+    let antes = ''
+    for (let i = 0, quieto = 0; i < 25 && quieto < (yaAbierto ? 2 : 5); i++) {
+      const c = await cuadra()
+      if (c || (c === null && (yaAbierto || quieto > 2))) return
+      const ahora = await ids()
+      quieto = ahora === antes ? quieto + 1 : 0
+      antes = ahora
+      await alFinal(p, 1)
+      await p.waitForTimeout(120)
+    }
+  }
 
   // Hasta lo más reciente (1.53.1): WhatsApp abre el chat donde se quedó o en el primer mensaje sin leer, no al final.
   // veces = 1 (la pantalla, que vuelve a preguntar): si ya estaba abajo no espera nada.
@@ -973,8 +1035,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     let quietas = 0
     let hueco = false
     for (let i = 0; i < vueltas && quietas < 4 && Date.now() < fin && seguir(todos); i++) {
+      const primero = await arriba(p)
       await subir(p)
-      await p.waitForTimeout(quietas ? 1200 : 700)
+      if (quietas) await rueda(p)
+      const limite = Date.now() + (quietas ? 1400 : 900)
+      while (Date.now() < limite && (await arriba(p)) === primero) await p.waitForTimeout(80)
+      await p.waitForTimeout(150) // WhatsApp los va poniendo
       let tramo = juntarTramo([], await leer())
       const seTocan = () => { const c = new Set(todos.map((m) => m.clave)); return !todos.length || !tramo.length || tramo.some((m) => c.has(m.clave)) }
       for (let k = 0; k < 40 && !seTocan() && Date.now() < fin; k++) {
@@ -1341,7 +1407,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     // primero = el más viejo que ya tiene la pantalla: sube hasta traer lo que hay antes de ese.
     // hasta = una cita: sube hasta encontrar el mensaje citado. vista y turno = qué pantalla pregunta y cuántos chats lleva
     // abiertos: si mientras esperaba su turno ya abrió otro, este no se abre (1.54.1).
-    ver(id, chat, { abierto = false, antes = false, tengo = [], primero = '', hasta = null, vista = '', turno = 0 } = {}) {
+    ver(id, chat, { abierto = false, antes = false, tengo = [], primero = '', hasta = null, vista = '', turno = 0, solo = false } = {}) {
       if (vista) {
         turnos.delete(vista)
         turnos.set(vista, turno)
@@ -1365,11 +1431,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           await mensajesListos(p, true)
           paso('mensajes')
           await alFinal(p, 1)
+          if (!antes) await hastaLoNuevo(p, chat)
           paso('final')
           grupo = await p.evaluate(ES_GRUPO_ABIERTO).catch(() => grupo) // con el chat ya cargado se sabe mejor
         }
         if (!antes) {
-          if (sigue) await alFinal(p, 1)
+          if (sigue) await alFinal(p, 1), await hastaLoNuevo(p, chat, true)
           const r = await leerPlatica(p, id, chat, grupo, tengo)
           paso('leido')
           return { ...r, ms }
@@ -1377,25 +1444,25 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         const fotos = new Set(tengo)
         const leer = async () => {
           const l = await leerVista(p, 250, [...fotos])
-          for (const m of l) if (m.foto?.datos) fotos.add(m.foto.clave) // la foto viene una sola vez
+          for (const m of l) for (const x of fotosDe(m)) if (x.datos) fotos.add(x.clave) // la foto viene una sola vez
           return l.map((m) => ({ ...m, clave: m.id }))
         }
         let vueltas = 0
         const r = await subirJuntando(p, leer, (l) => {
           if (hasta) return !buscarCitado(l.slice(0, Math.max(0, l.findIndex((m) => m.id === hasta.id))), hasta)
           const i = primero ? l.findIndex((m) => m.id === primero) : -1
-          return primero ? i < 15 : vueltas++ < 2
-        }, { maximoMs: 25000 })
+          return primero ? i < (solo ? 15 : 30) : vueltas++ < 2
+        }, { maximoMs: solo ? 12000 : 25000 })
         await alFinal(p) // de regreso a lo más reciente: lo siguiente que se lee es lo nuevo
         return { mensajes: conCaras(id, r.todos.map(({ clave, ...m }) => m)), grupo, hueco: r.hueco, tope: r.tope }
-      }, abierto && !antes ? 1 : 0)
+      }, (abierto && !antes) || solo ? 1 : 0)
     },
     // Una foto, sticker, video, audio o archivo de la plática (1.53.2). Regresa { clave, nombre, tipo, tam }.
     // solo = se pidió sola al quedar a la vista: si alguien toca algo, le deja el lugar ({ ocupado }) y se pide otra vez luego.
-    async medio(id, chat, mensaje, tipo, { solo = false } = {}) {
+    async medio(id, chat, mensaje, tipo, { solo = false, n = 0 } = {}) {
       const pedido = Date.now()
       let listo = 0
-      const clave = almacen.claveDe(id, chat, mensaje)
+      const clave = almacen.claveDe(id, chat, n ? `${mensaje}#${n}` : mensaje) // n = cuál foto de un álbum (1.59)
       const ya = almacen.leer(id, clave)
       if (ya) return ya
       if (trayendo.has(clave)) return trayendo.get(clave)
@@ -1410,7 +1477,12 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
             await mensajesListos(p, true)
           }
           await irAlMensaje(p, mensaje)
-          if (tipo === 'foto' || tipo === 'sticker') {
+          if (n) {
+            await p.evaluate(AYUDAS)
+            const datos = await traerDeAlbum(p, n, tipo).finally(() => tipo === 'video' || despejar(p).catch(() => {}))
+            if (!datos) throw new Error('WhatsApp no pudo cargarla. Si es vieja, puede que ya no esté en el teléfono.')
+            if (datos !== 'video') return { escribir: (f) => fs.promises.writeFile(f, Buffer.from(datos, 'base64')), nombre: '' }
+          } else if (tipo === 'foto' || tipo === 'sticker') {
             const datos = await traerImagen(p, solo ? 8000 : 15000, () => solo && hayPrisa(id))
             if (datos === 'cede') return { ocupado: true }
             if (!datos) throw new Error('WhatsApp no pudo cargarla. Si es vieja, puede que ya no esté en el teléfono.')
@@ -1419,7 +1491,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
           listo = Date.now() - pedido // esperar turno, abrir el chat y llegar al mensaje
           try {
             // Si al tocarlo se abrió su visor, se cierra antes de seguir y al terminar: tapa los chats de todos.
-            return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id), volver: async () => (await despejar(p)) && (await abiertoEs(p, chat)) && irAlMensaje(p, mensaje) }) }
+            return { bajando: await traerArchivo(p, tipo, { ceder: () => hayPrisa(id), volver: async () => (await despejar(p)) && (await abiertoEs(p, chat)) && (await irAlMensaje(p, mensaje), n && (await traerDeAlbum(p, n, tipo))) }) }
           } finally {
             await despejar(p).catch(() => {})
           }
@@ -1515,6 +1587,43 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         await abrir(p, id, chat, '', true)
         await irAlMensaje(p, mensaje)
         await reaccionar(p, cual, mensaje)
+      }),
+    // Eliminar para mí o para todos, y reenviar (1.59): siempre con el clic de una persona. ensayo = no lo hace, solo mira.
+    eliminar: (id, chat, mensaje, o = {}) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        await quitarNovedades(p)
+        await abrir(p, id, chat, '', true)
+        await irAlMensaje(p, mensaje)
+        const r = await eliminar(p, mensaje, o)
+        platicas.delete(llavePlatica(id, chat))
+        return r
+      }),
+    // El texto que tiene se lee aquí, del mensaje: con él se reconoce la caja que abre WhatsApp.
+    editar: (id, chat, mensaje, texto, o = {}) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        await quitarNovedades(p)
+        await abrir(p, id, chat, '', true)
+        await irAlMensaje(p, mensaje)
+        const m = (await leerVista(p, 250, [])).find((x) => x.id === mensaje)
+        if (!m?.mio || !m.texto || m.borrado) throw new Error('Solo se pueden editar los mensajes que mandaste y que llevan texto.')
+        await irAlMensaje(p, mensaje)
+        const r = await editar(p, mensaje, m.texto, texto, o)
+        platicas.delete(llavePlatica(id, chat))
+        return r
+      }),
+    reenviar: (id, chat, mensaje, destinos, o = {}) =>
+      enFila(id, async () => {
+        const p = await paginaDe(id)
+        await asegurarVinculado(p, id)
+        await quitarNovedades(p)
+        await abrir(p, id, chat, '', true)
+        await irAlMensaje(p, mensaje)
+        await p.evaluate(AYUDAS)
+        return reenviar(p, mensaje, destinos.map(partirChat), o)
       }),
     leer: (id, chat, max, tipo = '', lista = false) =>
       enFila(id, async () => {

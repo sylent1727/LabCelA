@@ -13,14 +13,19 @@ export const inicialesWa = (nombre) => {
 export const tonoWa = (nombre) => [...String(nombre || '')].reduce((a, c) => (a * 31 + c.codePointAt(0)) % 360, 7)
 
 // Junta lo que ya se tenía con lo que acaba de llegar (WhatsApp solo tiene cargado un pedazo de la plática).
+// Se empatan solo por mensajes de verdad: los avisos no tienen identificador y se repiten (1.59).
+const conId = (m) => m.id && m.tipo !== 'aviso' && !String(m.id).includes('|')
 export function unirMensajes(antes, nuevos) {
   if (!antes.length || !nuevos.length) return nuevos.length ? nuevos : antes
   const donde = new Map(antes.map((m, i) => [m.id, i]))
-  const inicio = donde.get(nuevos[0].id)
-  if (inicio !== undefined) return [...antes.slice(0, inicio), ...nuevos]
+  const ids = new Set(nuevos.map((m) => m.id))
+  const comun = nuevos.find((m) => conId(m) && donde.has(m.id)) || nuevos.find((m) => donde.has(m.id))
+  if (!comun) return nuevos
+  const inicio = donde.get(comun.id)
+  const arriba = antes.slice(0, inicio).filter((m) => !ids.has(m.id))
+  if (arriba.length || comun === nuevos[0]) return [...arriba, ...nuevos]
   const fin = donde.get(nuevos.at(-1).id)
-  if (fin !== undefined) return [...nuevos, ...antes.slice(fin + 1)]
-  return nuevos
+  return fin === undefined ? nuevos : [...nuevos, ...antes.slice(fin + 1)]
 }
 
 // La lista fresca va primero; debajo siguen los que ya se habían traído al bajar.
@@ -55,14 +60,23 @@ const VISTO = { espera: ['Enviando', '<circle cx="12" cy="12" r="8"/><path d="M1
 export const palomitasWa = (v) => (VISTO[v] ? `<svg class="wa-visto ${v}" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${VISTO[v][0]}">${VISTO[v][1]}</svg>` : '')
 // Iniciales con la foto encima; si la foto no carga se quita y quedan las iniciales.
 export const caraWa = (nombre, src, clase, esc) => `<span class="${clase}" style="--tono:${tonoWa(nombre)}" aria-hidden="true">${esc(inicialesWa(nombre))}${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : ''}</span>`
+const MAS = dibujo('<path d="M5 12v.01M12 12v.01M19 12v.01" stroke-width="2.800"/>')
 const BAJAR = dibujo('<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>')
 
 // Lo que lleva un mensaje además del texto (1.53.2). listo = { url, tipo, nombre } si ya se trajo, { cargando } o { error }.
-export function medioWa(m, src, listo, esc) {
+export function medioWa(m, src, listo, esc, fotos) {
   if (!m.tipo) return ''
   const id = `data-medio="${esc(m.id)}"`
   const falla = listo?.error ? `<em class="wa-falla">${esc(listo.error)}</em>` : ''
   const espera = listo?.cargando ? '<span class="wa-cargando" role="status">Cargando…</span>' : ''
+  if (m.album) {
+    const faltan = m.total - m.album.length
+    return `<div class="wa-album">${m.album.map((x, i) => {
+      const s = x.foto && fotos?.get(x.foto.clave)
+      const ultima = faltan > 0 && i === m.album.length - 1
+      return `<button type="button" ${id} data-n="${i + 1}" aria-label="Ver ${x.tipo === 'video' ? 'el video' : 'la foto'} ${i + 1} de ${m.total}">${s ? `<img src="${esc(s)}" alt="">` : ''}${ultima ? `<b>+${faltan}</b>` : x.tipo === 'video' ? `<span class="wa-tocar">${TOCAR}</span>` : ''}</button>`
+    }).join('')}</div>`
+  }
   if (m.tipo === 'foto' || m.tipo === 'sticker') {
     const cual = listo?.url || src
     if (!cual) return listo ? espera + falla : `<button type="button" class="wa-ficha" ${id}>${BAJAR}<span>${SIN_VER[m.tipo]}</span></button>`
@@ -100,12 +114,12 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
       const nuevo = autor !== (m.mio ? 'yo' : quien)
       autor = m.mio ? 'yo' : quien
       const src = m.foto && fotos.get(m.foto.clave)
-      const medio = medioWa(m, src, medios.get(m.id), esc)
+      const medio = medioWa(m, src, medios.get(m.id), esc, fotos)
       const conNombre = nuevo && quien && grupo !== false
       const cita = m.cita ? `<button type="button" class="wa-cita" style="--tono:${tonoWa(m.cita.autor)}" data-cita="${esc(m.id)}"><b>${esc(m.cita.autor || 'Mensaje')}</b><span>${conFormato(esc(m.cita.texto || 'Foto o archivo'))}</span></button>` : ''
       const reac = m.reacciones ? `<button type="button" class="wa-reac" data-reaccionar="${esc(m.id)}" aria-label="Reacciones: ${esc(m.reacciones.cuales.join(' '))}">${esc(m.reacciones.cuales.join(''))}${m.reacciones.total > 1 ? `<small>${m.reacciones.total}</small>` : ''}</button>` : ''
       // Sin el identificador de WhatsApp (o todavía saliendo) no se le puede contestar.
-      const acciones = m.borrado || !m.id || /^sale-|\|/.test(m.id) ? '' : `<span class="wa-acciones"><button type="button" data-reaccionar="${esc(m.id)}" aria-label="Reaccionar" title="Reaccionar">${REIR}</button><button type="button" data-responder="${esc(m.id)}" aria-label="Responder" title="Responder">${RESPONDER}</button></span>`
+      const acciones = m.borrado || !m.id || /^sale-|\|/.test(m.id) ? '' : `<span class="wa-acciones"><button type="button" data-reaccionar="${esc(m.id)}" aria-label="Reaccionar" title="Reaccionar">${REIR}</button><button type="button" data-responder="${esc(m.id)}" aria-label="Responder" title="Responder">${RESPONDER}</button><button type="button" data-mas="${esc(m.id)}" aria-label="Más opciones" title="Reenviar o eliminar">${MAS}</button></span>`
       const cuerpo = m.borrado ? `<em class="wa-borrado">${PROHIBIDO}${esc(m.texto || 'Se eliminó este mensaje.')}</em>` : m.texto && (m.tipo !== 'archivo' || (m.archivo && m.archivo !== m.texto)) ? `<span>${conFormato(conLigas(esc(m.texto)))}</span>` : ''
       const suelto = m.tipo === 'sticker' && !cita && !conNombre
       return `${r}<div class="wa-globo${m.mio ? ' mio' : ''}${nuevo ? ' nuevo' : ''}${reac ? ' con-reac' : ''}${suelto ? ' suelto' : ''}"${m.id ? ` data-m="${esc(m.id)}"` : ''}>${conNombre ? caraWa(quien, cara(caras.get(quien)), 'wa-cara', esc) + `<strong style="--tono:${tonoWa(quien)}">${esc(quien)}</strong>` : ''}${m.reenviado ? '<em class="wa-reenviado">Reenviado</em>' : ''}${cita}${m.borrado ? '' : medio}${cuerpo}<time>${m.editado ? 'Editado ' : ''}${esc(m.estado || m.hora)}${m.mio ? palomitasWa(m.visto) : ''}</time>${reac}${acciones}</div>`
@@ -262,24 +276,25 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
   // Las que se piden solas van de una en una y le dejan el lugar a lo que alguien toque; lo que se toca se pide al momento (1.54.1).
   let filaMedios = Promise.resolve()
   function traerMedio(m, { solo = false } = {}) {
-    const ya = e.medios.get(m.id)
+    const llave = m.n ? `${m.id}#${m.n}` : m.id // una foto de un álbum (1.59)
+    const ya = e.medios.get(llave)
     if (ya?.url || (ya?.cargando && (solo || !ya.solo))) return ya.promesa || Promise.resolve(ya)
     const [chat, medios] = [e.chat, e.medios]
     const poner = (x) => {
-      medios.set(m.id, x)
+      medios.set(llave, x)
       if (e.medios === medios) pintar()
       return x
     }
     const traer = async () => {
       try {
         for (let i = 0; ; i++) {
-          if (e.chat !== chat) return medios.delete(m.id), null // ya se fue a otro chat
-          const r = await api('POST', ruta('medio'), { chat, mensaje: m.id, tipo: m.tipo, solo: solo && i < 5 })
+          if (e.chat !== chat) return medios.delete(llave), null // ya se fue a otro chat
+          const r = await api('POST', ruta('medio'), { chat, mensaje: m.id, tipo: m.tipo, solo: solo && i < 5, ...(m.n && { n: m.n }) })
           if (!r.ocupado) return poner(r)
           await dormir(1500)
         }
       } catch (er) {
-        return medios.get(m.id)?.url ? medios.get(m.id) : poner({ error: solo ? '' : er.message, fallo: true })
+        return medios.get(llave)?.url ? medios.get(llave) : poner({ error: solo ? '' : er.message, fallo: true })
       }
     }
     const promesa = solo ? filaMedios.then(traer) : traer()
@@ -303,18 +318,44 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     a.remove()
   }
   const visor = $('#wa-visor')
-  function verEnGrande(m, chica) {
-    const img = visor.querySelector('img')
-    img.src = e.medios.get(m.id)?.url || chica
-    visor.showModal()
-    visor.dataset.id = m.id
+  const [img, video, cuenta] = ['img', 'video', '[data-cuenta]'].map((x) => visor.querySelector(x))
+  function verEnGrande(m, chica = '') {
+    const cual = `${m.id}#${m.n || 0}`
+    const ya = e.medios.get(m.n ? cual : m.id)
+    const poner = (url, esVideo) => {
+      video.hidden = !esVideo
+      img.hidden = esVideo || !url
+      video.pause()
+      if (esVideo) video.src = url
+      else if (url) img.src = url
+    }
+    poner(ya?.url || chica, !!ya?.url && /^video/.test(ya.tipo))
+    if (!visor.open) visor.showModal()
+    visor.dataset.id = cual
     const bajar = visor.querySelector('[data-bajar]')
     bajar.disabled = true
+    for (const b of visor.querySelectorAll('[data-pasar]')) (b.hidden = !m.n), (b.disabled = b.dataset.pasar < 0 ? m.n <= 1 : m.n >= m.total)
+    const dice = (t = '') => (cuenta.textContent = [m.n && `${m.n} de ${m.total}`, t].filter(Boolean).join(' · '))
+    dice(ya?.url ? '' : 'Cargando…')
     traerMedio(m).then((r) => {
-      if (visor.dataset.id !== m.id || !visor.open) return
-      if (r?.url) (img.src = r.url), (bajar.disabled = false), (bajar.onclick = () => descargar(r))
+      if (visor.dataset.id !== cual || !visor.open) return
+      dice(r?.error || '')
+      if (r?.url) poner(r.url, /^video/.test(r.tipo)), (bajar.disabled = false), (bajar.onclick = () => descargar(r))
     })
   }
+  // Las fotos que llegaron juntas se pasan con las flechas, también las que WhatsApp deja detrás de «+3».
+  function verDeAlbum(id, n) {
+    const m = mensaje(id)
+    if (!m?.album || n < 1 || n > m.total) return
+    const x = m.album[n - 1]
+    const falla = e.medios.get(`${id}#${n}`)?.fallo
+    if (falla) e.medios.delete(`${id}#${n}`)
+    verEnGrande({ id, n, total: m.total, tipo: x?.tipo || 'foto' }, x?.foto && e.fotos.get(x.foto.clave))
+  }
+  const pasar = (k) => { const i = visor.dataset.id.lastIndexOf('#'); const n = Number(visor.dataset.id.slice(i + 1)); if (n) verDeAlbum(visor.dataset.id.slice(0, i), n + k) }
+  visor.addEventListener('click', (ev) => { const b = ev.target.closest('[data-pasar]'); if (b) pasar(Number(b.dataset.pasar)) })
+  visor.addEventListener('keydown', (ev) => { const k = { ArrowLeft: -1, ArrowRight: 1 }[ev.key]; if (k && ev.target !== video) ev.preventDefault(), pasar(k) })
+  visor.addEventListener('close', () => video.pause())
   visor.addEventListener('click', (ev) => (ev.target === visor || ev.target.closest('[data-cerrar]')) && visor.close())
   // Una copia va a Documentos (1.58) y se abre ahí; la del chat no cambia.
   async function editarMedio(id) {
@@ -327,6 +368,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
   async function tocarMedio(b) {
     const m = mensaje(b.dataset.medio)
     if (!m) return
+    if (b.dataset.n) return verDeAlbum(m.id, Number(b.dataset.n))
     if (e.medios.get(m.id)?.fallo) e.medios.delete(m.id)
     const img = b.querySelector('img')
     if ((m.tipo === 'foto' || m.tipo === 'sticker') && img) return verEnGrande(m, img.src)
@@ -337,8 +379,9 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     if (vivo) vivo.play().catch(() => {})
     else if (m.tipo !== 'foto' && m.tipo !== 'sticker') descargar(r) // un archivo, o un formato que aquí no se reproduce
   }
+  const guardarFotos = (l) => { for (const m of l) for (const x of [m, ...(m.album || [])]) if (x.foto?.datos) (e.fotos.set(x.foto.clave, x.foto.datos), delete x.foto.datos) }
   function recibir(r) {
-    for (const m of r.mensajes) if (m.foto?.datos) (e.fotos.set(m.foto.clave, m.foto.datos), delete m.foto.datos)
+    guardarFotos(r.mensajes)
     e.mensajes = unirMensajes(e.mensajes, r.mensajes)
     if (r.grupo !== null && r.grupo !== undefined) e.grupo = r.grupo
     if (r.gente !== undefined) e.gente = r.gente
@@ -415,6 +458,9 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
       pintar(true)
       const c = e.lista.find((x) => llaveWa(x) === nombre)
       if (c?.noLeidos) (c.noLeidos = 0), pintarLista(e.vistos)
+      e.cargado = turno
+      tope = ''
+      llenar()
       seguir() // la primera vuelta trae lo que WhatsApp todavía no tenía cargado al abrir
     } catch (er) {
       if (turno !== e.turno) return
@@ -461,6 +507,8 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     if (f) return tocarMedio(f)
     const r = ev.target.closest('[data-reaccionar]')
     if (r) return elegirReaccion(r, mensaje(r.dataset.reaccionar))
+    const o = ev.target.closest('[data-mas]')
+    if (o) return masOpciones(o, mensaje(o.dataset.mas))
     const a = ev.target.closest('[data-responder]')
     if (a) return responderA(mensaje(a.dataset.responder))
     const c = ev.target.closest('[data-cita]')
@@ -469,26 +517,40 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     const g = ev.target.closest('.wa-globo')
     for (const x of caja.querySelectorAll('.elegido')) if (x !== g) x.classList.remove('elegido')
     if (g && !ev.target.closest('a, button, video, audio')) g.classList.toggle('elegido')
-    const b = ev.target.closest('#wa-antes')
-    if (!b) return
-    const turno = e.turno
-    b.disabled = true
-    b.textContent = 'Buscando…'
-    const alto = caja.scrollHeight - caja.scrollTop
+    if (ev.target.closest('#wa-antes')) traerAntes()
+  })
+  // Mensajes anteriores: con el botón o solos al llegar arriba, como en WhatsApp (1.59).
+  let [trayendoAntes, tope] = [0, '']
+  async function traerAntes(solo = false) {
+    if (trayendoAntes === e.turno || e.viejo || !e.mensajes.length) return
+    const turno = (trayendoAntes = e.turno)
+    const decir = (t) => { const b = $('#wa-antes'); if (b) (b.textContent = t), (b.disabled = t === 'Buscando…') }
+    decir('Buscando…')
     const cuantos = e.mensajes.length
     try {
-      const r = await pedir({ antes: true, abierto: true, primero: e.mensajes.find((m) => m.id && m.tipo !== 'aviso')?.id || '' })
+      const r = await pedir({ antes: true, abierto: true, solo, primero: e.mensajes.find(conId)?.id || '' })
       if (turno !== e.turno) return
-      if (r) recibir(r)
+      const alto = caja.scrollHeight - caja.scrollTop
+      recibir(r)
       e.pintado = ''
       pintar()
       caja.scrollTop = caja.scrollHeight - alto
-      if (e.mensajes.length === cuantos) $('#wa-antes').textContent = 'No hay más por ahora'
+      if (e.mensajes.length <= cuantos) (tope = e.chat), decir('No hay más por ahora')
     } catch (er) {
-      nota(er.message)
-      b.disabled = false
+      if (turno !== e.turno) return
+      if (!solo) nota(er.message)
+      decir('Ver mensajes anteriores')
+    } finally {
+      if (trayendoAntes === turno) trayendoAntes = 0
     }
-  })
+  }
+  const quedaEspacio = () => caja.scrollHeight <= caja.clientHeight + 60
+  caja.addEventListener('scroll', () => caja.scrollTop < 40 && !quedaEspacio() && tope !== e.chat && e.cargado === e.turno && traerAntes(true), { passive: true })
+  // Recién abierto, WhatsApp a veces trae tres mensajes: se completa la pantalla sin que nadie lo pida.
+  async function llenar() {
+    const turno = e.turno
+    for (let i = 0; i < 3 && turno === e.turno && tope !== e.chat && (quedaEspacio() || e.mensajes.length < 12); i++) await traerAntes(true)
+  }
 
   // ---------- buscar dentro del chat (1.57) ----------
   // Lo hace el buscador de WhatsApp: encuentra lo de hace meses. Un resultado enseña los mensajes de ese día (e.viejo) sin
@@ -553,7 +615,7 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     try {
       const r = await api('POST', ruta('buscar-en'), { chat: e.chat, texto: cuadro.value.trim(), ir: x })
       if (turno !== e.turno || mia !== vezBusca) return
-      for (const m of r.mensajes) if (m.foto?.datos) (e.fotos.set(m.foto.clave, m.foto.datos), delete m.foto.datos)
+      guardarFotos(r.mensajes)
       e.viejo = r.mensajes
       e.pintado = ''
       pintar()
@@ -660,6 +722,134 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     } catch (er) {
       m.reacciones = antes
       if (e.chat === chat) (nota(er.message), pintar())
+    }
+  })
+
+  // ---------- reenviar y eliminar (1.59) ----------
+  // Las dos las decide la persona y las confirma aquí; WhatsApp las hace y, si algo no cuadra, no se hace nada.
+  const opciones = $('#wa-opciones')
+  const confirmar = $('#wa-confirmar')
+  const envio = $('#wa-reenviar')
+  function masOpciones(boton, m) {
+    if (!m) return
+    opciones.dataset.m = m.id
+    opciones.querySelector('[data-que="todos"]').hidden = !m.mio
+    opciones.querySelector('[data-que="editar"]').hidden = !m.mio || !m.texto || !!m.tipo
+    abrirJunto(opciones, boton)
+  }
+  opciones.addEventListener('click', (ev) => {
+    const que = ev.target.closest('[data-que]')?.dataset.que
+    const m = mensaje(opciones.dataset.m)
+    if (!que || !m) return
+    opciones.hidePopover()
+    if (que === 'reenviar') return elegirDestinos(m)
+    if (que === 'editar') return editarMensaje(m)
+    const todos = que === 'todos'
+    confirmar.querySelector('h3').textContent = todos ? '¿Anular el envío para todos?' : '¿Eliminar solo para ti?'
+    confirmar.querySelector('blockquote').textContent = (m.album ? `${m.total} fotos` : enCorto(m)).slice(0, 160)
+    confirmar.querySelector('p').textContent = todos ? 'Nadie en el chat lo va a poder ver; queda el aviso de que se eliminó un mensaje.' : 'Se quita de este WhatsApp (y de su teléfono). Las demás personas lo siguen viendo.'
+    confirmar.querySelector('[data-si]').textContent = todos ? 'Anular envío' : 'Eliminar para mí'
+    confirmar.returnValue = ''
+    confirmar.onclose = () => confirmar.returnValue === 'si' && eliminarMensaje(m, todos)
+    confirmar.showModal()
+  })
+  const edicion = $('#wa-editar')
+  function editarMensaje(m) {
+    const t = edicion.querySelector('textarea')
+    t.value = m.texto
+    edicion.returnValue = ''
+    edicion.onclose = async () => {
+      const nuevo = t.value.trim()
+      if (edicion.returnValue !== 'si' || !nuevo || nuevo === m.texto) return
+      const [chat, turno, antes] = [e.chat, e.turno, m.texto]
+      const poner = (x, listo) => { if (turno === e.turno) (m.texto = x), (m.editado = listo || m.editado), pintar() }
+      poner(nuevo)
+      nota('Guardando el cambio…')
+      try {
+        await api('POST', ruta('editar'), { chat, mensaje: m.id, texto: nuevo })
+        poner(nuevo, true)
+        if (turno === e.turno) nota()
+      } catch (er) {
+        poner(antes)
+        if (turno === e.turno) nota(er.message)
+      }
+    }
+    edicion.showModal()
+    t.focus()
+  }
+  async function eliminarMensaje(m, todos) {
+    const [chat, turno] = [e.chat, e.turno]
+    const globo = () => [...caja.querySelectorAll('[data-m]')].find((x) => x.dataset.m === m.id)
+    globo()?.classList.add('yendose')
+    nota('Eliminando…')
+    try {
+      await api('POST', ruta('eliminar'), { chat, mensaje: m.id, todos })
+      if (turno !== e.turno) return
+      if (todos) Object.assign(m, { borrado: true, texto: 'Eliminaste este mensaje.', tipo: '' }), delete m.album
+      else e.mensajes = e.mensajes.filter((x) => x.id !== m.id)
+      nota()
+      e.pintado = ''
+      pintar()
+    } catch (er) {
+      if (turno === e.turno) nota(er.message)
+      globo()?.classList.remove('yendose')
+    }
+  }
+  let [elegidos, paraReenviar, ofrecidos, relojDestinos] = [new Map(), null, [], 0]
+  function pintarDestinos(l, aviso = '') {
+    const ya = new Set()
+    ofrecidos = [...[...elegidos.values()], ...l].filter((c) => !ya.has(llaveWa(c)) && ya.add(llaveWa(c))).slice(0, 60)
+    envio.querySelector('ul').innerHTML = ofrecidos.map((c, i) => `<li><label><input type="checkbox" value="${i}"${elegidos.has(llaveWa(c)) ? ' checked' : ''}>${caraWa(c.nombre, cara(c.cara), 'wa-foto', esc)}<span>${esc(c.nombre)}</span></label></li>`).join('') + (aviso ? `<li class="tenue wa-nada">${esc(aviso)}</li>` : '')
+    const n = elegidos.size
+    envio.querySelector('[data-mandar]').disabled = !n
+    envio.querySelector('output').textContent = n ? `${[...elegidos.values()].map((c) => c.nombre).join(', ')}${n === 5 ? ' (máximo 5)' : ''}` : 'Elige hasta 5 chats.'
+  }
+  function elegirDestinos(m) {
+    paraReenviar = m
+    elegidos = new Map()
+    envio.querySelector('input[type="search"]').value = ''
+    envio.querySelector('blockquote').textContent = (m.album ? `${m.total} fotos` : enCorto(m)).slice(0, 160)
+    pintarDestinos(e.lista)
+    envio.showModal()
+  }
+  envio.addEventListener('change', (ev) => {
+    const c = ev.target.type === 'checkbox' && ofrecidos[ev.target.value]
+    if (!c) return
+    if (!ev.target.checked) elegidos.delete(llaveWa(c))
+    else if (elegidos.size < 5) elegidos.set(llaveWa(c), c)
+    else ev.target.checked = false
+    const t = envio.querySelector('input[type="search"]').value.trim()
+    const donde = envio.querySelector('ul').scrollTop
+    pintarDestinos(t ? ofrecidos : e.lista)
+    envio.querySelector('ul').scrollTop = donde
+  })
+  envio.querySelector('input[type="search"]').addEventListener('keydown', (ev) => ev.key === 'Enter' && ev.preventDefault()) // no cierra la ventana
+  envio.querySelector('input[type="search"]').addEventListener('input', (ev) => {
+    clearTimeout(relojDestinos)
+    const t = ev.target.value.trim()
+    if (!t) return pintarDestinos(e.lista)
+    pintarDestinos(filtrar(t), t.length > 2 ? 'Buscando…' : '')
+    if (t.length < 3) return
+    const sigue = () => envio.open && ev.target.value.trim() === t
+    relojDestinos = setTimeout(async () => {
+      const r = await api('GET', ruta(`chats?buscar=${encodeURIComponent(t)}`)).catch(() => [])
+      if (sigue()) pintarDestinos(r.length ? r : filtrar(t), r.length || filtrar(t).length ? '' : 'No hay chats con ese nombre.')
+    }, 700)
+  })
+  envio.querySelector('form').addEventListener('submit', async (ev) => {
+    if (ev.submitter?.value !== 'mandar') return
+    ev.preventDefault()
+    if (!elegidos.size) return
+    const [m, chat, a] = [paraReenviar, e.chat, [...elegidos.values()]]
+    envio.close()
+    nota('Reenviando…')
+    try {
+      await api('POST', ruta('reenviar'), { chat, mensaje: m.id, a: a.map(llaveWa) })
+      nota(`Reenviado a ${a.map((c) => c.nombre).join(', ')}.`)
+      cargarLista(true)
+      if (e.chat === chat) pedir({ abierto: true }).then((r) => e.chat === chat && (recibir(r), pintar()), () => {})
+    } catch (er) {
+      nota(er.message)
     }
   })
 

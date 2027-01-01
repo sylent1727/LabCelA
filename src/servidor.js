@@ -1471,7 +1471,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
     if (cuerpo.rapido) return json(res, 200, whatsapp.guardada?.(id, chat, tengo) || null) // lo último que se leyó, sin esperar (1.54.1)
     const h = cuerpo.hasta && typeof cuerpo.hasta === 'object' ? Object.fromEntries(['id', 'autor', 'texto'].map((k) => [k, String(cuerpo.hasta[k] || '').slice(0, 400)])) : null
-    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
+    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400), hasta: h, solo: cuerpo.solo === true, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
     json(res, 200, r)
     revisarPalomas(id, u, r)
     revisarRaros(id, u, r)
@@ -1486,7 +1486,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
   }
   // Un mensaje que no se reconoció (1.54.5): su forma, una vez por tipo.
   const revisarRaros = (id, u, r) => {
-    const raro = r?.mensajes?.findLast((m) => m.raro)?.raro
+    const raro = r?.mensajes?.findLast((m) => m.raro)?.raro || (r?.mensajes?.some((m) => m.album) && 'album')
     if (!raro || palomasRevisadas.has(`${id} ${raro}`) || !whatsapp.formaDe) return
     palomasRevisadas.add(`${id} ${raro}`)
     whatsapp.formaDe(id, `#main [data-labcel-raro="${raro}"]`).then((f) => f && registrar(db, u.id, 'whatsapp_medio_falla', `sin reconocer (${raro}): ${f}`.slice(0, 1800))).catch(() => {})
@@ -1503,7 +1503,7 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const [chat, mensaje, tipo] = ['chat', 'mensaje', 'tipo'].map((k) => String(cuerpo[k] || '').slice(0, 500))
     if (!chat || !mensaje || !['foto', 'sticker', 'video', 'audio', 'archivo'].includes(tipo)) throw error(400, 'Falta decir cuál')
     try {
-      const m = await whatsapp.medio(id, chat, mensaje, tipo, { solo: !!cuerpo.solo })
+      const m = await whatsapp.medio(id, chat, mensaje, tipo, { solo: !!cuerpo.solo, n: Math.min(200, Math.max(0, Math.trunc(Number(cuerpo.n)) || 0)) })
       if (!m) throw error(409, 'Este WhatsApp está abierto en otro chat.')
       if (m.ocupado) return json(res, 200, { ocupado: true })
       json(res, 200, { nombre: m.nombre, tipo: m.tipo, tam: m.tam, url: `/api/whatsapp/${encodeURIComponent(p.id)}/medio/${m.clave}`, ...(m.como && { como: m.como }) })
@@ -1574,6 +1574,39 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     await whatsapp.reaccionar(puesto.id, chat, mensaje, emoji).catch(conPistas(u, 'reaccionar'))
     registrar(db, u.id, 'whatsapp_reaccion', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${nombreDeChat(chat)}: ${emoji}`)
     json(res, 200, { ok: true })
+  })
+  // Eliminar (para mí o para todos) y reenviar un mensaje (1.59): lo decide la persona y lo confirma en la pantalla.
+  ruta('POST', '/api/whatsapp/:id/eliminar', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const [chat, mensaje] = ['chat', 'mensaje'].map((k) => String(cuerpo[k] || '').slice(0, 500))
+    if (!chat || !mensaje) throw error(400, 'Falta decir qué mensaje')
+    const [todos, ensayo] = [cuerpo.todos === true, cuerpo.ensayo === true]
+    const r = await whatsapp.eliminar(puesto.id, chat, mensaje, { todos, ensayo }).catch(conPistas(u, 'eliminar'))
+    if (!ensayo) registrar(db, u.id, 'whatsapp_eliminado', `${puesto.propio ? 'de su propio WhatsApp' : `${puesto.nombre} → ${nombreDeChat(chat)}`}: ${todos ? 'para todos' : 'solo para mí'}`)
+    json(res, 200, r)
+  })
+  ruta('POST', '/api/whatsapp/:id/editar', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const [chat, mensaje] = ['chat', 'mensaje'].map((k) => String(cuerpo[k] || '').slice(0, 500))
+    const texto = String(cuerpo.texto || '').replace(/\r/g, '').trim()
+    if (!chat || !mensaje) throw error(400, 'Falta decir qué mensaje')
+    if (!texto) throw error(400, 'Escribe cómo debe quedar el mensaje')
+    if (texto.length > 4000) throw error(400, 'El mensaje es muy largo (máximo 4,000 letras).')
+    const ensayo = cuerpo.ensayo === true
+    const r = await whatsapp.editar(puesto.id, chat, mensaje, texto, { ensayo }).catch(conPistas(u, 'editar'))
+    if (!ensayo) registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${nombreDeChat(chat)}: (editó un mensaje) ${texto.slice(0, 200)}`)
+    json(res, 200, r)
+  })
+  ruta('POST', '/api/whatsapp/:id/reenviar', async (req, res, { u, p, cuerpo }) => {
+    const puesto = conWa(u, p.id)
+    const [chat, mensaje] = ['chat', 'mensaje'].map((k) => String(cuerpo[k] || '').slice(0, 500))
+    const a = [...new Set((Array.isArray(cuerpo.a) ? cuerpo.a : []).map((x) => String(x).trim().slice(0, 300)).filter(Boolean))]
+    if (!chat || !mensaje) throw error(400, 'Falta decir qué mensaje')
+    if (!a.length || a.length > 5) throw error(400, a.length ? 'WhatsApp deja reenviar hasta a 5 chats a la vez.' : 'Elige a quién reenviarlo')
+    const ensayo = cuerpo.ensayo === true
+    const r = await whatsapp.reenviar(puesto.id, chat, mensaje, a, { ensayo }).catch(conPistas(u, 'reenviar'))
+    if (!ensayo) registrar(db, u.id, 'whatsapp_enviado', puesto.propio ? 'desde su propio WhatsApp' : `${puesto.nombre} → ${a.map(nombreDeChat).join(', ')}: (reenviado de ${nombreDeChat(chat)})`)
+    json(res, 200, r)
   })
   ruta('GET', '/api/whatsapp/:id/medio/:clave', async (req, res, { u, p, url }) => {
     const m = whatsapp && whatsapp.medioGuardado(conWa(u, p.id).id, p.clave)

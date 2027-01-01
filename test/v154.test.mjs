@@ -103,6 +103,6 @@ test('con navegador real: ver, responder, reaccionar, sticker y dos personas a l
   const espera = wa.cambios(id, f1, { chat: 'Avisos Redes', maxMs: 5000 })
   await pg.evaluate(() => { platicas['Avisos Redes'].push({ a: 'Pedro', d: 0, h: '3:00 p.m.', t: 'para la primera', i: n++ }); chats.find((x) => x[0] === 'Avisos Redes')[2] = 'Pedro : para la primera'; pintarLista() })
   assert.equal(hayNuevo(f1, await espera).chat, true)
-  assert.equal((await leer()).at(-1).texto, 'para la primera')
+  assert.equal((await leer()).findLast((x) => x.texto !== 'esto llegó solo').texto, 'para la primera')
   assert.match((await leer('Gerencia'))[0].texto, /^Gerencia/, 'la segunda sigue leyendo el suyo')
 })

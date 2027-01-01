@@ -412,6 +412,29 @@ a { color: var(--acento); }
 .wa-video { display: block; width: min(100%, 22rem); max-height: 24rem; border-radius: 7px; background: #000; margin: .1rem 0 .25rem; }
 .wa-audio { display: block; width: min(100%, 18rem); min-width: 13rem; margin: .1rem 0 .25rem; }
 .wa-ficha { display: flex; align-items: center; gap: .55rem; max-width: 100%; padding: .5rem .7rem; margin: .1rem 0 .25rem; border: 0; border-radius: 7px; background: rgba(127, 127, 127, .16); color: inherit; text-align: left; cursor: pointer; }
+/* Varias fotos en un mensaje (1.59): cuadros de dos en dos, como en WhatsApp. */
+.wa-album { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: min(21rem, 66vw); margin: .1rem 0 .25rem; border-radius: 7px; overflow: hidden; }
+.wa-album button { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; background: var(--wa-activa, var(--borde)); overflow: hidden; cursor: zoom-in; }
+.wa-album button:last-child:nth-child(odd) { grid-column: 1 / -1; aspect-ratio: 2; }
+.wa-album img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wa-album b { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; font-size: 1.6rem; font-weight: 500; }
+.wa-opciones { width: max-content; max-width: calc(100vw - 16px); overflow: visible; }
+.wa-opciones button { padding: .55rem .8rem; }
+.wa-opciones button[hidden] { display: none; }
+.wa-globo.yendose { opacity: .45; }
+.wa-chat .pagina-dialogo.ajustado { width: min(27rem, 94vw); }
+.wa-chat .pagina-dialogo form { display: flex; flex-direction: column; gap: .6rem; min-height: 0; }
+.wa-chat .pagina-dialogo :is(h3, p, blockquote) { margin: 0; }
+.wa-chat .pagina-dialogo blockquote { padding: .4rem .7rem; border-left: 3px solid var(--wa-verde, var(--acento)); border-radius: 4px; background: var(--fondo); max-height: 5.5rem; overflow: hidden; overflow-wrap: anywhere; }
+.wa-chat .pagina-dialogo textarea { width: 100%; resize: vertical; min-height: 6rem; max-height: 45vh; }
+.wa-chat .pagina-dialogo .fila { justify-content: flex-end; }
+.wa-chat .pagina-dialogo .peligro { background: #b3261e; border-color: #b3261e; color: #fff; }
+.wa-reenviar ul { flex: 1; min-height: 9rem; max-height: 46vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.wa-reenviar label { display: flex; align-items: center; gap: .6rem; padding: .35rem .3rem; border-radius: 8px; cursor: pointer; }
+.wa-reenviar label:hover { background: var(--wa-activa, var(--fondo)); }
+.wa-reenviar label > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-reenviar input[type="checkbox"] { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; }
+.wa-reenviar output { overflow-wrap: anywhere; font-size: .9em; }
 .wa-ficha:disabled, .wa-foto-chat:disabled { cursor: progress; opacity: 1; }
 .wa-ficha svg { flex: none; }
 .wa-ficha > span { min-width: 0; }
@@ -420,6 +443,9 @@ a { color: var(--acento); }
 .wa-globo em.wa-falla { display: block; font-size: .85em; }
 .wa-visor { max-width: 94vw; max-height: 94vh; padding: .8rem; border: 0; border-radius: 12px; background: #161513; color: #fff; }
 .wa-visor::backdrop { background: rgba(0, 0, 0, .75); }
+.wa-visor video { display: block; margin: auto; max-width: 90vw; max-height: 80vh; }
+.wa-visor [hidden] { display: none; }
+.wa-visor [data-cuenta] { margin-right: auto; align-self: center; font-size: .9em; }
 .wa-visor img { display: block; margin: auto; max-width: 90vw; max-height: 80vh; object-fit: contain; }
 .wa-visor div { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .7rem; }
 .wa-res:not(:empty) { padding: .3rem .8rem; background: var(--panel); border-top: 1px solid var(--borde); }
@@ -441,6 +467,8 @@ a { color: var(--acento); }
   .wa-atras { display: block; padding: .35rem .6rem; }
   .wa-trabajo.con-chat ~ p { display: none; }
   .wa-globo { max-width: 88%; }
+  /* A un lado no caben: salen encima del globo. */
+  .wa-globo .wa-acciones, .wa-globo.mio .wa-acciones { top: 0; left: auto; right: .2rem; translate: 0 -60%; padding: .1rem; border-radius: 999px; background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .35); z-index: 2; }
   .wa-cabeza { flex-wrap: wrap; }
   .wa-cabeza h3 { flex-basis: 40%; }
   .wa-escribir { flex-wrap: wrap; }
