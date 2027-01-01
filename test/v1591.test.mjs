@@ -15,6 +15,7 @@ const temporal = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wa1591-'))
 const REAL = { skip: process.env.MESA_PRUEBA_NAVEGADOR !== '1' }
 const m = (id, hora, x = {}) => ({ id, hora, fecha: '31/12/2026', autor: 'Ana', mio: false, tipo: '', texto: id, ...x })
 const foto = (id, x) => m(id, '7:03 p.m.', { tipo: 'foto', texto: '', ...x })
+const todosDe = (desde) => Array.from({ length: 162 - desde }, (_, i) => desde + i).filter((i) => i % 40 !== 20 && (i % 40 < 34 || i % 40 > 37)) // los que llevan texto
 const ids = (l) => l.map((x) => x.id).join(' ')
 
 test('las fotos que primero salen sueltas no se repiten cuando WhatsApp las junta', () => {
@@ -46,7 +47,8 @@ test('se ve como en WhatsApp: hora sobre la foto, PDF con su hoja y mensaje de v
   assert.match(pinta(m('z', '7:03 p.m.')), /wa-dia fecha/)
 })
 
-test('con navegador real: al deslizar, lo anterior ya está, en orden y sin repetir', REAL, async (t) => {
+// «brinca»: al traer más, WhatsApp se queda hasta arriba y lo de en medio no se dibuja.
+for (const version of ['largo', 'largo&brinca']) test(`con navegador real (${version}): al deslizar, lo anterior ya está, en orden, sin huecos y sin repetir`, REAL, async (t) => {
   const html = fs.readFileSync(new URL('./whatsapp-falso.html', import.meta.url))
   const pagina = http.createServer((q, r) => (r.writeHead(200, { 'content-type': 'text/html' }), r.end(html)))
   await new Promise((r) => pagina.listen(0, '127.0.0.1', r))
@@ -54,7 +56,7 @@ test('con navegador real: al deslizar, lo anterior ya está, en orden y sin repe
   const id = Number(db.prepare("INSERT INTO puestos (nombre, whatsapp) VALUES ('Supervision', 1)").run().lastInsertRowid)
   const nav = crearGestorNavegador({ carpetaDatos: temporal(), canal: 'msedge', sinVentana: true })
   t.after(async () => (await nav.cerrarTodo?.(), pagina.close()))
-  const wa = crearWhatsApp({ db, navegador: nav, url: `http://127.0.0.1:${pagina.address().port}/?largo`, carpetaMedios: temporal(), traerUrl: async () => new Response(''), adelantar: true, esperaAdelanto: 600000 })
+  const wa = crearWhatsApp({ db, navegador: nav, url: `http://127.0.0.1:${pagina.address().port}/?${version}`, carpetaMedios: temporal(), traerUrl: async () => new Response(''), adelantar: true, esperaAdelanto: 600000 })
   await wa.chats(id, 5)
   const p = await nav.pagina({ id: `puesto-${id}`, usuario: `puesto-${id}` })
   let l = (await wa.ver(id, 'Ventas')).mensajes
@@ -86,5 +88,11 @@ test('con navegador real: al deslizar, lo anterior ya está, en orden y sin repe
   await wa.cambios(id, f, { chat: 'Ventas', maxMs: 4000 })
   const r = (await wa.ver(id, 'Ventas', { abierto: true })).mensajes
   assert.equal(r.at(-1).texto, 'venta 161')
+  // La IA tampoco se salta nada al leer varios días.
+  const dias = (await wa.leerDesde(id, 'Ventas', 3, 'grupo'))
+  const textos = dias.mensajes.map((x) => Number(/venta (\d+)/.exec(x)[1]))
+  const con = todosDe(textos[0])
+  assert.deepEqual(textos, con)
+  assert.ok(textos.length > 60 && !dias.hueco)
   assert.ok(unirMensajes(l, r).length === l.length + 1)
 })
