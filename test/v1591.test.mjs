@@ -5,7 +5,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { anteponer, juntarTramo, sinSueltas, unirMensajes } from '../public/juntar.js'
+import { anteponer, juntarTramo, pedazos, pegar, seTocan, sinSueltas, unirMensajes } from '../public/juntar.js'
 import { globosWa } from '../public/whatsapp-vista.js'
 import { abrirBase } from '../src/db.js'
 import { crearGestorNavegador } from '../src/navegador.js'
@@ -47,6 +47,18 @@ test('se ve como en WhatsApp: hora sobre la foto, PDF con su hoja y mensaje de v
   assert.match(pinta(m('z', '7:03 p.m.')), /wa-dia fecha/)
 })
 
+test('solo se agrega lo que va de corrido con lo que ya se tiene', () => {
+  const m = (id, junto = true) => ({ id, junto, tipo: '', hora: '', fecha: '' })
+  const aviso = (junto) => ({ id: '|Hoy>x', junto, tipo: 'aviso', texto: 'Hoy', hora: '', fecha: '' })
+  const tengo = [m('f'), m('g')]
+  const lectura = [m('a', false), m('b'), m('f', false), m('g')]
+  assert.deepEqual(pedazos(lectura).map(ids), ['a b', 'f g'])
+  assert.equal(ids(pegar(tengo, lectura)), 'f g', 'a y b esperan: falta lo de en medio')
+  assert.equal(ids(pegar(tengo, [m('b', false), m('c'), m('d', false), m('e'), m('f')])), 'd e f g')
+  assert.equal(ids(pegar(pegar(tengo, [m('b', false), m('c'), m('d'), m('e'), m('f')]), lectura)), 'a b c d e f g')
+  assert.equal(seTocan([aviso()], [aviso()]), false, 'un aviso se repite: no une nada')
+})
+
 // «brinca»: al traer más, WhatsApp se queda hasta arriba y lo de en medio no se dibuja.
 for (const version of ['largo', 'largo&brinca']) test(`con navegador real (${version}): al deslizar, lo anterior ya está, en orden, sin huecos y sin repetir`, REAL, async (t) => {
   const html = fs.readFileSync(new URL('./whatsapp-falso.html', import.meta.url))
@@ -78,7 +90,7 @@ for (const version of ['largo', 'largo&brinca']) test(`con navegador real (${ver
   assert.equal(new Set(n).size, n.length, 'sin repetir')
   assert.equal(l.filter((x) => x.album).length, 4)
   assert.equal(l.filter((x) => x.tipo === 'foto' && !x.album).length, 0, 'ninguna suelta')
-  assert.equal(n.length, 160 - 4 * 3, 'completa')
+  assert.equal(n.length, 160 - 4 * 3, `completa: del ${n[0]} al ${n.at(-1)}, brincos ${n.filter((x, i) => i && x - n[i - 1] > 4)}`)
   assert.ok(l.filter((x) => x.hora).every((x) => x.fecha), 'todos dicen de qué día son')
   assert.ok(lentos <= 2, `esperó ${lentos} veces`)
   assert.ok((await p.evaluate(() => window.subidas)) <= 16, 'no vuelve a subir desde abajo cada vez')

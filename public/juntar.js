@@ -66,6 +66,25 @@ export function juntarTramo(todos, tramo) {
   return sinSueltas(r, new Set(tramo.map((m) => m.id)))
 }
 
+// Los pedazos de una lectura que van de corrido, sin hueco en medio (1.59.4).
+export function pedazos(tramo) {
+  const r = []
+  tramo.forEach((m, i) => (i && m.junto !== false ? r.at(-1).push(m) : r.push([m])))
+  return r
+}
+export const esReal = (m) => m.clave !== undefined || conId(m) // un aviso se repite: no sirve para saber si dos pedazos se tocan
+export const seTocan = (a, b) => { const c = new Set(a.filter(esReal).map(claveDe)); return b.some((m) => esReal(m) && c.has(claveDe(m))) }
+// Agrega de una lectura SOLO lo que va de corrido con lo que ya se tiene. Lo demás se deja: hay un hueco y hay que bajar por él.
+export function pegar(todos, tramo) {
+  let r = todos
+  let faltan = pedazos(tramo)
+  for (let hubo = true; hubo; ) {
+    hubo = false
+    faltan = faltan.filter((b) => { if (!seTocan(r, b)) return true; r = juntarTramo(r, b); hubo = true; return false })
+  }
+  return r
+}
+
 // Lo que ya se tenía con lo más reciente que acaba de llegar: desde el primero en común manda lo nuevo.
 export function unirMensajes(antes, nuevos) {
   if (!antes.length || !nuevos.length) return nuevos.length ? nuevos : antes

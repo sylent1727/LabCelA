@@ -20,6 +20,32 @@ export const AYUDAS = () => {
       if (/^https:\/\/[\w.-]+\.whatsapp\.net\//.test(src)) return 'f' + huella(new URL(src).pathname.split('/').pop())
       return 's' + huella(src.startsWith('blob:') ? '' : src || a.querySelector('path')?.getAttribute('d') || '')
     },
+    // ¿Cada renglón va pegado al de arriba? WhatsApp solo dibuja lo cercano a la vista y entre dos pedazos deja un espacio en
+    // blanco (1.59.4). Un letrero de fecha en medio no es hueco. saltos = los espacios que vio, para saber si cambia su página.
+    pegados(filas) {
+      const r = new Map()
+      const saltos = []
+      let antes = null
+      for (const f of filas) {
+        const c = f.getBoundingClientRect()
+        let junto = true
+        if (antes && c.height) {
+          const salto = Math.round(c.top - antes.c.bottom)
+          if (Math.abs(salto) > 24) {
+            const g = document.createRange()
+            g.setStartAfter(antes.f)
+            g.setEndBefore(f)
+            const letrero = !!g.toString().trim()
+            junto = Math.abs(salto) < (letrero ? 120 : 40)
+            saltos.push(letrero ? `${salto}t` : salto)
+          }
+        }
+        if (c.height) antes = { f, c }
+        r.set(f, junto)
+      }
+      window.__labcel.saltos = saltos.slice(-12)
+      return r
+    },
     // Miniatura puesta de fondo (así pone WhatsApp la de los videos, 1.54.5): { e, src } o null.
     fondo(f, salta = () => false) {
       const r = [...f.querySelectorAll('div, span, button')].flatMap((e) => {

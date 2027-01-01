@@ -24,7 +24,7 @@ import { leerStickers, mandarSticker } from './whatsapp-stickers.js'
 import { buscarEnChat, irAlResultado } from './whatsapp-buscar.js'
 import { AYUDAS, ESQUELETO, TAPADO } from './whatsapp-pagina.js'
 import { buscarCitado } from '../public/citado.js'
-import { claveDe, conId, esDeAlbum, juntarTramo, unirMensajes } from '../public/juntar.js'
+import { conId, esDeAlbum, esReal, juntarTramo, pedazos, pegar, seTocan, unirMensajes } from '../public/juntar.js'
 export { juntarTramo }
 
 export const SELECTORES = {
@@ -185,7 +185,10 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     const antes = platicas.get(k)
     const vistas = antes?.fotos || new Map()
     const g = subidos.get(k)
-    const mensajes = conCaras(id, await leerVista(p, 80, [...new Set([...vistas.keys(), ...(g?.fotos.keys() || [])])]))
+    const leidos = conCaras(id, await leerVista(p, 80, [...new Set([...vistas.keys(), ...(g?.fotos.keys() || [])])]))
+    // Solo lo que va de corrido hasta el final: lo de más arriba se trae subiendo, sin saltarse nada (1.59.4).
+    const final = pedazos(leidos).at(-1) || []
+    const mensajes = !g?.l.length || seTocan(g.l, final) || !seTocan(g.l, leidos) ? final : leidos
     const fotos = new Map() // solo las de estos mensajes
     for (const m of mensajes) for (const x of fotosDe(m)) fotos.set(x.clave, x.datos || vistas.get(x.clave) || g?.fotos.get(x.clave))
     const r = { mensajes: mensajes.map((m) => conFotos(m, new Map(), [])), grupo: grupo ?? antes?.r.grupo ?? null, ...conCaras(id, [await cabeza(p)])[0] }
@@ -206,8 +209,8 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
   function anotar(k, l, fotos = new Map()) {
     const x = subidos.get(k) || { l: [], fotos: new Map(), tope: 0 }
     if (x.l.length && !l.some((m) => conId(m) && x.l.some((y) => y.id === m.id))) x.tope = 0 // se empezó de nuevo
-    x.l = l.slice(-400)
-    if (l.length > 400) x.tope = 0
+    x.l = l.slice(-1500)
+    if (l.length > 1500) x.tope = 0
     for (const [c, d] of fotos) if (d) x.fotos.set(c, d)
     while (x.fotos.size > 250) x.fotos.delete(x.fotos.keys().next().value)
     subidos.delete(k)
@@ -236,19 +239,18 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       const l = conCaras(id, await leerVista(p, 250, [...(x?.fotos.keys() || [])], Object.fromEntries((x?.l || []).filter((m) => conId(m) && !m.borrosa).map((m) => [m.id, m.fecha || '']))))
       const fotos = new Map()
       for (const m of l) for (const y of fotosDe(m)) if (y.datos) fotos.set(y.clave, y.datos), delete y.datos
-      if (x) anotar(k, x.l, fotos)
-      else anotar(k, l, fotos)
+      anotar(k, x?.l || [], fotos)
       return l
     }
-    const seTocan = (l) => { const c = new Set((subidos.get(k)?.l || []).filter(conId).map((m) => m.id)); return !c.size || l.some((m) => c.has(m.id)) }
+    const tengo = () => subidos.get(k)?.l || []
     let primera = await leer()
-    if (!seTocan(primera)) {
+    if (!seTocan(tengo(), primera)) {
       await alFinal(p, 1)
       primera = await leer()
-      if (!seTocan(primera)) anotar(k, primera)
+      if (!seTocan(tengo(), primera)) anotar(k, pedazos(primera).at(-1) || []) // se empieza de nuevo desde lo más reciente
     }
-    const r = await subirJuntando(p, leer, seguir, { maximoMs, ceder, todos: juntarTramo(subidos.get(k).l, primera), alJuntar: (l) => anotar(k, l), conocidos: new Set(subidos.get(k).l.filter(conId).map((m) => m.id)) })
-    subidos.get(k).ms = { ...r.ms, hueco: r.hueco }
+    const r = await subirJuntando(p, leer, seguir, { maximoMs, ceder, todos: pegar(tengo(), primera), alJuntar: (l) => anotar(k, l), fallas: subidos.get(k).fallas })
+    Object.assign(subidos.get(k), { fallas: r.fallas, ms: { ...r.ms, hueco: r.hueco } })
     if (r.tope) subidos.get(k).tope = Date.now()
     return r
   }
@@ -808,8 +810,7 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
         let fotos = 0
         // ¿Va pegado al de arriba? WhatsApp a veces solo tiene dibujados dos pedazos, con un hueco en medio (1.59.1).
         filas = filas.slice(-max)
-        const lados = filas.map((f) => f.getBoundingClientRect())
-        const pegado = new Map(filas.map((f, i) => [f, i > 0 && lados[i].height > 0 && lados[i - 1].height > 0 && Math.abs(lados[i].top - lados[i - 1].bottom) < 120]))
+        const pegado = window.__labcel.pegados(filas)
         for (const f of filas.reverse()) {
           const suId = f.closest('[data-id]')?.getAttribute('data-id') || f.querySelector('[data-id]')?.getAttribute('data-id') || ''
           if (suId && Object.hasOwn(ya, suId)) {
@@ -1099,6 +1100,16 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     }, { sel: SELECTORES.mensaje, como })
   }
   const subir = (p) => mover(p, 'arriba')
+  // Deja ese mensaje casi hasta arriba de la vista, para que WhatsApp dibuje los que siguen. false = ya no está dibujado.
+  const seguirA = (p, id) =>
+    p.evaluate((id) => {
+      const m = [...document.querySelectorAll('#main [data-id]')].find((x) => x.getAttribute('data-id') === id)
+      let caja = m?.parentElement
+      while (caja && caja.id !== 'main' && !(caja.scrollHeight > caja.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(caja).overflowY))) caja = caja.parentElement
+      if (!caja) return false
+      if (caja.id !== 'main') caja.scrollTop += m.getBoundingClientRect().bottom - caja.getBoundingClientRect().top - 60
+      return true
+    }, id)
   const arriba = (p) => p.evaluate(() => `${document.querySelector('#main [data-id]')?.getAttribute('data-id')}|${document.querySelectorAll('#main [data-id]').length}`)
   // Con pocos mensajes no hay qué deslizar y WhatsApp no se entera de que se quiere ver más arriba: se le gira la rueda (1.59).
   async function rueda(p) {
@@ -1143,34 +1154,17 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     }
   }
 
-  // Los renglones que WhatsApp tiene dibujados: cuál es y si va pegado al de arriba. Solo dibuja lo que está cerca de la vista;
-  // entre dos pedazos deja un espacio en blanco (1.59.2).
-  const renglones = (p) => p.evaluate(() => {
-    let l = [...document.querySelectorAll('#main [role="row"]')].filter((f) => !f.querySelector('[role="row"]'))
-    if (!l.length) l = [...document.querySelectorAll('#main [data-pre-plain-text]')]
-    const r = []
-    let [fondo, junto] = [null, true]
-    for (const f of l) {
-      const c = f.getBoundingClientRect()
-      if (!c.height) continue
-      if (fondo !== null && Math.abs(c.top - fondo) >= 120) junto = false
-      fondo = c.bottom
-      const id = f.closest('[data-id]')?.getAttribute('data-id') || f.querySelector('[data-id]')?.getAttribute('data-id')
-      if (id) r.push({ id, junto }), (junto = true)
-    }
-    return r
-  })
-  // Sube por la plática juntando lo que se ve, SIN huecos (1.53.1, 1.59.2): al llegar arriba, lo de en medio puede no estar
-  // dibujado aunque se vea lo de abajo; se baja poco a poco hasta tocar lo ya leído.
-  // leer = lo que está cargado, en orden. seguir(todos) = falta subir más. conocidos = renglones leídos antes, sin hueco hacia
-  // abajo. Regresa { todos, hueco, tope, ms }.
-  async function subirJuntando(p, leer, seguir, { maximoMs = 60000, vueltas = 60, todos = null, ceder = () => false, alJuntar = () => {}, conocidos = new Set() } = {}) {
+  // Sube por la plática juntando lo que se ve, SIN huecos (1.53.1, 1.59.4): al llegar arriba, lo de en medio puede no estar
+  // dibujado aunque se vea lo de abajo; se baja poco a poco hasta tocar lo ya leído, y solo entonces se agrega.
+  // Cada lectura dice ella misma qué va pegado (m.junto): preguntarlo aparte fallaba, WhatsApp pone más mientras tanto.
+  // leer = lo que está cargado, en orden. seguir(todos) = falta subir más. todos = lo que ya se tenía, sin huecos.
+  // Regresa { todos, hueco, tope, ms }.
+  async function subirJuntando(p, leer, seguir, { maximoMs = 60000, vueltas = 60, todos = null, ceder = () => false, alJuntar = () => {}, fallas = 0 } = {}) {
     const inicio = Date.now()
     const fin = inicio + maximoMs
     const ms = { vueltas: 0, bajadas: 0, leer: 0 }
     const leyendo = async () => { const t = Date.now(); const l = await leer(); ms.leer += Date.now() - t; return l }
-    todos ||= juntarTramo([], await leyendo())
-    if (!conocidos.size) for (const x of await renglones(p)) conocidos.add(x.id)
+    todos ||= juntarTramo([], pedazos(await leyendo()).at(-1) || [])
     alJuntar(todos)
     let quietas = 0
     let hueco = false
@@ -1183,31 +1177,42 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
       while (Date.now() < limite && (await arriba(p)) === primero) await p.waitForTimeout(80)
       await p.waitForTimeout(150) // WhatsApp los va poniendo
       const movio = (await arriba(p)).split('|')[0] !== primero.split('|')[0]
-      let tramo = juntarTramo([], await leyendo())
-      // La cadena: del primero dibujado hacia abajo, todo lo que se ha visto pegado. Está completo cuando toca algo conocido.
-      const cadena = new Set()
-      const seguirla = async () => {
-        const l = await renglones(p)
-        l.forEach((x, j) => (cadena.size ? cadena.has(x.id) || (x.junto && j && cadena.has(l[j - 1].id)) : !j) && cadena.add(x.id))
-        return !l.length || [...cadena].some((x) => conocidos.has(x))
-      }
-      let toca = await seguirla()
-      for (let k = 0, abajo = 0; k < 40 && !toca && abajo < 4 && Date.now() < fin + 6000; k++) {
-        ms.bajadas++
-        abajo = (await mover(p, 'baja')) ? abajo + 1 : 0 // hasta abajo de lo cargado: WhatsApp puede traer lo que sigue
-        await p.waitForTimeout(130)
-        toca = await seguirla()
-        tramo = juntarTramo(tramo, await leyendo())
-      }
-      if (!toca) hueco = true
-      for (const x of cadena) conocidos.add(x)
       const antes = todos.length
-      todos = juntarTramo(todos, tramo)
+      let tramo = await leyendo()
+      todos = pegar(todos, tramo)
+      // cadena: del primero dibujado hacia abajo, todo lo que va de corrido, hasta tocar lo que ya se tenía.
+      let cadena = pedazos(tramo)[0] || []
+      let toca = !cadena.length || !todos.length || seTocan(todos, cadena)
+      // Se baja siguiendo el último de la cadena y se espera a que salga el que sigue: a saltos fijos se le ganaba a WhatsApp.
+      for (let k = 0, nada = 0; k < 60 && !toca && nada < 4 && Date.now() < fin + 12000; k++) {
+        ms.bajadas++
+        const ultimo = cadena.findLast(esReal)
+        if (!ultimo || nada === 2) await mover(p, 'baja')
+        else if (!(await seguirA(p, ultimo.de ?? ultimo.id))) await mover(p, 'sube')
+        const van = cadena.length
+        const limite = Date.now() + 800
+        do {
+          await p.waitForTimeout(90)
+          tramo = await leyendo()
+          cadena = pegar(cadena, tramo)
+          todos = pegar(todos, tramo)
+          toca = seTocan(todos, cadena)
+        } while (!toca && cadena.length === van && Date.now() < limite)
+        nada = cadena.length > van ? 0 : nada + 1
+      }
+      if (!toca) {
+        // Se vuelve a intentar desde lo que sí está completo. A la tercera se deja como esté, para no quedarse ahí.
+        if (++fallas < 3) { quietas = 0; continue }
+        hueco = true
+      }
+      fallas = 0
+      todos = juntarTramo(todos, cadena)
       alJuntar(todos)
       quietas = todos.length > antes || movio ? 0 : quietas + 1
     }
     ms.total = Date.now() - inicio
-    return { todos, hueco, tope: quietas >= 4, ms }
+    ms.saltos = await p.evaluate(() => window.__labcel?.saltos).catch(() => null)
+    return { todos, hueco, tope: quietas >= 4, fallas, ms }
   }
 
   // Los mensajes del chat abierto de los últimos «dias»: sube por la plática hasta esa fecha (o hasta donde haya).
@@ -1216,13 +1221,24 @@ export function crearWhatsApp({ db, navegador, url = URL_WA, carpetaMedios = pat
     const corte = Date.now() - dias * 86400000
     await mensajesListos(p)
     await alFinal(p)
+    await p.evaluate(AYUDAS)
     const leer = () =>
-      p.evaluate((sel) =>
-        [...document.querySelectorAll(sel)].map((m) => {
+      p.evaluate((sel) => {
+        let filas = [...document.querySelectorAll('#main [role="row"]')].filter((f) => !f.querySelector('[role="row"]'))
+        if (!filas.length) filas = [...document.querySelectorAll(sel)]
+        const pegado = window.__labcel.pegados(filas)
+        let va = 0
+        return [...document.querySelectorAll(sel)].map((m) => {
+          // Entre este mensaje y el anterior puede haber fotos o avisos: todos tienen que ir pegados.
+          const suya = filas.findIndex((f) => f.contains(m))
+          const junto = suya < 0 || filas.slice(va, suya + 1).every((f) => pegado.get(f))
+          va = suya < 0 ? va : suya + 1
           const pre = m.getAttribute('data-pre-plain-text') || ''
           const t = (m.querySelector('.selectable-text, [data-testid="selectable-text"]') || m).innerText.trim()
-          return { clave: `${m.closest('[data-id]')?.getAttribute('data-id') || ''}|${pre}|${t}`, texto: `${pre}${t}`.trim() }
-        }), SELECTORES.mensaje)
+          const de = m.closest('[data-id]')?.getAttribute('data-id') || ''
+          return { de, clave: `${de}|${pre}|${t}`, texto: `${pre}${t}`.trim(), junto }
+        })
+      }, SELECTORES.mensaje)
     const primera = (lista) => { const ingles = conMesPrimero(lista.map((m) => m.texto)); return lista.map((m) => fechaDeMensaje(m.texto, ingles)).find(Boolean) || 0 }
     const pasado = (lista) => { const f = primera(lista); return !!f && f < corte }
     const r = await subirJuntando(p, leer, (lista) => !pasado(lista) && lista.length < max)
