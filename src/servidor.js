@@ -1468,10 +1468,10 @@ export function crearServidor({ db, config, orquestador, obrero, navegador, puen
     const { id } = conWa(u, p.id)
     const chat = String(cuerpo.chat || '').trim()
     if (!chat) throw error(400, 'Elige un chat')
-    const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 200).map(String) : []
+    const tengo = Array.isArray(cuerpo.tengo) ? cuerpo.tengo.slice(0, 400).map(String) : []
     if (cuerpo.rapido) return json(res, 200, whatsapp.guardada?.(id, chat, tengo) || null) // lo último que se leyó, sin esperar (1.54.1)
     const h = cuerpo.hasta && typeof cuerpo.hasta === 'object' ? Object.fromEntries(['id', 'autor', 'texto'].map((k) => [k, String(cuerpo.hasta[k] || '').slice(0, 400)])) : null
-    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primero: String(cuerpo.primero || '').slice(0, 400), hasta: h, solo: cuerpo.solo === true, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
+    const r = await whatsapp.ver(id, chat, { abierto: !!cuerpo.abierto, antes: !!cuerpo.antes, tengo, primeros: (Array.isArray(cuerpo.primeros) ? cuerpo.primeros : [cuerpo.primero]).filter(Boolean).slice(0, 8).map((x) => String(x).slice(0, 400)), hasta: h, vista: cuerpo.vista ? `${u.id}:${String(cuerpo.vista).slice(0, 40)}` : '', turno: Number(cuerpo.turno) || 0 })
     json(res, 200, r)
     revisarPalomas(id, u, r)
     revisarRaros(id, u, r)

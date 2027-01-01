@@ -75,19 +75,24 @@ export const AYUDAS = () => {
         return /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(x) ? x : ''
       }
       const minutos = (h) => { const r = /(\d{1,2}):(\d{2})\s?([ap])?/i.exec(h || ''); return r ? (r[3] ? (r[1] % 12) + (/p/i.test(r[3]) ? 12 : 0) : Number(r[1])) * 60 + Number(r[2]) : -1 }
+      const suelto = (m) => m.junto === false // arriba hay un hueco: no se sabe si es del mismo día
       const r = []
+      let corte = false // el letrero que se quitó no iba pegado a lo de arriba
       const cortes = new Set() // los que van justo después de un letrero: el de arriba es de otro día
       let cual = ''
       for (const m of l) {
         const d = m.tipo === 'aviso' ? dia(m.texto) : ''
-        if (d) { cual = d; cortes.add(r.length); continue }
+        if (d) { cual = d; cortes.add(r.length); corte ||= suelto(m); continue }
+        if (corte) m.junto = false
+        else if (suelto(m)) cual = ''
+        corte = false
         if (m.fecha) cual = m.fecha
         else if (cual && m.hora) m.fecha = cual
         r.push(m)
       }
       if (mesPrimero) for (const m of r) if (m.fecha === hace(0) || m.fecha === hace(1)) { const [a, b, c] = m.fecha.split('/'); m.fecha = `${b}/${a}/${c}` }
       // Los de hasta arriba, antes del primer letrero: el mismo día que el siguiente mientras la hora no brinque.
-      for (let i = r.length - 2; i >= 0; i--) if (!cortes.has(i + 1) && !r[i].fecha && r[i].hora && r[i + 1].fecha && minutos(r[i].hora) <= minutos(r[i + 1].hora)) r[i].fecha = r[i + 1].fecha
+      for (let i = r.length - 2; i >= 0; i--) if (!cortes.has(i + 1) && !suelto(r[i + 1]) && !r[i].fecha && r[i].hora && r[i + 1].fecha && minutos(r[i].hora) <= minutos(r[i + 1].hora)) r[i].fecha = r[i + 1].fecha
       let sigue = ''
       for (let i = r.length - 1; i >= 0; i--) {
         if (r[i].id.includes('|')) r[i].id += `>${sigue}`

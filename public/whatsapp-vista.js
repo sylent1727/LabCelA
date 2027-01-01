@@ -3,6 +3,8 @@
 
 import { seEdita } from './documentos.js'
 import { buscarCitado } from './citado.js'
+import { anteponer, conId, unirMensajes } from './juntar.js'
+export { unirMensajes }
 
 export const inicialesWa = (nombre) => {
   const n = String(nombre || '').trim()
@@ -11,22 +13,6 @@ export const inicialesWa = (nombre) => {
   return ((palabras[0]?.[0] || '#') + (palabras[1]?.[0] || '')).toUpperCase()
 }
 export const tonoWa = (nombre) => [...String(nombre || '')].reduce((a, c) => (a * 31 + c.codePointAt(0)) % 360, 7)
-
-// Junta lo que ya se tenía con lo que acaba de llegar (WhatsApp solo tiene cargado un pedazo de la plática).
-// Se empatan solo por mensajes de verdad: los avisos no tienen identificador y se repiten (1.59).
-const conId = (m) => m.id && m.tipo !== 'aviso' && !String(m.id).includes('|')
-export function unirMensajes(antes, nuevos) {
-  if (!antes.length || !nuevos.length) return nuevos.length ? nuevos : antes
-  const donde = new Map(antes.map((m, i) => [m.id, i]))
-  const ids = new Set(nuevos.map((m) => m.id))
-  const comun = nuevos.find((m) => conId(m) && donde.has(m.id)) || nuevos.find((m) => donde.has(m.id))
-  if (!comun) return nuevos
-  const inicio = donde.get(comun.id)
-  const arriba = antes.slice(0, inicio).filter((m) => !ids.has(m.id))
-  if (arriba.length || comun === nuevos[0]) return [...arriba, ...nuevos]
-  const fin = donde.get(nuevos.at(-1).id)
-  return fin === undefined ? nuevos : [...nuevos, ...antes.slice(fin + 1)]
-}
 
 // La lista fresca va primero; debajo siguen los que ya se habían traído al bajar.
 // Dos que se llaman igual son dos chats: los distingue su llave (`chat`), no el nombre (1.54.2).
@@ -61,6 +47,25 @@ export const palomitasWa = (v) => (VISTO[v] ? `<svg class="wa-visto ${v}" viewBo
 // Iniciales con la foto encima; si la foto no carga se quita y quedan las iniciales.
 export const caraWa = (nombre, src, clase, esc) => `<span class="${clase}" style="--tono:${tonoWa(nombre)}" aria-hidden="true">${esc(inicialesWa(nombre))}${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : ''}</span>`
 const MAS = dibujo('<path d="M5 12v.01M12 12v.01M19 12v.01" stroke-width="2.800"/>')
+const PAUSA = dibujo('<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" stroke="none"/>')
+// La onda de un mensaje de voz: WhatsApp no da la de verdad; es un dibujo, distinto en cada mensaje.
+function onda(id) {
+  let h = 7
+  for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  let d = ''
+  for (let i = 0; i < 42; i++) {
+    h = (h * 1103515245 + 12345) >>> 0
+    const a = 1.5 + ((h >>> 16) % 100) / 100 * 8.5 * (0.45 + 0.55 * Math.abs(Math.sin(i / 4 + (h % 3))))
+    d += `M${i * 4 + 2} ${(12 - a).toFixed(1)}v${(a * 2).toFixed(1)}`
+  }
+  const svg = `<svg viewBox="0 0 168 24" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`
+  return `<span class="wa-onda">${svg}${svg}</span>`
+}
+// Un archivo se reconoce por su color y su terminación.
+const COLOR = [[/^pdf$/i, '#d3302f'], [/^(xlsx?|csv|ods)$/i, '#1d7044'], [/^(docx?|odt|txt|rtf)$/i, '#2b5cb0'], [/^(pptx?|odp)$/i, '#c2491d']]
+const sello = (nombre, esc) => { const t = /\.(\w{2,4})$/.exec(nombre)?.[1]; return t ? `<i class="wa-sello" style="background:${COLOR.find(([rx]) => rx.test(t))?.[1] || '#64696b'}" aria-hidden="true">${esc(t.toUpperCase())}</i>` : HOJA }
+// El tamaño con que se ve se sabe desde antes de que cargue: así la plática no brinca.
+const medida = (f) => { if (!f?.ancho || !f.alto) return ''; const k = Math.min(330 / f.ancho, 340 / f.alto); return ` style="width:${Math.round(Math.max(f.ancho * k, 120))}px;aspect-ratio:${f.ancho}/${f.alto}"` }
 const BAJAR = dibujo('<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>')
 
 // Lo que lleva un mensaje además del texto (1.53.2). listo = { url, tipo, nombre } si ya se trajo, { cargando } o { error }.
@@ -71,28 +76,28 @@ export function medioWa(m, src, listo, esc, fotos) {
   const espera = listo?.cargando ? '<span class="wa-cargando" role="status">Cargando…</span>' : ''
   if (m.album) {
     const faltan = m.total - m.album.length
-    return `<div class="wa-album">${m.album.map((x, i) => {
+    return `<div class="wa-album de-${Math.min(4, m.album.length)}">${m.album.map((x, i) => {
       const s = x.foto && fotos?.get(x.foto.clave)
       const ultima = faltan > 0 && i === m.album.length - 1
-      return `<button type="button" ${id} data-n="${i + 1}" aria-label="Ver ${x.tipo === 'video' ? 'el video' : 'la foto'} ${i + 1} de ${m.total}">${s ? `<img src="${esc(s)}" alt="">` : ''}${ultima ? `<b>+${faltan}</b>` : x.tipo === 'video' ? `<span class="wa-tocar">${TOCAR}</span>` : ''}</button>`
+      return `<button type="button" ${id} data-n="${i + 1}" aria-label="Ver ${x.tipo === 'video' ? 'el video' : 'la foto'} ${i + 1} de ${m.total}">${s ? `<img src="${esc(s)}" alt="">` : ''}${ultima ? `<b>+${faltan}</b>` : x.tipo === 'video' ? `<span class="wa-tocar">${TOCAR}</span>` : ''}${m.album.length > 2 && !ultima && i < m.album.length - 1 ? `<small>${esc(m.hora)}</small>` : ''}</button>`
     }).join('')}</div>`
   }
   if (m.tipo === 'foto' || m.tipo === 'sticker') {
     const cual = listo?.url || src
     if (!cual) return listo ? espera + falla : `<button type="button" class="wa-ficha" ${id}>${BAJAR}<span>${SIN_VER[m.tipo]}</span></button>`
-    return `<button type="button" class="wa-foto-chat${m.tipo === 'sticker' ? ' sticker' : ''}${m.borrosa && !listo?.url ? ' borrosa' : ''}" ${id} aria-label="Ver ${m.tipo === 'sticker' ? 'el sticker' : 'la foto'} en grande"><img src="${esc(cual)}" alt="${SIN_VER[m.tipo]}">${espera}</button>${falla}`
+    return `<button type="button" class="wa-foto-chat${m.tipo === 'sticker' ? ' sticker' : ''}${m.borrosa && !listo?.url ? ' borrosa' : ''}" ${id} aria-label="Ver ${m.tipo === 'sticker' ? 'el sticker' : 'la foto'} en grande"><img src="${esc(cual)}" alt="${SIN_VER[m.tipo]}"${m.tipo === 'foto' ? medida(m.foto) : ''}>${espera}</button>${falla}`
   }
   if (m.tipo === 'video') {
     if (listo?.url && /^video/.test(listo.tipo)) return `<video class="wa-video" data-vivo="${esc(m.id)}" src="${esc(listo.url)}" controls playsinline></video>`
-    return `<button type="button" class="wa-foto-chat video" ${id} aria-label="Reproducir el video"${listo?.cargando ? ' disabled' : ''}>${src ? `<img src="${esc(src)}" alt="Video">` : '<span class="wa-sin-poster"></span>'}${espera || `<span class="wa-tocar">${TOCAR}</span>`}${m.dura ? `<small>${esc(m.dura)}</small>` : ''}</button>${falla}`
+    return `<button type="button" class="wa-foto-chat video" ${id} aria-label="Reproducir el video"${listo?.cargando ? ' disabled' : ''}>${src ? `<img src="${esc(src)}" alt="Video"${medida(m.foto)}>` : '<span class="wa-sin-poster"></span>'}${espera || `<span class="wa-tocar">${TOCAR}</span>`}${m.dura ? `<small>${esc(m.dura)}</small>` : ''}</button>${falla}`
   }
   if (m.tipo === 'audio') {
-    if (listo?.url && /^(audio|video)/.test(listo.tipo)) return `<audio class="wa-audio" data-vivo="${esc(m.id)}" src="${esc(listo.url)}" controls></audio>`
-    return `<button type="button" class="wa-ficha" ${id}${listo?.cargando ? ' disabled' : ''}>${TOCAR}<span>Mensaje de voz${m.dura ? ` · ${esc(m.dura)}` : ''}</span>${espera}</button>${falla}`
+    if (listo?.url && /^(audio|video)/.test(listo.tipo)) return `<div class="wa-voz"><button type="button" data-voz aria-label="Reproducir">${TOCAR}${PAUSA}</button><span class="wa-linea">${onda(m.id)}<input type="range" min="0" max="100" step="0.5" value="0" aria-label="Avanzar en el mensaje de voz"></span><small>${esc(m.dura || '0:00')}</small><button type="button" class="wa-rapido" data-rapido aria-label="Velocidad">1×</button><audio data-vivo="${esc(m.id)}" src="${esc(listo.url)}" preload="metadata"></audio></div>`
+    return `<button type="button" class="wa-voz" ${id}${listo?.cargando ? ' disabled' : ''} aria-label="Reproducir el mensaje de voz${m.dura ? ` de ${esc(m.dura)}` : ''}"><span class="wa-play">${TOCAR}</span><span class="wa-linea">${onda(m.id)}</span><small>${esc(m.dura || '')}</small>${espera}</button>${falla}`
   }
   if (m.tipo === 'archivo') {
     const nombre = m.archivo || m.texto || listo?.nombre || 'Archivo'
-    return `<button type="button" class="wa-ficha archivo" ${id}${listo?.cargando ? ' disabled' : ''} aria-label="Descargar ${esc(nombre)}">${HOJA}<span><b>${esc(nombre)}</b>${m.peso ? `<small>${esc(m.peso)}</small>` : ''}</span>${espera || BAJAR}</button>${seEdita(nombre) ? `<button type="button" class="enlace wa-editar" data-editar-medio="${esc(m.id)}"${listo?.cargando ? ' disabled' : ''}>Abrir y editar</button>` : ''}${falla}`
+    return `<button type="button" class="wa-ficha archivo${src ? ' con-vista' : ''}" ${id}${listo?.cargando ? ' disabled' : ''} aria-label="Descargar ${esc(nombre)}">${src ? `<img src="${esc(src)}" alt="">` : ''}${sello(nombre, esc)}<span><b>${esc(nombre)}</b>${m.peso ? `<small>${esc(m.peso.replace(/\s*•\s*/g, ' • '))}</small>` : ''}</span>${espera || BAJAR}</button>${seEdita(nombre) ? `<button type="button" class="enlace wa-editar" data-editar-medio="${esc(m.id)}"${listo?.cargando ? ' disabled' : ''}>Abrir y editar</button>` : ''}${falla}`
   }
   return `<em>${SIN_VER[m.tipo] || ''}</em>`
 }
@@ -107,7 +112,7 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
       if (m.fecha && m.fecha !== dia) {
         dia = m.fecha
         autor = null
-        r += `<div class="wa-dia">${esc(diaWa(m.fecha))}</div>`
+        r += `<div class="wa-dia fecha">${esc(diaWa(m.fecha))}</div>`
       }
       if (m.tipo === 'aviso') return `${r}<div class="wa-dia">${esc(m.texto)}</div>`
       const quien = m.mio ? '' : m.autor || ''
@@ -122,7 +127,9 @@ export function globosWa(mensajes, { esc, fotos, grupo, medios = new Map(), cara
       const acciones = m.borrado || !m.id || /^sale-|\|/.test(m.id) ? '' : `<span class="wa-acciones"><button type="button" data-reaccionar="${esc(m.id)}" aria-label="Reaccionar" title="Reaccionar">${REIR}</button><button type="button" data-responder="${esc(m.id)}" aria-label="Responder" title="Responder">${RESPONDER}</button><button type="button" data-mas="${esc(m.id)}" aria-label="Más opciones" title="Reenviar o eliminar">${MAS}</button></span>`
       const cuerpo = m.borrado ? `<em class="wa-borrado">${PROHIBIDO}${esc(m.texto || 'Se eliminó este mensaje.')}</em>` : m.texto && (m.tipo !== 'archivo' || (m.archivo && m.archivo !== m.texto)) ? `<span>${conFormato(conLigas(esc(m.texto)))}</span>` : ''
       const suelto = m.tipo === 'sticker' && !cita && !conNombre
-      return `${r}<div class="wa-globo${m.mio ? ' mio' : ''}${nuevo ? ' nuevo' : ''}${reac ? ' con-reac' : ''}${suelto ? ' suelto' : ''}"${m.id ? ` data-m="${esc(m.id)}"` : ''}>${conNombre ? caraWa(quien, cara(caras.get(quien)), 'wa-cara', esc) + `<strong style="--tono:${tonoWa(quien)}">${esc(quien)}</strong>` : ''}${m.reenviado ? '<em class="wa-reenviado">Reenviado</em>' : ''}${cita}${m.borrado ? '' : medio}${cuerpo}<time>${m.editado ? 'Editado ' : ''}${esc(m.estado || m.hora)}${m.mio ? palomitasWa(m.visto) : ''}</time>${reac}${acciones}</div>`
+      // Una foto sin comentario lleva su hora encima, como en WhatsApp.
+      const sobre = !m.borrado && !m.texto && ((m.tipo === 'foto' && (m.album ? m.album.length > 2 : src || medios.get(m.id)?.url)) || (m.tipo === 'video' && !medios.get(m.id)?.url))
+      return `${r}<div class="wa-globo${m.mio ? ' mio' : ''}${nuevo ? ' nuevo' : ''}${reac ? ' con-reac' : ''}${suelto ? ' suelto' : ''}${sobre ? ' sobre' : ''}${/foto|video/.test(m.tipo) && !m.borrado ? ' con-foto' : ''}"${m.id ? ` data-m="${esc(m.id)}"` : ''}>${conNombre ? caraWa(quien, cara(caras.get(quien)), 'wa-cara', esc) + `<strong style="--tono:${tonoWa(quien)}">${esc(quien)}</strong>` : ''}${m.reenviado ? '<em class="wa-reenviado">Reenviado</em>' : ''}${cita}${m.borrado ? '' : medio}${cuerpo}<time>${m.editado ? 'Editado ' : ''}${esc(m.estado || m.hora)}${m.mio ? palomitasWa(m.visto) : ''}</time>${reac}${acciones}</div>`
     })
     .join('')
 }
@@ -250,6 +257,18 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
   })
 
   // ---------- plática ----------
+  // Solo cambia lo que cambió: con cientos de mensajes, volver a poner todos hacía parpadear las fotos y brincar la plática (1.59.1).
+  function acomodar(html) {
+    const t = document.createElement('template')
+    t.innerHTML = html
+    const ya = new Map()
+    for (const n of caja.children) if (n.suHtml) ya.get(n.suHtml)?.push(n) || ya.set(n.suHtml, [n])
+    const van = [...t.content.children].map((n) => { const h = n.outerHTML; return ya.get(h)?.shift() || Object.assign(n, { suHtml: h }) })
+    const queda = new Set(van)
+    for (const n of [...caja.childNodes]) if (!queda.has(n)) n.remove()
+    let aqui = caja.firstChild
+    for (const x of van) x === aqui ? (aqui = aqui.nextSibling) : caja.insertBefore(x, aqui)
+  }
   function pintar(alFinal = false) {
     if (alFinal) dejarViejo()
     const html = globosWa(e.viejo || [...e.mensajes, ...e.salen.filter((m) => m.chat === e.chat)], { esc, fotos: e.fotos, grupo: e.grupo, medios: e.medios, cara })
@@ -259,13 +278,14 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     const abajo = alFinal || caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80
     // Un video o audio que se está oyendo sigue donde iba aunque llegue un mensaje.
     const vivos = new Map([...caja.querySelectorAll('[data-vivo]')].map((x) => [x.dataset.vivo, { x, sonaba: !x.paused }]))
-    caja.innerHTML = `${e.viejo ? '' : '<button type="button" class="wa-antes" id="wa-antes">Ver mensajes anteriores</button>'}${html || '<p class="wa-dia">Sin mensajes.</p>'}`
+    acomodar(`${e.viejo ? '' : '<button type="button" class="wa-antes" id="wa-antes">Ver mensajes anteriores</button>'}${html || '<p class="wa-dia">Sin mensajes.</p>'}`)
     for (const n of caja.querySelectorAll('[data-vivo]')) {
       const v = vivos.get(n.dataset.vivo)
-      if (!v) continue
+      if (!v || v.x === n) continue
       n.replaceWith(v.x)
       if (v.sonaba) v.x.play().catch(() => {})
     }
+    for (const x of caja.querySelectorAll('.wa-voz audio')) ponerVoz(x)
     for (const b of caja.querySelectorAll('.borrosa')) vigia.observe(b)
     if (!abajo || e.viejo) return
     const bajar = () => (caja.scrollTop = caja.scrollHeight)
@@ -379,7 +399,13 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     if (vivo) vivo.play().catch(() => {})
     else if (m.tipo !== 'foto' && m.tipo !== 'sticker') descargar(r) // un archivo, o un formato que aquí no se reproduce
   }
-  const guardarFotos = (l) => { for (const m of l) for (const x of [m, ...(m.album || [])]) if (x.foto?.datos) (e.fotos.set(x.foto.clave, x.foto.datos), delete x.foto.datos) }
+  const guardarFotos = (l) => { for (const m of l) for (const x of [m, ...(m.album || [])]) if (x.foto?.datos) (e.fotos.set(x.foto.clave, enMemoria(x.foto.datos)), delete x.foto.datos) }
+  // La foto se guarda una vez y los mensajes solo la señalan: escrita dentro de cada mensaje, la plática pesaba megas.
+  const enMemoria = (datos) => {
+    const [, tipo, b] = /^data:([^;,]+);base64,(.+)$/s.exec(datos) || []
+    if (!b) return datos
+    return URL.createObjectURL(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], { type: tipo }))
+  }
   function recibir(r) {
     guardarFotos(r.mensajes)
     e.mensajes = unirMensajes(e.mensajes, r.mensajes)
@@ -399,14 +425,17 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     }
     $('#wa-gente').textContent = $('#wa-gente').title = e.gente || ''
   }
-  const pedir = (x) => api('POST', ruta('ver'), { chat: e.chat, tengo: [...e.fotos.keys()].slice(-150), vista, turno: e.turno, ...x })
+  const pedir = (x) => api('POST', ruta('ver'), { chat: e.chat, tengo: [...e.fotos.keys()].slice(-400), vista, turno: e.turno, ...x })
 
   // Los últimos chats vistos, solo en la memoria de esta página.
   function guardarVisto() {
     if (!e.chat || !e.mensajes.length) return
     e.vistas.delete(e.chat)
-    e.vistas.set(e.chat, { mensajes: e.mensajes.slice(-120), grupo: e.grupo, fotos: e.fotos, medios: e.medios, gente: e.gente, cara: e.cara })
-    if (e.vistas.size > 12) e.vistas.delete(e.vistas.keys().next().value)
+    e.vistas.set(e.chat, { mensajes: e.mensajes.slice(-200), grupo: e.grupo, fotos: e.fotos, medios: e.medios, gente: e.gente, cara: e.cara })
+    if (e.vistas.size <= 12) return
+    const [viejo, v] = e.vistas.entries().next().value
+    for (const u of v.fotos.values()) if (/^blob:/.test(u)) URL.revokeObjectURL(u)
+    e.vistas.delete(viejo)
   }
   async function abrirChat(nombre) {
     const turno = ++e.turno
@@ -517,40 +546,77 @@ export function iniciarVistaWa({ $, api, esc, md, idWa, ocupado, elegido, editar
     const g = ev.target.closest('.wa-globo')
     for (const x of caja.querySelectorAll('.elegido')) if (x !== g) x.classList.remove('elegido')
     if (g && !ev.target.closest('a, button, video, audio')) g.classList.toggle('elegido')
-    if (ev.target.closest('#wa-antes')) traerAntes()
+    if (ev.target.closest('#wa-antes')) (tope = ''), traerAntes().then(() => llenar(), (er) => nota(er.message))
   })
-  // Mensajes anteriores: con el botón o solos al llegar arriba, como en WhatsApp (1.59).
-  let [trayendoAntes, tope] = [0, '']
-  async function traerAntes(solo = false) {
-    if (trayendoAntes === e.turno || e.viejo || !e.mensajes.length) return
+  // Mensajes anteriores: llegan solos desde antes de topar arriba, como en WhatsApp (1.59.1).
+  let [trayendoAntes, llenando, tope] = [0, 0, '']
+  async function traerAntes() {
+    if (trayendoAntes === e.turno || e.viejo || !e.mensajes.length) return false
     const turno = (trayendoAntes = e.turno)
-    const decir = (t) => { const b = $('#wa-antes'); if (b) (b.textContent = t), (b.disabled = t === 'Buscando…') }
-    decir('Buscando…')
-    const cuantos = e.mensajes.length
+    const decir = (t) => { const b = $('#wa-antes'); if (b) (b.textContent = t), (b.disabled = /…$/.test(t)) }
+    decir('Cargando mensajes anteriores…')
+    const primeros = e.mensajes.filter(conId).slice(0, 8).map((m) => m.id)
     try {
-      const r = await pedir({ antes: true, abierto: true, solo, primero: e.mensajes.find(conId)?.id || '' })
-      if (turno !== e.turno) return
-      const alto = caja.scrollHeight - caja.scrollTop
-      recibir(r)
-      e.pintado = ''
-      pintar()
-      caja.scrollTop = caja.scrollHeight - alto
-      if (e.mensajes.length <= cuantos) (tope = e.chat), decir('No hay más por ahora')
+      const r = await pedir({ antes: true, abierto: true, primero: primeros[0] || '', primeros })
+      if (turno !== e.turno) return false
+      guardarFotos(r.mensajes)
+      e.mensajes = anteponer(e.mensajes, r.mensajes)
+      const llego = e.mensajes.find(conId)?.id !== primeros[0]
+      if (llego && !e.viejo) {
+        const alto = caja.scrollHeight - caja.scrollTop
+        pintar()
+        caja.scrollTop = caja.scrollHeight - alto
+      }
+      if (!llego && r.tope) tope = e.chat
+      decir(tope === e.chat ? 'No hay más por ahora' : 'Ver mensajes anteriores')
+      return llego
     } catch (er) {
-      if (turno !== e.turno) return
-      if (!solo) nota(er.message)
+      if (turno !== e.turno) return false
       decir('Ver mensajes anteriores')
+      throw er
     } finally {
       if (trayendoAntes === turno) trayendoAntes = 0
     }
   }
-  const quedaEspacio = () => caja.scrollHeight <= caja.clientHeight + 60
-  caja.addEventListener('scroll', () => caja.scrollTop < 40 && !quedaEspacio() && tope !== e.chat && e.cargado === e.turno && traerAntes(true), { passive: true })
-  // Recién abierto, WhatsApp a veces trae tres mensajes: se completa la pantalla sin que nadie lo pida.
+  const cerca = () => caja.clientHeight > 0 && caja.scrollTop < caja.clientHeight * 2
   async function llenar() {
-    const turno = e.turno
-    for (let i = 0; i < 3 && turno === e.turno && tope !== e.chat && (quedaEspacio() || e.mensajes.length < 12); i++) await traerAntes(true)
+    if (llenando === e.turno || e.cargado !== e.turno) return
+    const turno = (llenando = e.turno)
+    for (let sin = 0; turno === e.turno && tope !== e.chat && !e.viejo && cerca() && sin < 3; ) {
+      if (await traerAntes().catch(() => false)) sin = 0
+      else sin++, await dormir(600)
+    }
+    if (llenando === turno) llenando = 0
   }
+  caja.addEventListener('scroll', () => cerca() && llenar(), { passive: true })
+
+  // Un mensaje de voz con sus botones, como en WhatsApp (1.59.1).
+  const tiempo = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+  function ponerVoz(x) {
+    const v = x.closest('.wa-voz')
+    if (!v) return
+    const largo = Number.isFinite(x.duration) ? x.duration : 0
+    const va = largo ? x.currentTime / largo : 0
+    v.classList.toggle('suena', !x.paused)
+    v.querySelector('[data-voz]').setAttribute('aria-label', x.paused ? 'Reproducir' : 'Pausar')
+    v.querySelector('.wa-onda').style.setProperty('--van', `${va * 100}%`)
+    if (document.activeElement !== v.querySelector('input') || !x.paused) v.querySelector('input').value = va * 100
+    if (largo) v.querySelector('small').textContent = tiempo(x.paused && !x.currentTime ? largo : x.currentTime)
+    v.querySelector('[data-rapido]').textContent = `${x.playbackRate}×`
+  }
+  for (const k of ['timeupdate', 'play', 'pause', 'ended', 'loadedmetadata', 'ratechange']) caja.addEventListener(k, (ev) => ev.target.matches?.('.wa-voz audio') && ponerVoz(ev.target), true)
+  caja.addEventListener('input', (ev) => {
+    const x = ev.target.matches('.wa-voz input') && ev.target.closest('.wa-voz').querySelector('audio')
+    if (x && Number.isFinite(x.duration)) x.currentTime = (ev.target.value / 100) * x.duration, ponerVoz(x)
+  })
+  caja.addEventListener('click', (ev) => {
+    const x = ev.target.closest('[data-voz], [data-rapido]')?.closest('.wa-voz').querySelector('audio')
+    if (!x) return
+    if (ev.target.closest('[data-rapido]')) return void (x.playbackRate = { 1: 1.5, 1.5: 2 }[x.playbackRate] || 1)
+    if (!x.paused) return x.pause()
+    for (const o of caja.querySelectorAll('audio')) if (o !== x) o.pause()
+    x.play().catch(() => {})
+  })
 
   // ---------- buscar dentro del chat (1.57) ----------
   // Lo hace el buscador de WhatsApp: encuentra lo de hace meses. Un resultado enseña los mensajes de ese día (e.viejo) sin
